@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   Bot,
   Check,
+  History,
   LoaderCircle,
+  MessageSquarePlus,
   MessageSquareText,
   Play,
   Send,
@@ -15,7 +17,9 @@ import { runStatusKey, startRun } from "../../lib/agentsStore";
 import {
   cancelManagerPending,
   dismissManagerNotice,
+  newManagerSession,
   retryManagerMessage,
+  selectManagerSession,
   sendManagerMessage,
   updateManagerTurn,
   useManagerChat,
@@ -213,6 +217,53 @@ export function ManagerPanel({
         </div>
       </header>
 
+      <div className="agents-session-bar">
+        <label className="agents-session-picker">
+          <History size={13} aria-hidden="true" />
+          <select
+            className="agents-session-select"
+            aria-label={t("Session")}
+            value={chat.activeSessionId}
+            disabled={chat.busy}
+            onChange={(e) => {
+              if (selectManagerSession(projectRoot, e.target.value)) {
+                setSpawnErrors({});
+                setSpawning(new Set());
+                setSpawningAll({});
+                setDraft("");
+              }
+            }}
+            title={t("Switch session")}
+          >
+            {chat.sessions.map((session) => (
+              <option key={session.id} value={session.id}>
+                {session.title || t("New session")}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm agents-new-session"
+          disabled={chat.busy}
+          onClick={() => {
+            if (newManagerSession(projectRoot) !== null) {
+              setSpawnErrors({});
+              setSpawning(new Set());
+              setSpawningAll({});
+              setDraft("");
+            }
+          }}
+          title={
+            chat.busy
+              ? t("Manager is still answering — wait or cancel first.")
+              : t("Start a fresh conversation. Earlier sessions stay saved and are never sent to the Manager.")
+          }
+        >
+          <MessageSquarePlus size={13} aria-hidden="true" /> {t("New session")}
+        </button>
+      </div>
+
       <div className="agents-chat-scroll" ref={scrollRef}>
         {turns.length === 0 && !pending ? (
           <div className="agents-chat-empty">
@@ -224,6 +275,9 @@ export function ManagerPanel({
               {t(
                 "Tell the Manager what you want to build or fix. It will propose tasks you can spawn as worker agents.",
               )}
+            </p>
+            <p className="agents-chat-empty-note">
+              {t("Each session is isolated — the Manager only sees messages in this session.")}
             </p>
             <div className="agents-example-chips" role="group" aria-label={t("Example prompts")}>
               {EXAMPLE_PROMPTS.map((example) => (

@@ -111,4 +111,10 @@ export const zhAgents: Record<string, string> = {
   "Cancelled — your message is still here.": "已取消 —— 你的消息仍保留在这里。",
   "Send this message again": "重新发送此消息",
   "Sending…": "发送中…",
+  "Session": "会话",
+  "Switch session": "切换会话",
+  "New session": "新会话",
+  "Start a fresh conversation. Earlier sessions stay saved and are never sent to the Manager.": "开始全新的对话。之前的会话会保留，但永远不会发送给 Manager。",
+  "Manager is still answering — wait or cancel first.": "Manager 还在回复中——请先等待或取消。",
+  "Each session is isolated — the Manager only sees messages in this session.": "每个会话相互隔离——Manager 只能看到当前会话里的消息。",
 };
