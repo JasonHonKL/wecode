@@ -928,10 +928,22 @@ fn collect_branch_names(raw: &str, seen: &mut std::collections::HashSet<String>,
     let mut names: Vec<String> = raw
         .lines()
         .map(str::trim)
-        .filter(|name| {
-            !name.is_empty() && *name != "HEAD" && !name.contains("/HEAD")
+        .filter_map(|full| {
+            if full.is_empty() {
+                return None;
+            }
+            // Use full ref names for HEAD filtering: `%(refname:short)` abbreviates
+            // `refs/remotes/origin/HEAD` to just `origin`, which would leak through.
+            let short = full
+                .strip_prefix("refs/heads/")
+                .or_else(|| full.strip_prefix("refs/remotes/"))
+                .unwrap_or(full);
+            if short == "HEAD" || short.ends_with("/HEAD") {
+                None
+            } else {
+                Some(short.to_string())
+            }
         })
-        .map(str::to_string)
         .collect();
     names.sort();
     for name in names {
@@ -953,7 +965,7 @@ pub fn list_review_branches(
         &wt,
         &[
             "for-each-ref",
-            "--format=%(refname:short)",
+            "--format=%(refname)",
             "refs/heads",
         ],
     )?;
@@ -967,7 +979,7 @@ pub fn list_review_branches(
         &wt,
         &[
             "for-each-ref",
-            "--format=%(refname:short)",
+            "--format=%(refname)",
             "refs/remotes",
         ],
     )?;
