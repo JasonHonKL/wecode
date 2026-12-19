@@ -22,6 +22,7 @@ import {
 import { layoutMap } from "../../lib/mapLayout";
 import { fetchNodeDetail, resolveFileNodeId } from "../../lib/nodes";
 import { basename } from "../../lib/format";
+import { useResolvedTheme } from "../../lib/appSettings";
 import { edgeColor, edgeLabel } from "../../lib/kindMeta";
 import {
   getPathConflicts,
@@ -87,6 +88,8 @@ function ProjectMapCanvas({
   onShowProjectOverview,
 }: AgentPlanGraphViewProps) {
   const ws = useAgentWorkspace();
+  const theme = useResolvedTheme();
+  const isDark = theme === "dark";
   const conflicts = useMemo(() => getPathConflicts(ws.agents), [ws.agents]);
 
   const augmentedMap = useMemo<MapPayload | null>(() => {
@@ -627,7 +630,7 @@ function ProjectMapCanvas({
         for (const e of rawEdges) {
           if (!placed.has(e.source) || !placed.has(e.target)) continue;
           const isNew = e.target.startsWith("planned:");
-          const color = isNew ? "#8db58c" : edgeColor(e.kind);
+          const color = isNew ? "var(--green)" : edgeColor(e.kind);
           edges.push({
             id: `bp:${e.source}->${e.target}`,
             source: e.source,
@@ -642,7 +645,7 @@ function ProjectMapCanvas({
               opacity: e.hot ? 0.9 : 0.35,
             },
             labelStyle: { fill: color, fontFamily: "var(--font-mono)", fontSize: 9.5 },
-            labelBgStyle: { fill: "#16150f", fillOpacity: 0.9 },
+            labelBgStyle: { fill: isDark ? "#16150f" : "#fdfcf9", fillOpacity: 0.9 },
             labelBgPadding: [4, 2],
             markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
           });
@@ -658,7 +661,7 @@ function ProjectMapCanvas({
     return () => {
       alive = false;
     };
-  }, [enlargedPath, augmentedMap, ws.mode, ws.agents, ws.prReview.sections, conflicts]);
+  }, [enlargedPath, augmentedMap, ws.mode, ws.agents, ws.prReview.sections, conflicts, isDark]);
 
   const handleNodeClick: NodeMouseHandler = useCallback(
     (_ev, node) => {
@@ -798,9 +801,14 @@ function ProjectMapCanvas({
             maxZoom={1.75}
             fitView
             fitViewOptions={{ padding: 0.16, maxZoom: 1.05 }}
-            colorMode="dark"
+            colorMode={isDark ? "dark" : "light"}
           >
-            <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="#2c2a21" />
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={22}
+              size={1}
+              color={isDark ? "#2c2a21" : "#d8d2c2"}
+            />
             <Controls showInteractive={false} position="bottom-left" />
             <MiniMap
               position="bottom-right"
@@ -809,20 +817,20 @@ function ProjectMapCanvas({
               nodeColor={(n) => {
                 if (n.type === "folderCard") {
                   const d = n.data as FolderMapCardData;
-                  if (d.contested) return "#cfa76c";
+                  if (d.contested) return isDark ? "#cfa76c" : "#8a5a14";
                   if (d.fileGroups.length > 0) return d.primaryColor;
-                  return "#2b2921";
+                  return isDark ? "#2b2921" : "#e8e3d7";
                 }
                 if (n.type === "blueprintFn") {
                   const d = n.data as BlueprintFnData;
-                  if (d.role === "added") return "#8db58c";
-                  if (d.role === "deleted") return "#d98888";
-                  if (d.role === "modified") return d.contested ? "#cfa76c" : d.unitColor;
-                  return "#3f3c31";
+                  if (d.role === "added") return isDark ? "#8db58c" : "#3d7344";
+                  if (d.role === "deleted") return isDark ? "#d98888" : "#b03030";
+                  if (d.role === "modified") return d.contested ? (isDark ? "#cfa76c" : "#8a5a14") : d.unitColor;
+                  return isDark ? "#3f3c31" : "#c9c3b4";
                 }
                 return "transparent";
               }}
-              maskColor="rgba(12, 11, 8, 0.76)"
+              maskColor={isDark ? "rgba(12, 11, 8, 0.76)" : "rgba(248, 246, 241, 0.72)"}
             />
             <FitOnKey layoutKey={layoutKey} />
           </ReactFlow>

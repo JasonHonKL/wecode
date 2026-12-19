@@ -79,7 +79,7 @@ export const BlueprintFnCard = memo(function BlueprintFnCard({ data }: NodeProps
             <AlertTriangle size={10} /> Conflict: {ownerLabels.join(" & ")}
           </span>
         ) : ownerLabels.length > 0 ? (
-          <span className="tac-unit-chip" style={{ borderColor: `${unitColor}77`, color: unitColor }}>
+          <span className="tac-unit-chip" style={{ borderColor: `${unitColor}77`, color: "var(--ink-2)" }}>
             <span className="tac-unit-pulse" style={{ background: unitColor }} />
             {ownerLabels.join(", ")}
           </span>

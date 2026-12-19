@@ -295,10 +295,18 @@ html[data-reduce-motion="true"] .spin {
    Motion is also disabled via data-reduce-motion (see applyUiSettings).
    ========================================================================== */
 
+:root[data-calm="true"],
 html[data-calm="true"] {
   --shadow-pop: 0 6px 18px rgba(0, 0, 0, 0.22);
   --shadow-card: none;
   --shadow-float: 0 4px 12px rgba(0, 0, 0, 0.18);
+  --shadow-node: none;
+}
+
+:root[data-theme="light"][data-calm="true"] {
+  --shadow-pop: 0 6px 18px rgba(64, 48, 24, 0.16);
+  --shadow-card: none;
+  --shadow-float: 0 4px 12px rgba(64, 48, 24, 0.14);
   --shadow-node: none;
 }
 
