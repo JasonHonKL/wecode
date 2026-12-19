@@ -4,7 +4,7 @@ import { AlertTriangle, Sparkles } from "lucide-react";
 import { KindGlyph } from "../KindGlyph";
 import { kindLabel, shortenPath } from "../../lib/format";
 import { edgeLabel, kindTone } from "../../lib/kindMeta";
-import { computeWatchedPathIndex, useAgentWorkspace } from "../../lib/agentWorkspace";
+import { getWatchedPathIndex, useAgentWorkspace } from "../../lib/agentWorkspace";
 import type { NoteFlowNode, SymbolFlowNode } from "../../lib/graphLayout";
 import { useI18n } from "../../i18n";
 
@@ -17,7 +17,7 @@ export const SymbolGraphNode = memo(function SymbolGraphNode({ data }: NodeProps
 
   const agentWs = useAgentWorkspace();
   const badge = useMemo(
-    () => computeWatchedPathIndex(agentWs).exactFiles.get(ref.filePath),
+    () => getWatchedPathIndex(agentWs).exactFiles.get(ref.filePath),
     [agentWs, ref.filePath],
   );
 

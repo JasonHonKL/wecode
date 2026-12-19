@@ -25,7 +25,7 @@ import {
 import { getModelForAgent, useAppSettings } from "../lib/appSettings";
 import { agentDisplayName } from "../lib/format";
 import { usePopover } from "../hooks/usePopover";
-import { computePathConflicts, toggleWatchPanel, useAgentWorkspace } from "../lib/agentWorkspace";
+import { getPathConflicts, toggleWatchPanel, useAgentWorkspace } from "../lib/agentWorkspace";
 import type { AgentId, AgentInfo } from "../types/wire";
 import type { ViewId } from "../types/ui";
 import { useI18n } from "../i18n";
@@ -93,7 +93,7 @@ export function TopBar({
   // Subscribe so the model portion of the chip updates as soon as settings change.
   useAppSettings();
   const agentWs = useAgentWorkspace();
-  const conflictCount = computePathConflicts(agentWs.agents).size;
+  const conflictCount = getPathConflicts(agentWs.agents).size;
 
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);

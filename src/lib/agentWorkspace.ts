@@ -355,6 +355,19 @@ export function computePathConflicts(agents: WorkspaceAgentRun[]): Map<string, W
   return conflicts;
 }
 
+// Store snapshots and agents arrays are immutable (replaced on update), so a single-entry
+// cache keyed by identity lets many subscribers share one computation.
+let cachedConflictsAgents: WorkspaceAgentRun[] | null = null;
+let cachedConflicts: Map<string, WorkspaceAgentRun[]> | null = null;
+
+/** Cached `computePathConflicts` for the current immutable `agents` array. */
+export function getPathConflicts(agents: WorkspaceAgentRun[]): Map<string, WorkspaceAgentRun[]> {
+  if (agents === cachedConflictsAgents && cachedConflicts) return cachedConflicts;
+  cachedConflicts = computePathConflicts(agents);
+  cachedConflictsAgents = agents;
+  return cachedConflicts;
+}
+
 /** Maps any file path to its 2-level folder path on the Project Map. */
 export function sectorForFilePath(filePath: string): string {
   const norm = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
@@ -372,7 +385,7 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
   focusedPaths: Set<string>;
 } {
   const exactFiles = new Map<string, PathBadgeInfo>();
-  const conflicts = computePathConflicts(ws.agents);
+  const conflicts = getPathConflicts(ws.agents);
   const focusedPaths = new Set<string>();
 
   if (ws.mode === "agents") {
@@ -466,4 +479,16 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
   }
 
   return { exactFiles, folderRollups, focusedPaths };
+}
+
+type WatchedPathIndex = ReturnType<typeof computeWatchedPathIndex>;
+let cachedWatchedState: AgentWorkspaceState | null = null;
+let cachedWatchedIndex: WatchedPathIndex | null = null;
+
+/** Cached `computeWatchedPathIndex` keyed by the immutable workspace snapshot identity. */
+export function getWatchedPathIndex(ws: AgentWorkspaceState): WatchedPathIndex {
+  if (ws === cachedWatchedState && cachedWatchedIndex) return cachedWatchedIndex;
+  cachedWatchedIndex = computeWatchedPathIndex(ws);
+  cachedWatchedState = ws;
+  return cachedWatchedIndex;
 }

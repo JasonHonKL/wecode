@@ -11,7 +11,7 @@ jobs:
     steps:
       # This repository uses SHA-256 object format; checkout >= v6.0.3 detects it.
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -23,6 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Install Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -30,3 +34,4 @@ jobs:
         with:
           workspaces: src-tauri
       - run: cargo test -p wecode-core -p wecode-explain --manifest-path src-tauri/Cargo.toml
+      - run: cargo test -p wecode --lib worktree --manifest-path src-tauri/Cargo.toml

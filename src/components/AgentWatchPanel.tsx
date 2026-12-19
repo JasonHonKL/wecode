@@ -25,7 +25,7 @@ import { predictPromptPaths } from "../lib/ipc";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useResizablePanel } from "../hooks/useResizablePanel";
 import {
-  computePathConflicts,
+  getPathConflicts,
   launchAgentWithWorktree,
   refreshOpenPrs,
   sectorForFilePath,
@@ -114,7 +114,7 @@ export function AgentWatchPanel({
   const [gitBusyId, setGitBusyId] = useState<string | null>(null);
   const [gitError, setGitError] = useState<string | null>(null);
 
-  const conflicts = useMemo(() => computePathConflicts(ws.agents), [ws.agents]);
+  const conflicts = useMemo(() => getPathConflicts(ws.agents), [ws.agents]);
   const detailAgent = useMemo(
     () =>
       (ws.selectedAgentId

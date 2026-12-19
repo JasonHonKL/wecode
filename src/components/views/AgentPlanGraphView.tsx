@@ -24,7 +24,7 @@ import { fetchNodeDetail, resolveFileNodeId } from "../../lib/nodes";
 import { basename } from "../../lib/format";
 import { edgeColor, edgeLabel } from "../../lib/kindMeta";
 import {
-  computePathConflicts,
+  getPathConflicts,
   sectorForFilePath,
   selectReviewSection,
   selectWatchedAgent,
@@ -87,7 +87,7 @@ function ProjectMapCanvas({
   onShowProjectOverview,
 }: AgentPlanGraphViewProps) {
   const ws = useAgentWorkspace();
-  const conflicts = useMemo(() => computePathConflicts(ws.agents), [ws.agents]);
+  const conflicts = useMemo(() => getPathConflicts(ws.agents), [ws.agents]);
 
   const augmentedMap = useMemo<MapPayload | null>(() => {
     if (!map) return null;

@@ -27,7 +27,7 @@ import {
   type CompactTreeNode,
 } from "../lib/tree";
 import {
-  computeWatchedPathIndex,
+  getWatchedPathIndex,
   setFilterTreeToWatched,
   useAgentWorkspace,
   type PathBadgeInfo,
@@ -263,7 +263,7 @@ export function Sidebar({
 
   const agentWs = useAgentWorkspace();
   const { exactFiles, folderRollups } = useMemo(
-    () => computeWatchedPathIndex(agentWs),
+    () => getWatchedPathIndex(agentWs),
     [agentWs],
   );
 
