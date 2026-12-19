@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useResolvedTheme } from "../lib/appSettings";
 import { tokenStyle, type HighlightedLine } from "../lib/highlightTokens";
+import { useI18n } from "../i18n";
 
 interface CodeBlockProps {
   content: string;
@@ -20,9 +21,10 @@ export function CodeBlock({
   startLine,
   highlight = null,
   scrollKey,
-  emptyText = "No source available.",
+  emptyText,
   language,
 }: CodeBlockProps) {
+  const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const firstHlRef = useRef<HTMLDivElement | null>(null);
   const normalized = useMemo(() => content.replace(/\r\n?/g, "\n"), [content]);
@@ -89,9 +91,9 @@ export function CodeBlock({
   return (
     <div className="code-scroll" ref={scrollRef}>
       {content.length === 0 ? (
-        <div className="code-empty">{emptyText}</div>
+        <div className="code-empty">{emptyText ?? t("No source available.")}</div>
       ) : (
-        <div className="code-lines" role="region" aria-label="Source code">
+        <div className="code-lines" role="region" aria-label={t("Source code")}>
           {lines.map((line, i) => {
             const lineNo = base + i;
             const isHl = !!highlight && lineNo >= highlight.start && lineNo <= highlight.end;

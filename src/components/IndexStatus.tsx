@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { AlertCircle, CircleCheck, LoaderCircle, X } from "lucide-react";
 import { clamp, formatDuration, formatNumber, phaseLabel } from "../lib/format";
 import type { IndexProgress, IndexSummary } from "../types/wire";
+import { t, tCount, useI18n } from "../i18n";
 
 const STEPS = ["Scan", "Extract", "Resolve", "Done"] as const;
 const PHASE_STEP: Record<string, number> = { scanning: 0, extracting: 1, resolving: 2, done: 3, error: -1 };
@@ -15,6 +16,7 @@ function progressPct(p: IndexProgress | null): number | null {
 
 /** Large progress panel used on the landing screen. */
 export function IndexProgressPanel({ progress }: { progress: IndexProgress | null }) {
+  useI18n();
   const phase = progress?.phase ?? "scanning";
   const step = PHASE_STEP[phase] ?? 0;
   const pct = progressPct(progress);
@@ -28,7 +30,7 @@ export function IndexProgressPanel({ progress }: { progress: IndexProgress | nul
           return (
             <div key={label} className={`idx-step is-${state}`}>
               <span className="idx-step-dot">{state === "done" ? <CircleCheck size={12} /> : i + 1}</span>
-              <span className="idx-step-label">{label}</span>
+              <span className="idx-step-label">{t(label)}</span>
               {i < STEPS.length - 1 ? <span className="idx-step-line" aria-hidden="true" /> : null}
             </div>
           );
@@ -55,6 +57,7 @@ export function IndexProgressPanel({ progress }: { progress: IndexProgress | nul
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct == null ? undefined : Math.round(pct)}
+        aria-label={t("Indexing progress")}
       >
         <div className="idx-bar-fill" style={pct == null ? undefined : { width: `${pct}%` }} />
       </div>
@@ -70,6 +73,7 @@ export function IndexProgressPanel({ progress }: { progress: IndexProgress | nul
 
 /** Compact progress strip shown under the top bar while reindexing inside the workspace. */
 export function IndexProgressStrip({ progress }: { progress: IndexProgress | null }) {
+  useI18n();
   const phase = progress?.phase ?? "scanning";
   const pct = progressPct(progress);
   const total = progress?.total ?? 0;
@@ -77,7 +81,14 @@ export function IndexProgressStrip({ progress }: { progress: IndexProgress | nul
     <div className="idx-strip" role="status" aria-live="polite">
       <LoaderCircle size={13} className="spin idx-strip-icon" />
       <span className="idx-strip-phase">{phaseLabel(phase)}</span>
-      <div className={`idx-bar idx-bar--mini${pct == null ? " is-indeterminate" : ""}`}>
+      <div
+        className={`idx-bar idx-bar--mini${pct == null ? " is-indeterminate" : ""}`}
+        role="progressbar"
+        aria-label={t("Indexing progress")}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct == null ? undefined : Math.round(pct)}
+      >
         <div className="idx-bar-fill" style={pct == null ? undefined : { width: `${pct}%` }} />
       </div>
       {total > 0 ? (
@@ -102,32 +113,39 @@ interface SummaryBannerProps {
 
 /** Brief post-index summary (files, nodes, edges, duration, warnings). Auto-dismisses. */
 export function IndexSummaryBanner({ summary, onDismiss, autoHide = true }: SummaryBannerProps) {
+  const { t } = useI18n();
   const errors = Array.isArray(summary.errors) ? summary.errors : [];
   useEffect(() => {
     if (!autoHide) return;
     const ms = errors.length > 0 ? 15000 : 9000;
-    const t = window.setTimeout(onDismiss, ms);
-    return () => window.clearTimeout(t);
+    const timer = window.setTimeout(onDismiss, ms);
+    return () => window.clearTimeout(timer);
   }, [summary, autoHide, errors.length, onDismiss]);
+
+  const statsParts = [
+    tCount(summary.filesIndexed, "{n} file", "{n} files"),
+    tCount(summary.nodes, "{n} symbol", "{n} symbols"),
+    tCount(summary.edges, "{n} edge", "{n} edges"),
+    formatDuration(summary.durationMs),
+  ];
+  if (summary.filesSkipped > 0) {
+    statsParts.push(t("{n} skipped", { n: formatNumber(summary.filesSkipped) }));
+  }
+  if (summary.unresolved > 0) {
+    statsParts.push(t("{n} unresolved", { n: formatNumber(summary.unresolved) }));
+  }
 
   return (
     <div className={`summary-banner${errors.length > 0 ? " has-errors" : ""}`} role="status">
       <CircleCheck size={15} className="summary-icon" aria-hidden="true" />
       <div className="summary-main">
         <div className="summary-line">
-          <span className="summary-title">Index complete</span>
-          <span className="summary-stats">
-            {formatNumber(summary.filesIndexed)} files · {formatNumber(summary.nodes)} symbols ·{" "}
-            {formatNumber(summary.edges)} edges · {formatDuration(summary.durationMs)}
-            {summary.filesSkipped > 0 ? ` · ${formatNumber(summary.filesSkipped)} skipped` : ""}
-            {summary.unresolved > 0 ? ` · ${formatNumber(summary.unresolved)} unresolved` : ""}
-          </span>
+          <span className="summary-title">{t("Index complete")}</span>
+          <span className="summary-stats">{statsParts.join(" · ")}</span>
         </div>
         {errors.length > 0 ? (
           <details className="summary-errors">
-            <summary>
-              {errors.length} warning{errors.length === 1 ? "" : "s"}
-            </summary>
+            <summary>{tCount(errors.length, "{n} warning", "{n} warnings")}</summary>
             <ul>
               {errors.slice(0, 20).map((e, i) => (
                 <li key={i}>{e}</li>
@@ -136,7 +154,13 @@ export function IndexSummaryBanner({ summary, onDismiss, autoHide = true }: Summ
           </details>
         ) : null}
       </div>
-      <button type="button" className="icon-btn icon-btn--sm" onClick={onDismiss} aria-label="Dismiss summary">
+      <button
+        type="button"
+        className="icon-btn icon-btn--sm"
+        onClick={onDismiss}
+        aria-label={t("Dismiss summary")}
+        title={t("Dismiss summary")}
+      >
         <X size={13} />
       </button>
     </div>

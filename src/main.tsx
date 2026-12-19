@@ -9,6 +9,10 @@ import "./styles/navigation.css";
 import "./styles/entries.css";
 import "./styles/settings.css";
 import "./styles/agent-watch.css";
+import "./styles/review.css";
+import "./styles/rules.css";
+import "./styles/agents.css";
+import "./styles/learn.css";
 import App from "./App";
 
 /**

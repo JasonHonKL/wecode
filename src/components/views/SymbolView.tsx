@@ -14,6 +14,7 @@ import {
   type NodeAncestors,
 } from "../../lib/nodes";
 import { useNodeDetail } from "../../hooks/useNodeDetail";
+import { tCount, useI18n } from "../../i18n";
 import type { NodeDetail, NodeRef, SourceCode } from "../../types/wire";
 import { CodeBlock } from "../CodeBlock";
 import { KindGlyph } from "../KindGlyph";
@@ -91,6 +92,7 @@ interface OutlineProps {
  * (class/interface or the file) with clickable chips for its members.
  */
 function ContainerOutline({ detail, fileId, onSelectNode }: OutlineProps) {
+  const { t } = useI18n();
   const node = detail.node;
   const directParent = useMemo(() => findContainingParent(detail), [detail]);
   const parentId = directParent?.id ?? fileId ?? null;
@@ -136,16 +138,16 @@ function ContainerOutline({ detail, fileId, onSelectNode }: OutlineProps) {
   const more = members.length - shown.length;
 
   return (
-    <div className="sym-outline" role="region" aria-label="Symbols in this container">
+    <div className="sym-outline" role="region" aria-label={t("Symbols in this container")}>
       <div className="sym-outline-head">
-        <span className="sym-outline-label">In</span>
+        <span className="sym-outline-label">{t("In")}</span>
         <button
           type="button"
           className="sym-outline-parent"
           onClick={() => onSelectNode(parent.id)}
           title={
             parentIsFile
-              ? `${parent.filePath} — open file`
+              ? t("{path} — open file", { path: parent.filePath })
               : `${kindLabel(parent.kind)} ${parent.qualifiedName || parent.name} · ${parent.filePath}:${parent.startLine}`
           }
         >
@@ -162,7 +164,14 @@ function ContainerOutline({ detail, fileId, onSelectNode }: OutlineProps) {
           )}
         </button>
         {!parentIsFile ? <span className="sym-outline-kind">{kindLabel(parent.kind)}</span> : null}
-        <span className="sym-outline-count" title={`${members.length} symbols in this container`}>
+        <span
+          className="sym-outline-count"
+          title={tCount(
+            members.length,
+            "{n} symbol in this container",
+            "{n} symbols in this container",
+          )}
+        >
           {members.length}
         </span>
       </div>
@@ -176,7 +185,9 @@ function ContainerOutline({ detail, fileId, onSelectNode }: OutlineProps) {
                 type="button"
                 className={`outline-chip${isCurrent ? " is-current" : ""}`}
                 onClick={() => onSelectNode(m.id)}
-                title={`${m.qualifiedName || m.name} · ${kindLabel(m.kind)} · L${m.startLine}${isCurrent ? " (current)" : ""}`}
+                title={`${m.qualifiedName || m.name} · ${kindLabel(m.kind)} · L${m.startLine}${
+                  isCurrent ? ` ${t("(current)")}` : ""
+                }`}
                 aria-current={isCurrent ? "true" : undefined}
               >
                 <KindGlyph kind={m.kind} size="xs" />
@@ -185,8 +196,11 @@ function ContainerOutline({ detail, fileId, onSelectNode }: OutlineProps) {
             );
           })}
           {more > 0 ? (
-            <span className="sym-outline-more" title={`${more} more symbols in this container`}>
-              +{more} more
+            <span
+              className="sym-outline-more"
+              title={tCount(more, "{n} more symbol in this container", "{n} more symbols in this container")}
+            >
+              {t("+{n} more", { n: more })}
             </span>
           ) : null}
         </div>
@@ -202,6 +216,7 @@ interface SymbolViewProps {
 
 /** Code-centric symbol page: callers rail · source with highlight & members · callees rail. */
 export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
+  const { t } = useI18n();
   const { detail, loading, error, reload } = useNodeDetail(nodeId);
   const [wholeFile, setWholeFile] = useState(false);
   const [fileSource, setFileSource] = useState<SourceCode | null>(null);
@@ -341,10 +356,12 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
       <div className="symbol-view">
         <div className="view-state">
           <AlertTriangle size={20} className="view-state-icon view-state-icon--error" />
-          <div className="view-state-title">Couldn’t load this symbol</div>
-          <div className="view-state-text">{error ?? "The symbol may have been removed by a reindex."}</div>
+          <div className="view-state-title">{t("Couldn’t load this symbol")}</div>
+          <div className="view-state-text">
+            {error ?? t("The symbol may have been removed by a reindex.")}
+          </div>
           <button type="button" className="btn btn-ghost" onClick={reload}>
-            <RefreshCw size={13} /> Retry
+            <RefreshCw size={13} /> {t("Retry")}
           </button>
         </div>
       </div>
@@ -366,7 +383,10 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
     codeStart = fileSource.startLine && fileSource.startLine > 0 ? fileSource.startLine : 1;
     highlight = isFile ? null : { start: node.startLine, end: node.endLine };
   } else if (showWholeFile && fileError && !fileLoading) {
-    codeNotice = `Couldn’t load the whole file: ${fileError}. Showing ${isFile ? "the indexed slice" : "the symbol only"}.`;
+    codeNotice = t("Couldn’t load the whole file: {error}. Showing {what}.", {
+      error: fileError,
+      what: isFile ? t("the indexed slice") : t("the symbol only"),
+    });
   }
 
   const codeLanguage =
@@ -379,7 +399,7 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
   return (
     <div className="symbol-view">
       <div className="sym-toolbar">
-        <nav className="sym-breadcrumbs" aria-label="Symbol location">
+        <nav className="sym-breadcrumbs" aria-label={t("Symbol location")}>
           {isFile ? (
             <span
               className="sym-crumb sym-crumb--file sym-crumb--current"
@@ -395,8 +415,8 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
                 type="button"
                 className="sym-crumb sym-crumb--file"
                 onClick={() => void openFileCrumb()}
-                title={`${node.filePath} — open file`}
-                aria-label={`Open file ${node.filePath}`}
+                title={t("{path} — open file", { path: node.filePath })}
+                aria-label={t("Open file {path}", { path: node.filePath })}
               >
                 <FileCode size={12} className="sym-crumb-icon" aria-hidden="true" />
                 <PathText path={node.filePath} maxDirChars={20} />
@@ -425,25 +445,28 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
               </span>
             </>
           )}
-          <span className="sym-range" title={`Lines ${node.startLine}–${node.endLine}`}>
+          <span
+            className="sym-range"
+            title={t("Lines {start}–{end}", { start: node.startLine, end: node.endLine })}
+          >
             {rangeLabel}
           </span>
         </nav>
         <div className="sym-toolbar-right">
           {showWholeFile && fileLoading ? (
             <span className="sym-file-status">
-              <LoaderCircle size={12} className="spin" /> Loading file…
+              <LoaderCircle size={12} className="spin" /> {t("Loading file…")}
             </span>
           ) : null}
           {!isFile ? (
-            <div className="seg" role="group" aria-label="Code scope">
+            <div className="seg" role="group" aria-label={t("Code scope")}>
               <button
                 type="button"
                 className={`seg-btn${!wholeFile ? " is-active" : ""}`}
                 onClick={() => setWholeFile(false)}
                 aria-pressed={!wholeFile}
               >
-                Symbol
+                {t("Symbol")}
               </button>
               <button
                 type="button"
@@ -451,38 +474,38 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
                 onClick={() => setWholeFile(true)}
                 aria-pressed={wholeFile}
               >
-                Whole file
+                {t("Whole file")}
               </button>
             </div>
           ) : (
-            <span className="pill pill--muted">Whole file</span>
+            <span className="pill pill--muted">{t("Whole file")}</span>
           )}
         </div>
       </div>
 
       <div className="sym-cols">
         <EdgeRail
-          title="Callers"
-          hint="Incoming references"
+          title={t("Callers")}
+          hint={t("Incoming references")}
           groups={callers}
-          empty="No incoming references found."
+          empty={t("No incoming references found.")}
           side="left"
           currentId={node.id}
           onSelectNode={onSelectNode}
         />
 
-        <section className="sym-center" aria-label="Source code">
+        <section className="sym-center" aria-label={t("Source code")}>
           {codeNotice ? (
             <div className="sym-notice" role="status">
               <AlertTriangle size={13} />
               <span>{codeNotice}</span>
               {!isFile ? (
                 <button type="button" className="link-btn" onClick={() => setWholeFile(false)}>
-                  Symbol only
+                  {t("Symbol only")}
                 </button>
               ) : null}
               <button type="button" className="link-btn" onClick={() => setFileNonce((n) => n + 1)}>
-                Retry
+                {t("Retry")}
               </button>
             </div>
           ) : null}
@@ -494,7 +517,7 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
           {members.length > 0 ? (
             <div className={`sym-members${node.kind === "class" ? " sym-members--class" : ""}`}>
               <div className="sym-members-head">
-                <span className="section-label">Members</span>
+                <span className="section-label">{t("Members")}</span>
                 <span className="sym-members-count">{members.length}</span>
               </div>
               <div className="sym-members-list">
@@ -521,15 +544,15 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
             highlight={highlight}
             scrollKey={scrollKey}
             language={codeLanguage}
-            emptyText={isFile ? "File is empty." : "No source available for this symbol."}
+            emptyText={isFile ? t("File is empty.") : t("No source available for this symbol.")}
           />
         </section>
 
         <EdgeRail
-          title="Callees & references"
-          hint="Outgoing references"
+          title={t("Callees & references")}
+          hint={t("Outgoing references")}
           groups={callees}
-          empty="No outgoing references found."
+          empty={t("No outgoing references found.")}
           side="right"
           currentId={node.id}
           onSelectNode={onSelectNode}

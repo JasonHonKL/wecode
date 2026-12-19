@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CornerDownRight, LoaderCircle, Search, X } from "lucide-react";
 import { searchNodes } from "../../lib/ipc";
 import { errMsg, kindLabel, shortenPath } from "../../lib/format";
+import { useI18n } from "../../i18n";
 import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import type { NodeRef, SearchHit } from "../../types/wire";
 import { KindGlyph } from "../KindGlyph";
@@ -24,6 +25,7 @@ export function SymbolField({
   selectedNode,
   onUseSelected,
 }: SymbolFieldProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [results, setResults] = useState<SearchHit[]>([]);
@@ -102,9 +104,9 @@ export function SymbolField({
             type="button"
             className="link-btn flow-use-selected"
             onClick={onUseSelected}
-            title={`Use the currently selected symbol (${selectedNode.name})`}
+            title={t("Use the currently selected symbol ({name})", { name: selectedNode.name })}
           >
-            <CornerDownRight size={11} /> Use selected: {selectedNode.name}
+            <CornerDownRight size={11} /> {t("Use selected: {name}", { name: selectedNode.name })}
           </button>
         ) : null}
       </div>
@@ -122,8 +124,8 @@ export function SymbolField({
             type="button"
             className="icon-btn icon-btn--sm"
             onClick={clear}
-            aria-label={`Clear ${label.toLowerCase()}`}
-            title="Choose a different symbol"
+            aria-label={t("Clear {label}", { label: label.toLowerCase() })}
+            title={t("Choose a different symbol")}
           >
             <X size={13} />
           </button>
@@ -157,20 +159,22 @@ export function SymbolField({
             }}
             spellCheck={false}
             autoComplete="off"
-            aria-label={`Search ${label.toLowerCase()} symbol`}
+            aria-label={t("Search {label} symbol", { label: label.toLowerCase() })}
           />
           {busy ? <LoaderCircle size={13} className="spin flow-input-spin" /> : null}
           {open ? (
             <div className="flow-dropdown" role="listbox">
               {!trimmed ? (
-                <div className="flow-dropdown-state">Type a symbol name to search…</div>
+                <div className="flow-dropdown-state">{t("Type a symbol name to search…")}</div>
               ) : error ? (
                 <div className="flow-dropdown-state is-error">{error}</div>
               ) : searched && !busy && results.length === 0 ? (
-                <div className="flow-dropdown-state">No symbols match “{trimmed}”.</div>
+                <div className="flow-dropdown-state">
+                  {t("No symbols match “{query}”.", { query: trimmed })}
+                </div>
               ) : results.length === 0 ? (
                 <div className="flow-dropdown-state">
-                  <LoaderCircle size={12} className="spin" /> Searching…
+                  <LoaderCircle size={12} className="spin" /> {t("Searching…")}
                 </div>
               ) : (
                 results.map((hit, i) => (

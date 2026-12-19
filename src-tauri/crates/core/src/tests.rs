@@ -2511,3 +2511,318 @@ start();
     assert!(v["edges"][0]["source"].is_string());
     assert_eq!(v["edges"][0]["provenance"], "tree-sitter");
 }
+
+// ---------------------------------------------------------------------------
+// Graph diff (base index vs worktree index)
+// ---------------------------------------------------------------------------
+
+const DIFF_BASE_LIB_TS: &str = r#"export function unchanged(x: number): number {
+  return x + 1;
+}
+
+export function helper(): number {
+  return 7;
+}
+
+export function bodyChanged(x: number): number {
+  return x + 1;
+}
+
+export function sigChanged(x: number): number {
+  return x;
+}
+
+export function deletedFn(x: number): number {
+  return x * 2;
+}
+
+export class Widget {
+  render(): string {
+    return "v1";
+  }
+
+  stable(): number {
+    return 1;
+  }
+}
+
+export function caller(): number {
+  return bodyChanged(1) + sigChanged(2);
+}
+"#;
+
+const DIFF_HEAD_LIB_TS: &str = r#"export function unchanged(x: number): number {
+  return x + 1;
+}
+
+export function helper(): number {
+  return 7;
+}
+
+export function bodyChanged(x: number): number {
+  return x + 2;
+}
+
+export function sigChanged(x: number, y?: number): number {
+  return x;
+}
+
+export class Widget {
+  render(): string {
+    return "v2";
+  }
+
+  stable(): number {
+    return 1;
+  }
+}
+
+export function caller(): number {
+  return bodyChanged(1) + sigChanged(2);
+}
+"#;
+
+const DIFF_NEW_TS: &str = r#"import { helper, bodyChanged } from "./lib";
+
+export function addedFn(): number {
+  return helper() + bodyChanged(1);
+}
+"#;
+
+const DIFF_LEGACY_TS: &str = r#"import { deletedFn } from "./lib";
+
+export function legacyCaller(): number {
+  return deletedFn(1);
+}
+"#;
+
+const DIFF_EXTRA_TS: &str = r#"export function stableExtra(): number {
+  return 5;
+}
+"#;
+
+#[test]
+fn diff_graphs_reports_symbol_changes_and_neighborhood() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base_root = tmp.path().join("base");
+    let head_root = tmp.path().join("head");
+    for (path, content) in [
+        ("src/lib.ts", DIFF_BASE_LIB_TS),
+        (
+            "src/old.ts",
+            "export function removedFileFn(): number {\n  return 9;\n}\n",
+        ),
+        ("src/legacy.ts", DIFF_LEGACY_TS),
+        ("src/extra.ts", DIFF_EXTRA_TS),
+    ] {
+        write_file(&base_root, path, content);
+    }
+    for (path, content) in [
+        ("src/lib.ts", DIFF_HEAD_LIB_TS),
+        ("src/new.ts", DIFF_NEW_TS),
+        ("src/legacy.ts", DIFF_LEGACY_TS),
+        ("src/extra.ts", DIFF_EXTRA_TS),
+    ] {
+        write_file(&head_root, path, content);
+    }
+    let base_db = tmp.path().join("base.db");
+    let head_db = tmp.path().join("head.db");
+    let base_summary = index_project(&base_root, &base_db, &|_| {}).unwrap();
+    let head_summary = index_project(&head_root, &head_db, &|_| {}).unwrap();
+    assert!(base_summary.errors.is_empty(), "{:?}", base_summary.errors);
+    assert!(head_summary.errors.is_empty(), "{:?}", head_summary.errors);
+
+    let payload = diff_graphs(&base_db, &base_root, &head_db, &head_root).unwrap();
+    assert_eq!(payload.symbols.len(), 7, "symbols: {payload:?}");
+
+    let find = |qname: &str| {
+        payload
+            .symbols
+            .iter()
+            .find(|s| s.node.qualified_name == qname)
+            .unwrap_or_else(|| panic!("missing changed symbol {qname}: {payload:?}"))
+    };
+
+    // Modified body (same signature): exact counts + condensed diff with line numbers.
+    let body = find("bodyChanged");
+    assert_eq!(body.change, "modified");
+    assert_eq!((body.additions, body.deletions), (1, 1));
+    let kinds: Vec<&str> = body.diff.iter().map(|d| d.kind.as_str()).collect();
+    assert_eq!(kinds, vec!["ctx", "del", "add", "ctx"]);
+    assert_eq!(body.diff[0].old_line, Some(1));
+    assert_eq!(body.diff[0].new_line, Some(1));
+    assert_eq!(body.diff[1].old_line, Some(2));
+    assert_eq!(body.diff[1].new_line, None);
+    assert_eq!(body.diff[2].old_line, None);
+    assert_eq!(body.diff[2].new_line, Some(2));
+    assert_eq!(body.diff[3].old_line, Some(3));
+    assert_eq!(body.diff[3].new_line, Some(3));
+    assert!(body.diff[1].text.contains("x + 1"));
+    assert!(body.diff[2].text.contains("x + 2"));
+
+    // Signature changed, body line identical -> still modified; only 1 ctx line kept.
+    let sig = find("sigChanged");
+    assert_eq!(sig.change, "modified");
+    assert_eq!((sig.additions, sig.deletions), (1, 1));
+    assert!(sig.node.signature.as_deref().unwrap_or("").contains("y?: number"));
+    let kinds: Vec<&str> = sig.diff.iter().map(|d| d.kind.as_str()).collect();
+    assert_eq!(kinds, vec!["del", "add", "ctx"]);
+    assert_eq!(sig.diff[0].old_line, Some(1));
+    assert_eq!(sig.diff[1].new_line, Some(1));
+    assert_eq!(sig.diff[2].old_line, Some(2));
+    assert_eq!(sig.diff[2].new_line, Some(2));
+    assert_eq!(sig.diff[2].text.trim(), "return x;");
+
+    // Deleted function: base NodeRef, all lines deleted, additions 0.
+    let deleted = find("deletedFn");
+    assert_eq!(deleted.change, "deleted");
+    assert_eq!((deleted.additions, deleted.deletions), (0, 3));
+    assert_eq!(deleted.node.file_path, "src/lib.ts");
+    assert_eq!(deleted.diff.len(), 3);
+    assert!(deleted.diff.iter().all(|d| d.kind == "del" && d.new_line.is_none()));
+    assert_eq!(
+        deleted.diff.iter().map(|d| d.old_line).collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3)]
+    );
+
+    // Class + method changed; unchanged method excluded.
+    let widget = find("Widget");
+    assert_eq!(widget.change, "modified");
+    assert_eq!((widget.additions, widget.deletions), (1, 1));
+    let render = find("Widget.render");
+    assert_eq!(render.change, "modified");
+    assert_eq!((render.additions, render.deletions), (1, 1));
+    assert!(render.node.kind == "method");
+    let stable = "Widget.stable";
+    assert!(payload
+        .symbols
+        .iter()
+        .all(|s| s.node.qualified_name != stable));
+
+    // Added function in new file: head NodeRef, all lines added.
+    let added = find("addedFn");
+    assert_eq!(added.change, "added");
+    assert_eq!((added.additions, added.deletions), (3, 0));
+    assert_eq!(added.node.file_path, "src/new.ts");
+    assert_eq!(added.diff.len(), 3);
+    assert!(added.diff.iter().all(|d| d.kind == "add" && d.old_line.is_none()));
+    assert_eq!(
+        added.diff.iter().map(|d| d.new_line).collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3)]
+    );
+
+    // Deleted file's symbol reported as deleted.
+    let removed = find("removedFileFn");
+    assert_eq!(removed.change, "deleted");
+    assert_eq!(removed.node.file_path, "src/old.ts");
+    assert_eq!((removed.additions, removed.deletions), (0, 3));
+    assert!(removed.diff.iter().all(|d| d.kind == "del"));
+
+    // Unchanged symbols are excluded.
+    for qname in ["unchanged", "helper", "caller", "legacyCaller", "stableExtra"] {
+        assert!(
+            payload.symbols.iter().all(|s| s.node.qualified_name != qname && s.node.name != qname),
+            "unchanged symbol {qname} should not be reported"
+        );
+    }
+
+    // Deterministic sort by (file_path, start_line, name, id).
+    for pair in payload.symbols.windows(2) {
+        let a = &pair[0].node;
+        let b = &pair[1].node;
+        assert!(
+            (&a.file_path, a.start_line, &a.name, &a.id)
+                <= (&b.file_path, b.start_line, &b.name, &b.id),
+            "symbols not sorted: {a:?} before {b:?}"
+        );
+    }
+
+    // Neighborhood: callers/callees around changed symbols, never changed symbols themselves.
+    let changed_ids: std::collections::HashSet<&str> =
+        payload.symbols.iter().map(|s| s.node.id.as_str()).collect();
+    assert!(
+        payload.neighbors.iter().all(|n| !changed_ids.contains(n.id.as_str())),
+        "neighbors must not include changed symbols"
+    );
+    let neighbor = |name: &str| {
+        payload
+            .neighbors
+            .iter()
+            .find(|n| n.name == name)
+            .unwrap_or_else(|| panic!("missing neighbor {name}: {:?}", payload.neighbors))
+    };
+    let caller = neighbor("caller");
+    assert_eq!(caller.kind, "function");
+    assert_eq!(caller.file_path, "src/lib.ts");
+    // Head NodeRef is preferred: caller moved up in head because deletedFn was removed.
+    let head_caller = get_node(&head_db, &head_root, &caller.id).unwrap().node;
+    let base_caller = get_node(&base_db, &base_root, &caller.id).unwrap().node;
+    assert_eq!(caller.start_line, head_caller.start_line);
+    assert_ne!(head_caller.start_line, base_caller.start_line);
+    assert!(payload.neighbors.iter().any(|n| n.name == "helper"));
+    // Base-only edge reaches legacyCaller, which still exists in head (unchanged source).
+    assert!(payload.neighbors.iter().any(|n| n.name == "legacyCaller"));
+
+    // Edges connect changed <-> neighbor and changed <-> changed.
+    let node_id = |name: &str| -> String {
+        payload
+            .symbols
+            .iter()
+            .find(|s| s.node.name == name)
+            .map(|s| s.node.id.clone())
+            .or_else(|| payload.neighbors.iter().find(|n| n.name == name).map(|n| n.id.clone()))
+            .unwrap_or_else(|| panic!("no node named {name}"))
+    };
+    let has_edge = |src: &str, tgt: &str, kind: &str| -> bool {
+        let (s, t) = (node_id(src), node_id(tgt));
+        payload
+            .edges
+            .iter()
+            .any(|e| e.source == s && e.target == t && e.kind == kind)
+    };
+    assert!(has_edge("addedFn", "bodyChanged", "calls"), "changed<->changed edge");
+    assert!(has_edge("addedFn", "helper", "calls"), "head edge to neighbor");
+    assert!(has_edge("caller", "bodyChanged", "calls"), "caller -> changed");
+    assert!(has_edge("caller", "sigChanged", "calls"), "caller -> changed (sig)");
+    assert!(has_edge("legacyCaller", "deletedFn", "calls"), "base edge to neighbor");
+
+    let allowed: std::collections::HashSet<&str> = changed_ids
+        .iter()
+        .copied()
+        .chain(payload.neighbors.iter().map(|n| n.id.as_str()))
+        .collect();
+    for edge in &payload.edges {
+        assert!(
+            allowed.contains(edge.source.as_str()) && allowed.contains(edge.target.as_str()),
+            "edge endpoint outside changed ∪ neighbors: {edge:?}"
+        );
+    }
+    // Deterministic edge order.
+    for pair in payload.edges.windows(2) {
+        let a = &pair[0];
+        let b = &pair[1];
+        assert!(
+            (&a.source, &a.target, &a.kind, a.line, a.column)
+                <= (&b.source, &b.target, &b.kind, b.line, b.column),
+            "edges not sorted: {a:?} before {b:?}"
+        );
+    }
+
+    // Calling again yields the same payload.
+    let again = diff_graphs(&base_db, &base_root, &head_db, &head_root).unwrap();
+    assert_eq!(payload, again);
+
+    // Wire shape: camelCase fields with null Option lines.
+    let json = serde_json::to_value(&payload).unwrap();
+    assert_eq!(json["symbols"][0]["change"], "modified");
+    assert!(json["symbols"][0]["node"]["filePath"].is_string());
+    let add_line = payload
+        .symbols
+        .iter()
+        .flat_map(|s| s.diff.iter())
+        .find(|d| d.kind == "add")
+        .unwrap();
+    let v = serde_json::to_value(add_line).unwrap();
+    assert_eq!(v["oldLine"], serde_json::Value::Null);
+    assert!(v["newLine"].is_number());
+}

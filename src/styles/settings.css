@@ -1162,3 +1162,11 @@ html[data-reduce-motion="true"] .settings-topbar-btn {
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
 }
+
+/* Interface language control: small icon beside the row label. */
+.settings-row-label-icon {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 2px;
+  color: var(--muted);
+}

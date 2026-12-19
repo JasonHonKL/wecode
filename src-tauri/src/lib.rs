@@ -1,4 +1,6 @@
+pub mod agents;
 mod commands;
+pub mod rules;
 pub mod worktree;
 
 use std::path::{Path, PathBuf};
@@ -45,6 +47,9 @@ pub struct UiSettings {
     /// "dark" | "light" | "system"; stored as given, None = unset/default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    /// UI + explanation language: "en" | "zh"; stored as given, None = unset/default ("en").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 pub fn project_db_path(data_dir: &Path, root: &Path) -> PathBuf {
@@ -98,6 +103,36 @@ mod tests {
         // UiSettings::default() serializes without a theme key.
         assert!(UiSettings::default().theme.is_none());
         assert!(!serde_json::to_value(UiSettings::default()).unwrap().as_object().unwrap().contains_key("theme"));
+    }
+
+    #[test]
+    fn settings_ui_language_roundtrip_and_defaults() {
+        for value in ["en", "zh"] {
+            let s: Settings =
+                serde_json::from_str(&format!(r#"{{"ui":{{"language":"{value}"}}}}"#)).unwrap();
+            assert_eq!(s.ui.language.as_deref(), Some(value));
+            let v = serde_json::to_value(&s).unwrap();
+            assert_eq!(v["ui"]["language"], value);
+            let back: Settings = serde_json::from_value(v.clone()).unwrap();
+            assert_eq!(back.ui.language.as_deref(), Some(value));
+            assert_eq!(serde_json::to_value(&back).unwrap(), v);
+        }
+        // Absent or null language loads as None and None is skipped when serializing.
+        let absent: Settings = serde_json::from_str(r#"{"ui":{}}"#).unwrap();
+        assert!(absent.ui.language.is_none());
+        let null_lang: Settings = serde_json::from_str(r#"{"ui":{"language":null}}"#).unwrap();
+        assert!(null_lang.ui.language.is_none());
+        assert_eq!(serde_json::to_value(&absent).unwrap()["ui"], serde_json::json!({}));
+        // Language composes with the other UI fields, and legacy files without it still load.
+        let combo: Settings = serde_json::from_str(
+            r#"{"ui":{"textSize":"large","theme":"dark","language":"zh"}}"#,
+        )
+        .unwrap();
+        assert_eq!(combo.ui.language.as_deref(), Some("zh"));
+        assert_eq!(combo.ui.theme.as_deref(), Some("dark"));
+        assert_eq!(combo.ui.text_size.as_deref(), Some("large"));
+        let old: Settings = serde_json::from_str(r#"{"ui":{"theme":"light"}}"#).unwrap();
+        assert!(old.ui.language.is_none());
     }
 
     #[test]
@@ -195,6 +230,7 @@ pub fn run() {
             commands::detect_agents,
             commands::list_agent_models,
             commands::get_annotation,
+            commands::get_brief_coverage,
             commands::explain_target,
             commands::cancel_explain,
             commands::list_threads,
@@ -206,8 +242,25 @@ pub fn run() {
             commands::list_worktrees,
             commands::create_agent_worktree,
             commands::get_worktree_diff,
+            commands::get_review_diff,
+            commands::get_review_overview,
+            commands::explain_change,
+            commands::get_change_annotation,
+            commands::explain_pr_overview,
+            commands::get_pr_overview_annotation,
+            commands::get_review_file,
+            commands::get_review_rules,
+            commands::set_review_rules,
+            commands::run_review_checks,
+            commands::validate_review,
             commands::commit_and_push_worktree,
             commands::predict_prompt_paths,
+            commands::list_agent_runs,
+            commands::start_agent_run,
+            commands::stop_agent_run,
+            commands::get_agent_run_log,
+            commands::manager_chat,
+            commands::cancel_manager_chat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

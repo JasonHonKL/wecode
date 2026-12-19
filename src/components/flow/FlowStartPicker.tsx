@@ -1,9 +1,10 @@
 import { AlertTriangle, CornerDownRight, Info, LoaderCircle, Route } from "lucide-react";
-import { entryFileMeta } from "../../lib/entries";
+import { entryFileMeta, rootKindLabel } from "../../lib/entries";
 import { basename, dirname } from "../../lib/format";
 import type { EntryPointFile, EntryPointsPayload, NodeRef } from "../../types/wire";
 import { KindGlyph } from "../KindGlyph";
 import { SymbolField } from "./SymbolField";
+import { useI18n } from "../../i18n";
 
 interface FlowStartPickerProps {
   data: EntryPointsPayload | null;
@@ -25,6 +26,7 @@ interface StartFileRowProps {
 }
 
 function StartFileRow({ row, test = false, onPick }: StartFileRowProps) {
+  const { t } = useI18n();
   const filePath = row.node.filePath || row.node.qualifiedName || row.node.name;
   const base = basename(filePath) || row.node.name;
   const dir = dirname(filePath);
@@ -33,7 +35,7 @@ function StartFileRow({ row, test = false, onPick }: StartFileRowProps) {
       type="button"
       className="flow-start-row"
       onClick={() => onPick(row.node)}
-      title={`Follow the call flow from ${filePath}`}
+      title={t("Follow the call flow from {path}", { path: filePath })}
     >
       <KindGlyph kind="file" size="sm" />
       <span className="flow-start-row-body">
@@ -42,8 +44,8 @@ function StartFileRow({ row, test = false, onPick }: StartFileRowProps) {
             {base}
           </span>
           {test ? (
-            <span className="entry-root-pill entry-root-pill--test" title="Test file">
-              test
+            <span className="entry-root-pill entry-root-pill--test" title={t("Test file")}>
+              {rootKindLabel("test")}
             </span>
           ) : null}
           {dir ? (
@@ -55,7 +57,7 @@ function StartFileRow({ row, test = false, onPick }: StartFileRowProps) {
         <span className="flow-start-row-meta">{entryFileMeta(row.callCount, row.reaches)}</span>
       </span>
       <span className="flow-start-row-go" aria-hidden="true">
-        <span>Follow flow</span>
+        <span>{t("Follow flow")}</span>
         <CornerDownRight size={13} />
       </span>
     </button>
@@ -76,6 +78,7 @@ export function FlowStartPicker({
   onUseSelected,
   onRetry,
 }: FlowStartPickerProps) {
+  const { t } = useI18n();
   const topLevel = data?.topLevel ?? [];
   const tests = data?.tests ?? [];
   const hasRows = topLevel.length > 0 || tests.length > 0;
@@ -92,21 +95,22 @@ export function FlowStartPicker({
         </div>
         <div className="flow-start-intro-copy">
           <h3 className="flow-start-intro-title" id="flow-start-intro-title">
-            Pick where execution begins
+            {t("Pick where execution begins")}
           </h3>
           <p className="flow-start-intro-text">
-            Start from an entry file that runs first, a test, or any symbol — we’ll map every call
-            path from there, branch by branch.
+            {t("Start from an entry file that runs first, a test, or any symbol — we’ll map every call path from there, branch by branch.")}
           </p>
           {hasNodeSelection && selectedNode ? (
             <button
               type="button"
               className="flow-start-use-selected"
               onClick={onUseSelected}
-              title={`Start the flow from the selected symbol (${selectedNode.name})`}
+              title={t("Start the flow from the selected symbol ({name})", {
+                name: selectedNode.name,
+              })}
             >
               <CornerDownRight size={12} aria-hidden="true" />
-              <span>Use selected:</span>
+              <span>{t("Use selected:")}</span>
               <strong>{selectedNode.name}</strong>
             </button>
           ) : null}
@@ -116,25 +120,31 @@ export function FlowStartPicker({
       <section className="flow-start-section" aria-labelledby="flow-start-here-label">
         <div className="flow-start-section-head">
           <span className="section-label" id="flow-start-here-label">
-            Start here
+            {t("Start here")}
           </span>
           <span className="flow-start-section-hint">
-            Entry files that run first — click one to follow its calls.
+            {t("Entry files that run first — click one to follow its calls.")}
           </span>
         </div>
 
         {error ? (
           <div className="banner banner--error flow-banner flow-start-error" role="alert">
             <AlertTriangle size={15} />
-            <span className="banner-grow">Couldn’t load entry files: {error}</span>
+            <span className="banner-grow">
+              {t("Couldn’t load entry files: {error}", { error })}
+            </span>
             <button type="button" className="link-btn" onClick={onRetry}>
-              Retry
+              {t("Retry")}
             </button>
           </div>
         ) : null}
 
         {showSkeleton ? (
-          <div className="flow-start-card" role="status" aria-label="Loading entry files">
+          <div
+            className="flow-start-card"
+            role="status"
+            aria-label={t("Loading entry files")}
+          >
             {[0, 1, 2].map((i) => (
               <div className="flow-start-skel-row" key={i}>
                 <span className="skel skel-block flow-start-skel-glyph" />
@@ -149,8 +159,7 @@ export function FlowStartPicker({
           <div className="flow-start-empty-note">
             <Info size={14} aria-hidden="true" />
             <span>
-              No entry files detected yet. Search for any symbol below to follow its calls from
-              there.
+              {t("No entry files detected yet. Search for any symbol below to follow its calls from there.")}
             </span>
           </div>
         ) : showList ? (
@@ -166,25 +175,27 @@ export function FlowStartPicker({
 
         {data !== null && loading ? (
           <div className="flow-start-refreshing" role="status">
-            <LoaderCircle size={11} className="spin" /> Refreshing entry files…
+            <LoaderCircle size={11} className="spin" /> {t("Refreshing entry files…")}
           </div>
         ) : null}
       </section>
 
-      <section className="flow-start-section flow-start-section--search" aria-label="Start from any symbol">
+      <section
+        className="flow-start-section flow-start-section--search"
+        aria-label={t("Start from any symbol")}
+      >
         <SymbolField
-          label="Or start from any symbol…"
+          label={t("Or start from any symbol…")}
           value={null}
           onChange={(node) => {
             if (node) onPick(node);
           }}
-          placeholder="Search for a function, class, or file…"
+          placeholder={t("Search for a function, class, or file…")}
           selectedNode={null}
           onUseSelected={() => undefined}
         />
         <p className="flow-start-search-hint">
-          No entry file in mind? Search for any function, class, or file by name and follow what it
-          calls.
+          {t("No entry file in mind? Search for any function, class, or file by name and follow what it calls.")}
         </p>
       </section>
     </div>
