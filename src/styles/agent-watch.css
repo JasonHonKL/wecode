@@ -2,6 +2,60 @@
    Multi-Agent PR Path Coordinator, PR Review Path Watcher & Compact File Tree
    ========================================================================== */
 
+/* ---------- TopBar flex layout (prevents Search from overlapping View tabs) ---------- */
+
+.topbar {
+  gap: 8px;
+}
+
+.topbar-tabs {
+  margin-left: auto;
+  margin-right: auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.topbar-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.topbar-search {
+  position: static !important;
+  left: auto !important;
+  top: auto !important;
+  transform: none !important;
+  width: clamp(148px, 14vw, 220px);
+  flex-shrink: 0;
+}
+
+@media (max-width: 1260px) {
+  .topbar-search {
+    width: 32px !important;
+    padding: 0 !important;
+    justify-content: center;
+  }
+  .topbar-search-text,
+  .topbar-kbd {
+    display: none !important;
+  }
+  .view-tab {
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 980px) {
+  .view-tab span {
+    display: none;
+  }
+  .view-tab.is-active span {
+    display: inline;
+  }
+  .topbar-watch-btn span:not(.topbar-watch-badge):not(.topbar-conflict-dot) {
+    display: none;
+  }
+}
+
 /* ---------- TopBar Agents & PR toggle ---------- */
 
 .topbar-watch-btn {
@@ -827,4 +881,719 @@
 
 .aw-review-note strong {
   color: var(--ink-2);
+}
+
+/* ---------- Agent Pre-Change Node Plan Graph (Center Canvas) ---------- */
+
+.apg-toolbar {
+  max-width: calc(100% - 24px);
+}
+
+.apg-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-line);
+}
+
+.apg-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  padding: 0 7px;
+}
+
+.apg-agent-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.apg-summary-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding-top: 1px;
+}
+
+.apg-summary-line strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.apg-col-header {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: 4px;
+  border: 1px dashed var(--hairline-strong);
+  background: rgba(27, 26, 20, 0.85);
+  pointer-events: none;
+}
+
+.apg-col-header.is-planned {
+  border-style: solid;
+  border-color: var(--accent-line);
+  background: rgba(212, 139, 150, 0.1);
+}
+
+.apg-col-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.apg-col-header.is-planned .apg-col-title {
+  color: var(--accent-strong);
+}
+
+.apg-col-sub {
+  font-size: 10px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.apg-node {
+  justify-content: space-between;
+  padding: 7px 10px 7px 11px;
+}
+
+.apg-node.is-role-planned {
+  background: #201c16;
+}
+
+.apg-node.is-role-caller,
+.apg-node.is-role-callee {
+  opacity: 0.92;
+}
+
+.apg-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.apg-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--paper-inset);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.apg-role-pill.is-planned {
+  color: var(--accent-strong);
+  border-color: var(--accent-line);
+  background: var(--accent-dim);
+}
+
+.apg-role-pill.is-added {
+  color: var(--green) !important;
+  border-color: rgba(141, 181, 140, 0.45) !important;
+  background: var(--green-dim);
+}
+
+.apg-conflict-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: var(--amber-dim);
+  border: 1px solid rgba(207, 167, 108, 0.45);
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+}
+
+.apg-agent-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.apg-node-purpose {
+  font-size: 10.5px;
+  line-height: 1.32;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.apg-node-file {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Tactical Command Map (Full-Repo Theatre Sectors + Enlarged Function Blueprint)
+   ========================================================================== */
+
+.tac-map-view {
+  background:
+    radial-gradient(880px 420px at 50% 18%, rgba(120, 175, 167, 0.05), transparent 72%),
+    var(--paper);
+}
+
+.tac-op-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tac-op-tag.is-add {
+  background: rgba(141, 181, 140, 0.16);
+  border: 1px solid rgba(141, 181, 140, 0.48);
+  color: var(--green);
+}
+
+.tac-op-tag.is-mod {
+  background: rgba(120, 175, 167, 0.15);
+  border: 1px solid rgba(120, 175, 167, 0.45);
+  color: var(--teal);
+}
+
+.tac-op-tag.is-del {
+  background: rgba(217, 136, 136, 0.15);
+  border: 1px solid rgba(217, 136, 136, 0.48);
+  color: var(--red);
+}
+
+.is-strike {
+  text-decoration: line-through;
+  opacity: 0.8;
+}
+
+.tac-legend-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+/* ---------- Theatre Sector Card (Level 1) ---------- */
+
+.tac-sector {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  background: rgba(27, 26, 20, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  transition:
+    opacity 150ms var(--ease),
+    transform 120ms var(--ease),
+    border-color 140ms var(--ease),
+    box-shadow 140ms var(--ease);
+}
+
+.tac-sector:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent-line) !important;
+}
+
+.tac-sector.is-clear {
+  background: rgba(22, 21, 15, 0.82);
+  border-style: dashed;
+  border-color: var(--hairline);
+}
+
+.tac-sector.is-dimmed {
+  opacity: 0.34;
+}
+
+.tac-sector.is-dimmed:hover {
+  opacity: 0.85;
+}
+
+.tac-sector.is-contested {
+  background: linear-gradient(180deg, rgba(207, 167, 108, 0.08), rgba(27, 26, 20, 0.96));
+  box-shadow: 0 0 0 1px rgba(207, 167, 108, 0.32), 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+.tac-sector-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.tac-sector-coord {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--paper-inset);
+  color: var(--faint);
+}
+
+.tac-sector-path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-sector-enlarge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--faint);
+  padding: 2px 5px;
+  border-radius: 2px;
+  border: 1px solid var(--hairline-soft);
+  background: var(--paper-inset);
+}
+
+.tac-sector:hover .tac-sector-enlarge {
+  color: var(--accent-strong);
+  border-color: var(--accent-line);
+}
+
+.tac-sector-units {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+  min-height: 19px;
+}
+
+.tac-unit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 2px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--paper-inset);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.tac-unit-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  animation: pulseDot 1.6s ease-in-out infinite;
+}
+
+.tac-contested-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 2px;
+  background: var(--amber-dim);
+  border: 1px solid rgba(207, 167, 108, 0.55);
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.tac-clear-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.tac-sector-quiet-files {
+  margin-top: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ghost);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-sector-ops {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 7px;
+  flex: 1;
+}
+
+.tac-op-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 2px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  min-width: 0;
+}
+
+.tac-op-row.is-contested {
+  border-color: rgba(207, 167, 108, 0.45);
+}
+
+.tac-op-fn {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-op-fn strong {
+  font-weight: 650;
+}
+
+.tac-op-kind {
+  color: var(--faint);
+  font-size: 9.5px;
+}
+
+.tac-op-file {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.tac-op-more {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--accent);
+  padding-left: 2px;
+}
+
+.tac-sector-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 5px;
+  border-top: 1px solid var(--hairline-soft);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.tac-tally {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+}
+
+.tac-tally .is-add {
+  color: var(--green);
+}
+
+.tac-tally .is-mod {
+  color: var(--teal);
+}
+
+.tac-tally .is-del {
+  color: var(--red);
+}
+
+/* ---------- Enlarged Sector Function Blueprint Cards (Level 2) ---------- */
+
+.tac-bp-card {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px 11px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  border-left-width: 3px;
+  background: var(--paper-2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+}
+
+.tac-bp-card.is-added {
+  border-style: dashed;
+  border-left-style: solid;
+  border-color: rgba(141, 181, 140, 0.55);
+  border-left-color: var(--green);
+  background: linear-gradient(180deg, rgba(141, 181, 140, 0.08), rgba(22, 24, 19, 0.95));
+}
+
+.tac-bp-card.is-modified {
+  background: #201d16;
+}
+
+.tac-bp-card.is-deleted {
+  border-style: dashed;
+  border-left-style: solid;
+  border-color: rgba(217, 136, 136, 0.5);
+  border-left-color: var(--red);
+  background: rgba(34, 21, 21, 0.85);
+}
+
+.tac-bp-card.is-contested {
+  border-color: rgba(207, 167, 108, 0.65) !important;
+  border-left-color: var(--amber) !important;
+}
+
+.tac-bp-card.is-untouched,
+.tac-bp-card.is-caller,
+.tac-bp-card.is-callee {
+  opacity: 0.78;
+}
+
+.tac-bp-card.is-clickable:hover {
+  opacity: 1;
+  border-color: var(--accent-line);
+}
+
+.tac-bp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tac-bp-ext {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+}
+
+.tac-bp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tac-bp-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-bp-file {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.tac-bp-sig {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--purple);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-bp-summary {
+  font-size: 10.5px;
+  line-height: 1.32;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tac-bp-loc {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+/* ---------- Roster Panel Function-Operation List ---------- */
+
+.aw-theatre-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 30px;
+  margin-bottom: 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+}
+
+.aw-theatre-btn:hover {
+  background: var(--paper-4);
+  color: var(--ink);
+}
+
+.aw-theatre-btn.is-selected {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.aw-fn-ops {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.aw-fn-op-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 3px;
+  background: var(--paper-2);
+  border: 1px solid var(--hairline-soft);
+}
+
+.aw-fn-op-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aw-fn-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-fn-kind {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.aw-fn-summary {
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--muted);
+}
+
+.aw-sector-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+/* Docked HUD Bar so top sectors / blueprint headers are never occluded */
+.tac-map-view {
+  display: flex;
+  flex-direction: column;
+}
+
+.tac-hud-docked {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 14px;
+  background: var(--paper-2);
+  border-bottom: 1px solid var(--hairline);
+  z-index: 6;
+}
+
+.tac-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
 }

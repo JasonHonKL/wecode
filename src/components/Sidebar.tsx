@@ -239,10 +239,10 @@ export function Sidebar({
   onCollapse,
 }: SidebarProps) {
   const { width, dragging, handleProps } = useResizablePanel({
-    storageKey: "wecode.sidebarWidth",
-    defaultWidth: 272,
-    min: 210,
-    max: 520,
+    storageKey: "wecode.sidebarWidth.v2",
+    defaultWidth: 232,
+    min: 196,
+    max: 480,
     edge: "right",
     label: "Resize sidebar",
   });

@@ -20,6 +20,7 @@ import { SearchPalette } from "./components/SearchPalette";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { TopBar } from "./components/TopBar";
+import { AgentPlanGraphView } from "./components/views/AgentPlanGraphView";
 import { EntriesView } from "./components/views/EntriesView";
 import { FlowView } from "./components/views/FlowView";
 import { GraphView } from "./components/views/GraphView";
@@ -75,8 +76,11 @@ function AppRoot() {
   const { selection, select, close, back, forward, reset, canBack, canForward } = useSelectionHistory();
   const agentWs = useAgentWorkspace();
   const [activeView, setActiveView] = useState<ViewId>("graph");
+  const [showStatsOverview, setShowStatsOverview] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => typeof window !== "undefined" && window.innerWidth < 1060,
+  );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const toastIdRef = useRef(0);
@@ -330,6 +334,12 @@ function AppRoot() {
     },
     [selectFolder],
   );
+  const showAgentPlanGraph = useCallback(() => {
+    setShowStatsOverview(false);
+    setActiveView("graph");
+    close();
+  }, [close]);
+
   const openPalette = useCallback(() => setPaletteOpen(true), []);
 
   let mainContent: ReactNode = null;
@@ -344,6 +354,7 @@ function AppRoot() {
             focusId={selection.id}
             onRefocus={selectNodeStay}
             onOpenSymbol={openSymbol}
+            onBackToPlanGraph={showAgentPlanGraph}
           />
         );
       } else if (selection?.kind === "folder") {
@@ -353,6 +364,17 @@ function AppRoot() {
             projectName={project.name}
             onOpenMap={() => setActiveView("map")}
             onShowOverview={close}
+          />
+        );
+      } else if (!showStatsOverview) {
+        mainContent = (
+          <AgentPlanGraphView
+            key={`plan-graph:${refreshTick}`}
+            map={mapState.map}
+            mapLoading={mapState.loading}
+            onFocusNodeNeighborhood={(nodeId) => selectNode(nodeId, { view: "graph" })}
+            onOpenSymbolCode={openSymbol}
+            onShowProjectOverview={() => setShowStatsOverview(true)}
           />
         );
       } else {
@@ -373,6 +395,7 @@ function AppRoot() {
             isMac={isMac}
             anyAgent={installedAgents.length > 0}
             refreshTick={refreshTick}
+            onShowAgentPlanGraph={() => setShowStatsOverview(false)}
           />
         );
       }
@@ -496,6 +519,7 @@ function AppRoot() {
             <AgentWatchPanel
               hasSelection={Boolean(selection)}
               onSwitchToInspector={() => toggleWatchPanel(false)}
+              onShowPlanGraph={showAgentPlanGraph}
               onOpenFile={(filePath) => {
                 void openFileNode(filePath, null);
               }}

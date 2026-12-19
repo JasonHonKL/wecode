@@ -11,7 +11,7 @@ import {
   type Node,
   type NodeMouseHandler,
 } from "@xyflow/react";
-import { AlertTriangle, Code2, FileCode, LoaderCircle, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Code2, FileCode, LoaderCircle, RefreshCw } from "lucide-react";
 import { computeGraphLayout } from "../../lib/graphLayout";
 import { EDGE_COLORS, EDGE_LEGEND, edgeLabel } from "../../lib/kindMeta";
 import { getCachedFileNodeId } from "../../lib/caches";
@@ -50,9 +50,10 @@ interface GraphViewProps {
   focusId: string;
   onRefocus: (id: string) => void;
   onOpenSymbol: (id: string) => void;
+  onBackToPlanGraph?: () => void;
 }
 
-function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
+function GraphCanvas({ focusId, onRefocus, onOpenSymbol, onBackToPlanGraph }: GraphViewProps) {
   const { detail, loading, error, reload } = useNodeDetail(focusId);
   const [depth, setDepth] = useState<1 | 2>(1);
   const useTwo = depth === 2;
@@ -199,6 +200,16 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
 
       <div className="graph-toolbar">
         <div className="graph-toolbar-row">
+          {onBackToPlanGraph ? (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={onBackToPlanGraph}
+              title="Back to full Agent Pre-Change Node Plan Graph"
+            >
+              <ArrowLeft size={12} /> Agent Plan Graph
+            </button>
+          ) : null}
           <span className="graph-toolbar-title">Neighborhood</span>
           <div className="seg" role="group" aria-label="Expansion depth">
             <button

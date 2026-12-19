@@ -1,21 +1,35 @@
 import { useSyncExternalStore } from "react";
 
 export type ChangeStatus = "added" | "modified" | "deleted";
+export type SymbolOpType = "add" | "modify" | "delete";
 export type AgentRunState = "working" | "ready_for_pr" | "reviewing" | "idle";
 export type ReviewRiskLevel = "high" | "medium" | "low";
+
+export interface SymbolOperation {
+  op: SymbolOpType;
+  kind: "function" | "method" | "class" | "interface";
+  /** Exact symbol name, e.g. "computeLayers", "AgentRunner.spawnCli", "subscribeAgentPaths". */
+  name: string;
+  /** Planned or updated signature shown when enlarged. */
+  signature: string;
+  /** Exact what & why for this specific function/class. */
+  summary: string;
+}
 
 export interface PathModification {
   path: string;
   status: ChangeStatus;
   purpose: string;
   symbols: string[];
+  operations: SymbolOperation[];
   additions: number;
   deletions: number;
-  snippet?: string;
 }
 
 export interface WorkspaceAgentRun {
   id: string;
+  /** Short military/tactical unit callsign shown on the overview map (e.g. "UNIT ALPHA"). */
+  callsign: string;
   name: string;
   cli: "claude" | "codex" | "opencode";
   model: string;
@@ -31,6 +45,7 @@ export interface WorkspaceAgentRun {
 
 export interface PrReviewSection {
   id: string;
+  callsign: string;
   title: string;
   rationale: string;
   risk: ReviewRiskLevel;
@@ -59,6 +74,7 @@ export type WatchOverlayMode = "agents" | "review";
 export interface PathBadgeInfo {
   agentColors: string[];
   agentNames: string[];
+  callsigns: string[];
   hasConflict: boolean;
   reviewRisk: ReviewRiskLevel | null;
   isFocused: boolean;
@@ -67,8 +83,11 @@ export interface PathBadgeInfo {
 interface AgentWorkspaceState {
   panelOpen: boolean;
   mode: WatchOverlayMode;
+  /** null = show ALL units across the theatre map simultaneously; string = spotlight one unit while keeping full map visible */
   selectedAgentId: string | null;
   selectedReviewSectionId: string | null;
+  /** Sector folder path currently enlarged (e.g. "src/core", "src/lib"), or null for Full Theatre Overview Map */
+  enlargedSectorPath: string | null;
   agents: WorkspaceAgentRun[];
   prReview: PrReviewSession;
   filterTreeToWatched: boolean;
@@ -77,48 +96,112 @@ interface AgentWorkspaceState {
 const INITIAL_AGENTS: WorkspaceAgentRun[] = [
   {
     id: "agent-graph-perf",
-    name: "Claude · Graph & Indexer",
+    callsign: "ALPHA",
+    name: "Claude · Graph Engine",
     cli: "claude",
     model: "claude-sonnet-4-5",
     color: "#d48b96",
     branch: "feat/incremental-graph-layers",
     worktree: ".worktrees/graph-layers",
     state: "working",
-    prTitle: "perf(core): incremental layer layout & warm cache invalidation",
+    prTitle: "perf(core): incremental layer layout & dirty subgraph diff",
     mission:
-      "Optimize graph layer recomputation when single files change and wire warmCache invalidation into the index pipeline.",
+      "Avoid full graph recomputation on single-file edits and expose dirty symbol blast-radius calculation.",
     updatedAt: "12s ago",
     paths: [
       {
         path: "src/core/graph.ts",
         status: "modified",
-        purpose: "Memoize topological layer depth in computeLayers and avoid full BFS reset on leaf edits.",
-        symbols: ["GraphIndex", "computeLayers", "shortestPath"],
+        purpose: "Cache topological layer depths and add incremental dirty-edge invalidation.",
+        symbols: ["computeLayers", "GraphIndex.addEdge", "invalidateSubgraph"],
+        operations: [
+          {
+            op: "modify",
+            kind: "function",
+            name: "computeLayers",
+            signature: "computeLayers(edges: Array<[string, string]>, dirtyIds?: Set<string>): Map<string, number>",
+            summary: "Accepts optional dirtyIds set to skip recomputing unchanged upstream layers.",
+          },
+          {
+            op: "modify",
+            kind: "method",
+            name: "GraphIndex.build",
+            signature: "GraphIndex.build(): Promise<void>",
+            summary: "Populates layer memo cache right after symbol extraction.",
+          },
+          {
+            op: "add",
+            kind: "function",
+            name: "invalidateSubgraph",
+            signature: "export function invalidateSubgraph(index: GraphIndex, changedPath: string): string[]",
+            summary: "NEW function: returns only symbol IDs within 2 hops of an edited file.",
+          },
+        ],
         additions: 48,
         deletions: 14,
-        snippet: "+ const cachedDepth = this.layerMemo.get(edgeKey);\n+ if (cachedDepth !== undefined) return cachedDepth;",
       },
       {
         path: "src/core/index.ts",
         status: "modified",
-        purpose: "Trigger warmCache selectively after rebuildIndex finishes incremental pass.",
+        purpose: "Wire selective cache warm-up after incremental index completes.",
         symbols: ["rebuildIndex", "warmCache"],
+        operations: [
+          {
+            op: "modify",
+            kind: "function",
+            name: "warmCache",
+            signature: "warmCache(index: GraphIndex, root: string): void",
+            summary: "Calls invalidateSubgraph instead of flushing the entire project cache.",
+          },
+        ],
         additions: 22,
         deletions: 6,
       },
       {
-        path: "src/features/pr/ conflict/coordinator.ts".replace(" ", ""),
+        path: "src/features/pr/conflict/coordinator.ts",
         status: "added",
-        purpose: "Emit dirty symbol IDs from graph diff so active PR agents know upstream impact.",
-        symbols: ["computeDirtySubgraph"],
+        purpose: "New coordinator module computing cross-agent symbol collisions.",
+        symbols: ["DirtySubgraph", "computeDirtySubgraph"],
+        operations: [
+          {
+            op: "add",
+            kind: "interface",
+            name: "DirtySubgraph",
+            signature: "export interface DirtySubgraph { paths: string[]; impactedSymbols: number }",
+            summary: "NEW interface: typed blast-radius payload for each agent worktree.",
+          },
+          {
+            op: "add",
+            kind: "function",
+            name: "computeDirtySubgraph",
+            signature: "export async function computeDirtySubgraph(modifiedPaths: string[]): Promise<DirtySubgraph>",
+            summary: "NEW function: intersects modified paths across active agents to warn before merge conflicts.",
+          },
+        ],
         additions: 64,
         deletions: 0,
       },
       {
         path: "tests/graph.test.ts",
         status: "modified",
-        purpose: "Add regression assertions for 2-hop incremental layer updates.",
-        symbols: ["runGraphTests"],
+        purpose: "Verify incremental layer memoization matches full rebuild.",
+        symbols: ["runGraphTests", "testIncrementalInvalidation"],
+        operations: [
+          {
+            op: "modify",
+            kind: "function",
+            name: "runGraphTests",
+            signature: "runGraphTests(): Promise<void>",
+            summary: "Invokes new incremental invalidation test suite.",
+          },
+          {
+            op: "add",
+            kind: "function",
+            name: "testIncrementalInvalidation",
+            signature: "export async function testIncrementalInvalidation(): Promise<void>",
+            summary: "NEW test function: asserts 2-hop dirty subgraph accuracy.",
+          },
+        ],
         additions: 31,
         deletions: 4,
       },
@@ -126,39 +209,88 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
   },
   {
     id: "agent-cli-stream",
-    name: "Codex · Agent Stream & IPC",
+    callsign: "BRAVO",
+    name: "Codex · CLI & IPC Stream",
     cli: "codex",
     model: "gpt-5-codex",
     color: "#78afa7",
     branch: "feat/structured-path-intents",
     worktree: ".worktrees/path-intents",
     state: "ready_for_pr",
-    prTitle: "feat(agents): stream live path-intent declarations over IPC",
+    prTitle: "feat(agents): emit pre-edit function intents from local CLIs",
     mission:
-      "Extend local CLI runners so each coding agent declares target file paths and modification purpose before writing.",
+      "Have Claude/Codex CLIs declare target files & exact functions (+ADD / ~MOD / -DEL) over IPC before editing.",
     updatedAt: "2m ago",
     paths: [
       {
         path: "src/core/agents/runner.ts",
         status: "modified",
-        purpose: "Parse structured path-intent events from headless CLI stdout stream.",
-        symbols: ["AgentRunner", "runExplain", "spawnCli"],
+        purpose: "Parse pre-flight symbol operation manifests from CLI JSON stream.",
+        symbols: ["AgentRunner.spawnCli", "parseSymbolIntent"],
+        operations: [
+          {
+            op: "modify",
+            kind: "method",
+            name: "AgentRunner.spawnCli",
+            signature: "spawnCli(mode: string, id: string, count: number): Promise<string>",
+            summary: "Intercepts NDJSON intent frames and forwards planned function ops to UI.",
+          },
+          {
+            op: "add",
+            kind: "function",
+            name: "parseSymbolIntent",
+            signature: "export function parseSymbolIntent(line: string): SymbolOperation | null",
+            summary: "NEW function: validates +ADD / ~MOD / -DEL function declarations from agent stdout.",
+          },
+        ],
         additions: 57,
         deletions: 11,
       },
       {
         path: "src/core/agents/adapters.ts",
         status: "modified",
-        purpose: "Pass --emit-path-intent flags to Claude Code and Codex adapters.",
+        purpose: "Enable structured plan-first flags on Claude Code & Codex CLI adapters.",
         symbols: ["claudeAdapter", "codexAdapter"],
+        operations: [
+          {
+            op: "modify",
+            kind: "function",
+            name: "claudeAdapter",
+            signature: "claudeAdapter(id: string): string",
+            summary: "Appends --declare-symbol-ops flag to headless invocation.",
+          },
+          {
+            op: "modify",
+            kind: "function",
+            name: "codexAdapter",
+            signature: "codexAdapter(id: string): string",
+            summary: "Enables JSON plan header in read/write worktree sandbox.",
+          },
+        ],
         additions: 19,
         deletions: 5,
       },
       {
         path: "src/lib/ipc.ts",
         status: "modified",
-        purpose: "Expose subscribeAgentPaths IPC channel for the right-side watcher panel.",
-        symbols: ["callBackend", "invokeExplain"],
+        purpose: "Add typed IPC subscription channel for live agent symbol operations.",
+        symbols: ["callBackend", "subscribeAgentOps"],
+        operations: [
+          {
+            op: "add",
+            kind: "function",
+            name: "subscribeAgentOps",
+            signature: "export function subscribeAgentOps(cb: (op: SymbolOperation) => void): Promise<() => void>",
+            summary: "NEW function: subscribes frontend Command Map to real-time agent symbol plans.",
+          },
+          {
+            op: "modify",
+            kind: "function",
+            name: "callBackend",
+            signature: "callBackend(command: string, payload: string): Promise<string>",
+            summary: "Adds correlation ID header for multi-agent worktree requests.",
+          },
+        ],
         additions: 29,
         deletions: 3,
       },
@@ -166,47 +298,112 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
   },
   {
     id: "agent-ui-inspector",
-    name: "Claude · UI Path Overlay",
+    callsign: "CHARLIE",
+    name: "Claude · UI Command Radar",
     cli: "claude",
     model: "claude-opus-4-5",
     color: "#cfa76c",
-    branch: "feat/inspector-pr-drawer",
-    worktree: ".worktrees/inspector-pr",
+    branch: "feat/tactical-map-overlay",
+    worktree: ".worktrees/tactical-map",
     state: "working",
-    prTitle: "feat(ui): highlight active agent paths in GraphView and Inspector",
+    prTitle: "feat(ui): tactical overview map & contested sector alerts",
     mission:
-      "Render live agent badges on graph nodes, compact nested folders, and warn when two agents touch overlapping paths.",
+      "Render active agent deployments across the whole-repo map and wire click-to-enlarge function blueprints.",
     updatedAt: "just now",
     paths: [
       {
         path: "src/ui/GraphView.tsx",
         status: "modified",
-        purpose: "Tint focused neighborhood nodes when an active agent is modifying their file.",
-        symbols: ["GraphView", "focusNode"],
+        purpose: "Add zoom-in sector blueprint and function-level diff badges.",
+        symbols: ["GraphView", "focusNode", "renderSectorBlueprint"],
+        operations: [
+          {
+            op: "modify",
+            kind: "function",
+            name: "GraphView",
+            signature: "GraphView(root: HTMLElement, graph: unknown): void",
+            summary: "Renders tactical unit callsigns and +ADD / ~MOD badges on graph nodes.",
+          },
+          {
+            op: "add",
+            kind: "function",
+            name: "renderSectorBlueprint",
+            signature: "export function renderSectorBlueprint(sectorPath: string): void",
+            summary: "NEW function: enlarges a single module territory to inspect every function inside.",
+          },
+          {
+            op: "delete",
+            kind: "function",
+            name: "refocusSelection",
+            signature: "refocusSelection(state: unknown, id: string): void",
+            summary: "REMOVE deprecated helper replaced by direct sector zoom controller.",
+          },
+        ],
         additions: 41,
-        deletions: 8,
+        deletions: 18,
       },
       {
         path: "src/ui/Inspector.tsx",
         status: "modified",
-        purpose: "Add right-hand multi-agent path intent list and click-to-jump navigation.",
-        symbols: ["renderInspector", "BriefPanel"],
+        purpose: "Display per-function operation breakdown in right-hand Command Roster.",
+        symbols: ["renderInspector"],
+        operations: [
+          {
+            op: "modify",
+            kind: "function",
+            name: "renderInspector",
+            signature: "renderInspector(root: HTMLElement, graph: unknown): void",
+            summary: "Mounts unit roster cards and contested-file collision warnings.",
+          },
+        ],
         additions: 73,
         deletions: 12,
       },
       {
         path: "src/lib/ipc.ts",
         status: "modified",
-        purpose: "Consume agent path stream in UI state store (overlaps with Codex · Agent Stream!).",
-        symbols: ["callBackend", "cancelRequest"],
+        purpose: "Bind UI cancel handler to worktree stream (CONTESTED with UNIT BRAVO!).",
+        symbols: ["cancelRequest", "callBackend"],
+        operations: [
+          {
+            op: "modify",
+            kind: "function",
+            name: "cancelRequest",
+            signature: "cancelRequest(requestId: string, worktreeId?: string): Promise<void>",
+            summary: "Passes worktreeId so cancelling one agent does not kill sibling agents.",
+          },
+          {
+            op: "modify",
+            kind: "function",
+            name: "callBackend",
+            signature: "callBackend(command: string, payload: string): Promise<string>",
+            summary: "⚠ OVERLAP WITH BRAVO: also modifies callBackend signature for UI timeout.",
+          },
+        ],
         additions: 18,
         deletions: 2,
       },
       {
         path: "src/features/pr/review/checklist/pathWatcher.ts",
         status: "added",
-        purpose: "Track reviewed paths and risk levels during guided PR review.",
+        purpose: "Track reviewed functions & risk score on the PR Tactical Map.",
         symbols: ["watchReviewPaths", "scorePathRisk"],
+        operations: [
+          {
+            op: "add",
+            kind: "function",
+            name: "watchReviewPaths",
+            signature: "export async function watchReviewPaths(prNumber: number, paths: string[]): Promise<number>",
+            summary: "NEW function: tracks per-sector sign-off status across PR commits.",
+          },
+          {
+            op: "add",
+            kind: "function",
+            name: "scorePathRisk",
+            signature: "export function scorePathRisk(dependents: number): string",
+            summary: "NEW function: classifies sectors into HIGH / MEDIUM / LOW blast radius.",
+          },
+        ],
         additions: 86,
         deletions: 0,
       },
@@ -217,16 +414,17 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
 const INITIAL_PR_REVIEW: PrReviewSession = {
   id: "pr-142",
   number: 142,
-  title: "feat: parallel worktree agent coordinator & graph-backed PR path watcher",
+  title: "feat: parallel worktree agent coordinator & tactical PR map",
   author: "JasonHonKL",
   baseBranch: "main",
   headBranch: "feat/multi-agent-pr-orchestrator",
   summary:
-    "Coordinates multiple local coding agents working on parallel git worktrees and groups PR changes by architectural execution path instead of flat alphabetical diffs.",
+    "Coordinates parallel coding agents across isolated git worktrees and maps every added, modified, or removed function onto the repository's sector architecture.",
   sections: [
     {
       id: "rev-ipc-boundary",
-      title: "1. Core IPC & Agent CLI Boundary",
+      callsign: "ZONE-1",
+      title: "Zone 1 · Core IPC & CLI Runner Boundary",
       rationale: "High blast-radius contract changes shared between Rust backend, CLI runners, and UI.",
       risk: "high",
       reviewerAgent: "Codex Reviewer",
@@ -234,9 +432,32 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
         {
           path: "src/lib/ipc.ts",
           status: "modified",
-          purpose: "Adds multiplexed event payloads for live path modification telemetry.",
-          reviewNote: "Verify request cancellation cleans up active listeners to prevent leaked subscriptions.",
-          symbols: ["callBackend", "cancelRequest"],
+          purpose: "Multiplexed IPC channel for real-time agent symbol operations.",
+          reviewNote: "Verify cancelRequest(requestId, worktreeId) unsubscribes active listeners cleanly.",
+          symbols: ["subscribeAgentOps", "callBackend", "cancelRequest"],
+          operations: [
+            {
+              op: "add",
+              kind: "function",
+              name: "subscribeAgentOps",
+              signature: "subscribeAgentOps(cb): Promise<() => void>",
+              summary: "Adds live event listener for pre-flight symbol plans.",
+            },
+            {
+              op: "modify",
+              kind: "function",
+              name: "callBackend",
+              signature: "callBackend(command: string, payload: string): Promise<string>",
+              summary: "Adds worktree correlation metadata & timeout guard.",
+            },
+            {
+              op: "modify",
+              kind: "function",
+              name: "cancelRequest",
+              signature: "cancelRequest(requestId: string, worktreeId?: string): Promise<void>",
+              summary: "Scopes cancellation to a single agent worktree.",
+            },
+          ],
           additions: 47,
           deletions: 5,
           reviewed: false,
@@ -244,9 +465,25 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
         {
           path: "src/core/agents/runner.ts",
           status: "modified",
-          purpose: "Spawns isolated read/write worktree sessions per agent task.",
-          reviewNote: "Check that worktree path sanitization blocks escaping outside repo root.",
-          symbols: ["AgentRunner", "spawnCli"],
+          purpose: "Parses symbol intent frames from headless CLI stdout.",
+          reviewNote: "Check that malformed CLI stdout lines fall back gracefully without crashing stream.",
+          symbols: ["AgentRunner.spawnCli", "parseSymbolIntent"],
+          operations: [
+            {
+              op: "modify",
+              kind: "method",
+              name: "AgentRunner.spawnCli",
+              signature: "spawnCli(mode, id, count): Promise<string>",
+              summary: "Streams symbol intent declarations prior to file edits.",
+            },
+            {
+              op: "add",
+              kind: "function",
+              name: "parseSymbolIntent",
+              signature: "parseSymbolIntent(line: string): SymbolOperation | null",
+              summary: "Parses +ADD / ~MOD / -DEL function manifest JSON.",
+            },
+          ],
           additions: 57,
           deletions: 11,
           reviewed: false,
@@ -255,17 +492,34 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
     },
     {
       id: "rev-graph-impact",
-      title: "2. Graph Re-layout & Dirty Path Propagation",
-      rationale: "Touches core shortest-path and layer ranking used by GraphView and FlowView.",
+      callsign: "ZONE-2",
+      title: "Zone 2 · Graph Engine & Conflict Coordinator",
+      rationale: "Touches core topological layer ranking and dirty subgraph detection.",
       risk: "medium",
       reviewerAgent: "Claude Reviewer",
       paths: [
         {
           path: "src/core/graph.ts",
           status: "modified",
-          purpose: "Computes downstream symbol blast radius for every agent-modified file path.",
-          reviewNote: "Confirm cyclic import graphs still terminate cleanly in computeLayers.",
-          symbols: ["GraphIndex", "computeLayers", "shortestPath"],
+          purpose: "Incremental layer memoization + 2-hop dirty symbol query.",
+          reviewNote: "Confirm cyclic module imports still terminate cleanly when dirtyIds is passed.",
+          symbols: ["computeLayers", "invalidateSubgraph"],
+          operations: [
+            {
+              op: "modify",
+              kind: "function",
+              name: "computeLayers",
+              signature: "computeLayers(edges, dirtyIds?): Map<string, number>",
+              summary: "Skips clean upstream layers during incremental updates.",
+            },
+            {
+              op: "add",
+              kind: "function",
+              name: "invalidateSubgraph",
+              signature: "invalidateSubgraph(index, changedPath): string[]",
+              summary: "Computes 2-hop impacted symbol IDs for changed path.",
+            },
+          ],
           additions: 48,
           deletions: 14,
           reviewed: true,
@@ -273,9 +527,18 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
         {
           path: "src/features/pr/conflict/coordinator.ts",
           status: "added",
-          purpose: "Detects direct path collisions and 1-hop caller/callee semantic conflicts across agents.",
-          reviewNote: "New deeply nested module — clean separation from graph storage.",
-          symbols: ["computeDirtySubgraph"],
+          purpose: "Detects direct function collisions across parallel agent worktrees.",
+          reviewNote: "Clean standalone module under features/pr/conflict.",
+          symbols: ["DirtySubgraph", "computeDirtySubgraph"],
+          operations: [
+            {
+              op: "add",
+              kind: "function",
+              name: "computeDirtySubgraph",
+              signature: "computeDirtySubgraph(modifiedPaths): Promise<DirtySubgraph>",
+              summary: "Flags contested functions & 1-hop caller overlaps.",
+            },
+          ],
           additions: 64,
           deletions: 0,
           reviewed: false,
@@ -284,37 +547,60 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
     },
     {
       id: "rev-ui-surfaces",
-      title: "3. UI Views, Nested Tree & Tests",
-      rationale: "Leaf presentation updates and regression coverage.",
+      callsign: "ZONE-3",
+      title: "Zone 3 · UI Tactical Map & Regression Tests",
+      rationale: "Presentation layer & test assertions.",
       risk: "low",
       reviewerAgent: "Claude Reviewer",
       paths: [
         {
-          path: "src/ui/Inspector.tsx",
+          path: "src/ui/GraphView.tsx",
           status: "modified",
-          purpose: "Renders watched paths and PR review progress in the right-side panel.",
-          reviewNote: "Check keyboard navigation and empty selection fallback.",
-          symbols: ["renderInspector", "BriefPanel"],
-          additions: 73,
-          deletions: 12,
+          purpose: "Renders sector zoom blueprint & removes legacy refocus helper.",
+          reviewNote: "Verify keyboard back-navigation returns from enlarged sector to full map.",
+          symbols: ["GraphView", "renderSectorBlueprint", "refocusSelection"],
+          operations: [
+            {
+              op: "modify",
+              kind: "function",
+              name: "GraphView",
+              signature: "GraphView(root, graph): void",
+              summary: "Adds unit badges & sector zoom trigger.",
+            },
+            {
+              op: "add",
+              kind: "function",
+              name: "renderSectorBlueprint",
+              signature: "renderSectorBlueprint(sectorPath): void",
+              summary: "Renders enlarged function-level blueprint.",
+            },
+            {
+              op: "delete",
+              kind: "function",
+              name: "refocusSelection",
+              signature: "refocusSelection(state, id): void",
+              summary: "Deletes unused legacy selection helper.",
+            },
+          ],
+          additions: 41,
+          deletions: 18,
           reviewed: true,
-        },
-        {
-          path: "src/features/pr/review/checklist/pathWatcher.ts",
-          status: "added",
-          purpose: "Persists per-path review sign-off keyed by content hash.",
-          reviewNote: "Auto-invalidates review checkmark if an agent pushes another commit to that path.",
-          symbols: ["watchReviewPaths", "scorePathRisk"],
-          additions: 86,
-          deletions: 0,
-          reviewed: false,
         },
         {
           path: "tests/graph.test.ts",
           status: "modified",
-          purpose: "Covers multi-agent path overlap detection.",
-          reviewNote: "Tests pass locally.",
-          symbols: ["runGraphTests"],
+          purpose: "Regression tests for incremental subgraph invalidation.",
+          reviewNote: "All assertions pass.",
+          symbols: ["runGraphTests", "testIncrementalInvalidation"],
+          operations: [
+            {
+              op: "add",
+              kind: "function",
+              name: "testIncrementalInvalidation",
+              signature: "testIncrementalInvalidation(): Promise<void>",
+              summary: "Tests 2-hop blast radius calculation.",
+            },
+          ],
           additions: 31,
           deletions: 4,
           reviewed: true,
@@ -327,8 +613,10 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
 let state: AgentWorkspaceState = {
   panelOpen: true,
   mode: "agents",
-  selectedAgentId: INITIAL_AGENTS[0].id,
-  selectedReviewSectionId: INITIAL_PR_REVIEW.sections[0].id,
+  // Default to null = Full Theatre Overview showing ALL active agents on the map!
+  selectedAgentId: null,
+  selectedReviewSectionId: null,
+  enlargedSectorPath: null,
   agents: INITIAL_AGENTS,
   prReview: INITIAL_PR_REVIEW,
   filterTreeToWatched: false,
@@ -368,6 +656,7 @@ export function setWatchMode(mode: WatchOverlayMode): void {
     ...state,
     panelOpen: true,
     mode,
+    enlargedSectorPath: null,
   };
   emitChange();
 }
@@ -384,6 +673,14 @@ export function selectReviewSection(sectionId: string | null): void {
   state = {
     ...state,
     selectedReviewSectionId: sectionId,
+  };
+  emitChange();
+}
+
+export function setEnlargedSector(sectorPath: string | null): void {
+  state = {
+    ...state,
+    enlargedSectorPath: sectorPath,
   };
   emitChange();
 }
@@ -419,13 +716,21 @@ export function spawnDemoAgentTask(input: {
   branch: string;
   prTitle: string;
   mission: string;
-  paths: Array<{ path: string; purpose: string; status?: ChangeStatus }>;
+  path: string;
+  fnOp: SymbolOpType;
+  fnName: string;
+  purpose: string;
 }): WorkspaceAgentRun {
+  const callsigns = ["DELTA", "ECHO", "FOXTROT", "SIERRA", "VICTOR"];
   const palette = ["#a79dcb", "#8db58c", "#d48b96", "#78afa7", "#cfa76c"];
-  const color = palette[state.agents.length % palette.length];
+  const idx = state.agents.length;
+  const color = palette[idx % palette.length];
+  const callsign = callsigns[Math.max(0, idx - 3) % callsigns.length];
   const id = `agent-${Date.now().toString(36)}`;
+  const cleanFn = input.fnName.trim() || "handleTask";
   const created: WorkspaceAgentRun = {
     id,
+    callsign,
     name: input.name,
     cli: input.cli,
     model: input.cli === "codex" ? "gpt-5-codex" : "claude-sonnet-4-5",
@@ -436,14 +741,25 @@ export function spawnDemoAgentTask(input: {
     prTitle: input.prTitle,
     mission: input.mission,
     updatedAt: "just now",
-    paths: input.paths.map((p) => ({
-      path: p.path,
-      status: p.status ?? "modified",
-      purpose: p.purpose,
-      symbols: [],
-      additions: 15,
-      deletions: 3,
-    })),
+    paths: [
+      {
+        path: input.path,
+        status: input.fnOp === "add" ? "modified" : "modified",
+        purpose: input.purpose,
+        symbols: [cleanFn],
+        operations: [
+          {
+            op: input.fnOp,
+            kind: "function",
+            name: cleanFn,
+            signature: `${cleanFn}(): Promise<void>`,
+            summary: input.purpose,
+          },
+        ],
+        additions: 24,
+        deletions: input.fnOp === "add" ? 0 : 5,
+      },
+    ],
   };
   state = {
     ...state,
@@ -473,9 +789,19 @@ export function computePathConflicts(agents: WorkspaceAgentRun[]): Map<string, W
   return conflicts;
 }
 
+/** Maps any file path to its 2-level tactical sector path (matching buildMap(2) modules). */
+export function sectorForFilePath(filePath: string): string {
+  const norm = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const idx = norm.lastIndexOf("/");
+  if (idx <= 0) return ".";
+  const dir = norm.slice(0, idx);
+  const parts = dir.split("/").slice(0, 2);
+  return parts.join("/") || ".";
+}
+
 /**
  * Builds a fast lookup of file AND ancestor directory badges so the File Tree,
- * GraphView, and Inspector can highlight paths being modified or reviewed.
+ * Tactical Map, and Inspector can highlight paths being modified or reviewed.
  */
 export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
   exactFiles: Map<string, PathBadgeInfo>;
@@ -487,7 +813,9 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
   const focusedPaths = new Set<string>();
 
   if (ws.mode === "agents") {
-    const selected = ws.agents.find((a) => a.id === ws.selectedAgentId) ?? null;
+    const selected = ws.selectedAgentId
+      ? ws.agents.find((a) => a.id === ws.selectedAgentId) ?? null
+      : null;
     if (selected) {
       for (const p of selected.paths) focusedPaths.add(p.path);
     } else {
@@ -499,23 +827,22 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
         const existing = exactFiles.get(mod.path) ?? {
           agentColors: [],
           agentNames: [],
+          callsigns: [],
           hasConflict: conflicts.has(mod.path),
           reviewRisk: null,
           isFocused: focusedPaths.has(mod.path),
         };
-        if (!existing.agentColors.includes(agent.color)) {
-          existing.agentColors.push(agent.color);
-        }
-        if (!existing.agentNames.includes(agent.name)) {
-          existing.agentNames.push(agent.name);
-        }
+        if (!existing.agentColors.includes(agent.color)) existing.agentColors.push(agent.color);
+        if (!existing.agentNames.includes(agent.name)) existing.agentNames.push(agent.name);
+        if (!existing.callsigns.includes(agent.callsign)) existing.callsigns.push(agent.callsign);
         existing.isFocused = focusedPaths.has(mod.path);
         exactFiles.set(mod.path, existing);
       }
     }
   } else {
-    const selectedSec =
-      ws.prReview.sections.find((s) => s.id === ws.selectedReviewSectionId) ?? null;
+    const selectedSec = ws.selectedReviewSectionId
+      ? ws.prReview.sections.find((s) => s.id === ws.selectedReviewSectionId) ?? null
+      : null;
     if (selectedSec) {
       for (const p of selectedSec.paths) focusedPaths.add(p.path);
     } else {
@@ -524,6 +851,8 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
 
     const riskRank: Record<ReviewRiskLevel, number> = { high: 3, medium: 2, low: 1 };
     for (const sec of ws.prReview.sections) {
+      const color =
+        sec.risk === "high" ? "#d98888" : sec.risk === "medium" ? "#cfa76c" : "#8db58c";
       for (const mod of sec.paths) {
         const existing = exactFiles.get(mod.path);
         const nextRisk =
@@ -531,8 +860,9 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
             ? sec.risk
             : existing.reviewRisk;
         exactFiles.set(mod.path, {
-          agentColors: sec.risk === "high" ? ["#d98888"] : sec.risk === "medium" ? ["#cfa76c"] : ["#8db58c"],
+          agentColors: [color],
           agentNames: [sec.title],
+          callsigns: [sec.callsign],
           hasConflict: false,
           reviewRisk: nextRisk,
           isFocused: focusedPaths.has(mod.path),
@@ -541,7 +871,6 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
     }
   }
 
-  // Roll up file badges to ancestor folders so collapsed/nested folders also show activity!
   const folderRollups = new Map<string, PathBadgeInfo>();
   const riskRank: Record<ReviewRiskLevel, number> = { high: 3, medium: 2, low: 1 };
 
@@ -552,16 +881,14 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
       const cur = folderRollups.get(dir) ?? {
         agentColors: [],
         agentNames: [],
+        callsigns: [],
         hasConflict: false,
         reviewRisk: null,
         isFocused: false,
       };
-      for (const c of info.agentColors) {
-        if (!cur.agentColors.includes(c)) cur.agentColors.push(c);
-      }
-      for (const n of info.agentNames) {
-        if (!cur.agentNames.includes(n)) cur.agentNames.push(n);
-      }
+      for (const c of info.agentColors) if (!cur.agentColors.includes(c)) cur.agentColors.push(c);
+      for (const n of info.agentNames) if (!cur.agentNames.includes(n)) cur.agentNames.push(n);
+      for (const cs of info.callsigns) if (!cur.callsigns.includes(cs)) cur.callsigns.push(cs);
       if (info.hasConflict) cur.hasConflict = true;
       if (info.isFocused) cur.isFocused = true;
       if (

@@ -5,24 +5,27 @@ import {
   Check,
   CheckCircle2,
   Circle,
+  Code2,
+  Crosshair,
   Eye,
   FileCode,
   FilePlus2,
   FileX2,
   GitBranch,
-  GitPullRequest,
-  Layers,
+  Maximize2,
   Plus,
+  Radar,
   ShieldAlert,
   Sparkles,
-  Waypoints,
   X,
 } from "lucide-react";
 import { useResizablePanel } from "../hooks/useResizablePanel";
 import {
   computePathConflicts,
+  sectorForFilePath,
   selectReviewSection,
   selectWatchedAgent,
+  setEnlargedSector,
   setFilterTreeToWatched,
   setWatchMode,
   spawnDemoAgentTask,
@@ -31,6 +34,7 @@ import {
   useAgentWorkspace,
   type ChangeStatus,
   type ReviewRiskLevel,
+  type SymbolOpType,
 } from "../lib/agentWorkspace";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { PathText } from "./PathText";
@@ -38,6 +42,7 @@ import { PathText } from "./PathText";
 interface AgentWatchPanelProps {
   hasSelection: boolean;
   onSwitchToInspector: () => void;
+  onShowPlanGraph: () => void;
   onOpenFile: (filePath: string) => void;
   onFocusFileInGraph: (filePath: string) => void;
   onSelectFolder: (folderPath: string) => void;
@@ -53,6 +58,12 @@ function StatusGlyph({ status }: { status: ChangeStatus }) {
   return <FileCode size={13} className="aw-status-icon is-modified" />;
 }
 
+function OpBadge({ op }: { op: SymbolOpType }) {
+  if (op === "add") return <span className="tac-op-tag is-add">+ ADD</span>;
+  if (op === "delete") return <span className="tac-op-tag is-del">− DEL</span>;
+  return <span className="tac-op-tag is-mod">~ MOD</span>;
+}
+
 function RiskPill({ risk }: { risk: ReviewRiskLevel }) {
   const cls =
     risk === "high" ? "pill--danger" : risk === "medium" ? "pill--warn" : "pill--ok";
@@ -62,35 +73,40 @@ function RiskPill({ risk }: { risk: ReviewRiskLevel }) {
 export function AgentWatchPanel({
   hasSelection,
   onSwitchToInspector,
+  onShowPlanGraph,
   onOpenFile,
-  onFocusFileInGraph,
-  onSelectFolder,
 }: AgentWatchPanelProps) {
   const ws = useAgentWorkspace();
   const { width, dragging, handleProps } = useResizablePanel({
-    storageKey: "wecode.agentWatchWidth",
-    defaultWidth: 396,
-    min: 320,
-    max: 640,
+    storageKey: "wecode.agentWatchWidth.v2",
+    defaultWidth: 348,
+    min: 300,
+    max: 580,
     edge: "left",
-    label: "Resize multi-agent PR watcher",
+    label: "Resize Tactical Command Roster",
   });
 
   const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState("Claude · Nested Tree Refactor");
+  const [newName, setNewName] = useState("Claude · Worktree Lock Guard");
   const [newCli, setNewCli] = useState<"claude" | "codex">("claude");
-  const [newBranch, setNewBranch] = useState("feat/compact-tree-virtualizer");
-  const [newPrTitle, setNewPrTitle] = useState("feat(explorer): compact nested path folding & virtual rows");
-  const [newPath, setNewPath] = useState("src/features/pr/review/checklist/pathWatcher.ts");
+  const [newBranch, setNewBranch] = useState("feat/worktree-lock-guard");
+  const [newPrTitle] = useState("feat(core): prevent concurrent function edits");
+  const [newPath, setNewPath] = useState("src/core/config.ts");
+  const [newFnOp, setNewFnOp] = useState<SymbolOpType>("add");
+  const [newFnName, setNewFnName] = useState("acquireSymbolLock");
   const [newPurpose, setNewPurpose] = useState(
-    "Connect nested path watcher state to explorer compact folder badges.",
+    "Locks target function IDs before an agent begins modifying a sector.",
   );
 
   const conflicts = useMemo(() => computePathConflicts(ws.agents), [ws.agents]);
   const selectedAgent = useMemo(
-    () => ws.agents.find((a) => a.id === ws.selectedAgentId) ?? ws.agents[0] ?? null,
+    () =>
+      ws.selectedAgentId
+        ? ws.agents.find((a) => a.id === ws.selectedAgentId) ?? null
+        : null,
     [ws.agents, ws.selectedAgentId],
   );
+  const detailAgent = selectedAgent ?? ws.agents[0] ?? null;
 
   const reviewStats = useMemo(() => {
     let total = 0;
@@ -112,29 +128,28 @@ export function AgentWatchPanel({
       branch: newBranch.trim() || "feat/agent-task",
       prTitle: newPrTitle.trim() || "feat: agent PR draft",
       mission: newPurpose.trim(),
-      paths: [
-        {
-          path: newPath.trim(),
-          purpose: newPurpose.trim() || "Modify target path for new PR task.",
-          status: "modified",
-        },
-      ],
+      path: newPath.trim(),
+      fnOp: newFnOp,
+      fnName: newFnName.trim() || "newAgentHelper",
+      purpose: newPurpose.trim() || "Planned function operation.",
     });
+    setEnlargedSector(null);
+    onShowPlanGraph();
     setCreating(false);
   };
 
   return (
     <aside
       className="inspector agent-watch-panel"
-      aria-label="Multi-Agent & PR Path Watcher"
+      aria-label="Tactical Command Roster"
       style={{ width, flex: "0 0 auto" }}
     >
       <PanelResizeHandle edge="left" dragging={dragging} {...handleProps} />
 
       <div className="inspector-topbar">
         <div className="aw-topbar-title">
-          <GitPullRequest size={14} className="aw-topbar-icon" />
-          <span className="inspector-crumb">Path Coordinator</span>
+          <Radar size={14} className="aw-topbar-icon" />
+          <span className="inspector-crumb">Command Roster</span>
         </div>
         <div className="aw-topbar-actions">
           {hasSelection ? (
@@ -142,7 +157,7 @@ export function AgentWatchPanel({
               type="button"
               className="btn btn-quiet btn-sm insp-switch-watch"
               onClick={onSwitchToInspector}
-              title="Switch to Explain / Ask Inspector for current selection"
+              title="Switch to Explain / Ask Inspector for current symbol"
             >
               <Sparkles size={12} />
               <span>Explain</span>
@@ -154,8 +169,8 @@ export function AgentWatchPanel({
             onClick={() => setFilterTreeToWatched(!ws.filterTreeToWatched)}
             title={
               ws.filterTreeToWatched
-                ? "Explorer filtered to watched paths (click to show all files)"
-                : "Isolate watched paths in left Explorer tree"
+                ? "Explorer filtered to active paths (click to show all files)"
+                : "Filter left Explorer tree to active paths"
             }
             aria-pressed={ws.filterTreeToWatched}
           >
@@ -165,8 +180,8 @@ export function AgentWatchPanel({
             type="button"
             className="icon-btn icon-btn--sm"
             onClick={() => toggleWatchPanel(false)}
-            title="Hide Path Coordinator panel"
-            aria-label="Hide Path Coordinator panel"
+            title="Hide Command Roster"
+            aria-label="Hide Command Roster"
           >
             <X size={15} />
           </button>
@@ -179,10 +194,13 @@ export function AgentWatchPanel({
           role="tab"
           aria-selected={ws.mode === "agents"}
           className={`insp-tab${ws.mode === "agents" ? " is-active" : ""}`}
-          onClick={() => setWatchMode("agents")}
+          onClick={() => {
+            setWatchMode("agents");
+            onShowPlanGraph();
+          }}
         >
           <Bot size={14} />
-          <span>Active Agents</span>
+          <span>Active Units</span>
           <span className="aw-tab-count">{ws.agents.length}</span>
         </button>
         <button
@@ -190,7 +208,10 @@ export function AgentWatchPanel({
           role="tab"
           aria-selected={ws.mode === "review"}
           className={`insp-tab${ws.mode === "review" ? " is-active" : ""}`}
-          onClick={() => setWatchMode("review")}
+          onClick={() => {
+            setWatchMode("review");
+            onShowPlanGraph();
+          }}
         >
           <ShieldAlert size={14} />
           <span>PR Review</span>
@@ -205,9 +226,9 @@ export function AgentWatchPanel({
           <>
             <div className="aw-section-head">
               <div>
-                <div className="eyebrow">Parallel PR Builder</div>
+                <div className="eyebrow">Deployed Agent Units</div>
                 <div className="aw-sub">
-                  Click an agent to inspect every path it is modifying and why
+                  Spotlights sectors on the map · click sector to enlarge
                 </div>
               </div>
               <button
@@ -215,7 +236,7 @@ export function AgentWatchPanel({
                 className="btn btn-ghost btn-sm"
                 onClick={() => setCreating((v) => !v)}
               >
-                <Plus size={13} /> {creating ? "Cancel" : "Assign Agent"}
+                <Plus size={13} /> {creating ? "Cancel" : "Deploy Unit"}
               </button>
             </div>
 
@@ -223,19 +244,20 @@ export function AgentWatchPanel({
               <div className="aw-conflict-banner" role="status">
                 <AlertTriangle size={14} className="aw-conflict-icon" />
                 <div className="aw-conflict-body">
-                  <strong>
-                    {conflicts.size} overlapping {conflicts.size === 1 ? "path" : "paths"} detected
-                  </strong>
+                  <strong>Contested Sector Alert</strong>
                   <span>
                     {Array.from(conflicts.entries()).map(([path, list]) => (
                       <button
                         key={path}
                         type="button"
                         className="aw-conflict-chip"
-                        onClick={() => onOpenFile(path)}
-                        title={`Modified concurrently by: ${list.map((a) => a.name).join(" & ")}`}
+                        onClick={() => {
+                          setEnlargedSector(sectorForFilePath(path));
+                          onShowPlanGraph();
+                        }}
+                        title="Click to enlarge contested sector blueprint on the map"
                       >
-                        <code>{path}</code> ({list.length} agents)
+                        <code>{path}</code> ({list.map((a) => a.callsign).join(" + ")}) ⤢
                       </button>
                     ))}
                   </span>
@@ -245,15 +267,13 @@ export function AgentWatchPanel({
 
             {creating ? (
               <div className="aw-create-card">
-                <div className="section-label">Dispatch New Worktree Agent for PR</div>
-                <div className="aw-form-row">
-                  <input
-                    className="text-input"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder="Agent label (e.g. Claude · Auth Refactor)"
-                  />
-                </div>
+                <div className="section-label">Deploy New Worktree Agent</div>
+                <input
+                  className="text-input"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Unit name"
+                />
                 <div className="aw-form-split">
                   <select
                     className="agent-select aw-select"
@@ -267,45 +287,65 @@ export function AgentWatchPanel({
                     className="text-input"
                     value={newBranch}
                     onChange={(e) => setNewBranch(e.target.value)}
-                    placeholder="Branch name"
+                    placeholder="Branch"
                   />
                 </div>
-                <div className="aw-form-row">
+                <input
+                  className="text-input"
+                  value={newPath}
+                  onChange={(e) => setNewPath(e.target.value)}
+                  placeholder="Target file path (e.g. src/core/config.ts)"
+                />
+                <div className="aw-form-split">
+                  <select
+                    className="agent-select aw-select"
+                    value={newFnOp}
+                    onChange={(e) => setNewFnOp(e.target.value as SymbolOpType)}
+                  >
+                    <option value="add">+ ADD fn</option>
+                    <option value="modify">~ MOD fn</option>
+                    <option value="delete">− DEL fn</option>
+                  </select>
                   <input
                     className="text-input"
-                    value={newPrTitle}
-                    onChange={(e) => setNewPrTitle(e.target.value)}
-                    placeholder="Target PR title"
+                    value={newFnName}
+                    onChange={(e) => setNewFnName(e.target.value)}
+                    placeholder="Exact function name"
                   />
                 </div>
-                <div className="aw-form-row">
-                  <input
-                    className="text-input"
-                    value={newPath}
-                    onChange={(e) => setNewPath(e.target.value)}
-                    placeholder="Path to modify (e.g. src/core/graph.ts)"
-                  />
-                </div>
-                <div className="aw-form-row">
-                  <input
-                    className="text-input"
-                    value={newPurpose}
-                    onChange={(e) => setNewPurpose(e.target.value)}
-                    placeholder="Why is this path being modified?"
-                  />
-                </div>
+                <input
+                  className="text-input"
+                  value={newPurpose}
+                  onChange={(e) => setNewPurpose(e.target.value)}
+                  placeholder="Why add/modify this function?"
+                />
                 <div className="aw-form-actions">
                   <button type="button" className="btn btn-primary btn-sm" onClick={handleSpawn}>
-                    <Sparkles size={12} /> Launch in Worktree
+                    <Sparkles size={12} /> Deploy to Map
                   </button>
                 </div>
               </div>
             ) : null}
 
-            <div className="aw-agent-list" role="listbox" aria-label="Active agents working on repo">
+            {/* Theatre All-Units button */}
+            <button
+              type="button"
+              className={`aw-theatre-btn${ws.selectedAgentId === null && !ws.enlargedSectorPath ? " is-selected" : ""}`}
+              onClick={() => {
+                selectWatchedAgent(null);
+                setEnlargedSector(null);
+                onShowPlanGraph();
+              }}
+            >
+              <Crosshair size={13} />
+              <span>Full Theatre Radar (All {ws.agents.length} Units)</span>
+            </button>
+
+            <div className="aw-agent-list" role="listbox" aria-label="Deployed agent units">
               {ws.agents.map((agent) => {
-                const isSelected = selectedAgent?.id === agent.id;
+                const isSelected = ws.selectedAgentId === agent.id;
                 const agentHasConflict = agent.paths.some((p) => conflicts.has(p.path));
+                const fnCount = agent.paths.reduce((s, p) => s + p.operations.length, 0);
                 return (
                   <button
                     key={agent.id}
@@ -313,27 +353,22 @@ export function AgentWatchPanel({
                     role="option"
                     aria-selected={isSelected}
                     className={`aw-agent-card${isSelected ? " is-selected" : ""}`}
-                    onClick={() => selectWatchedAgent(agent.id)}
+                    onClick={() => {
+                      selectWatchedAgent(isSelected ? null : agent.id);
+                      setEnlargedSector(null);
+                      onShowPlanGraph();
+                    }}
                   >
                     <div className="aw-agent-top">
                       <span
-                        className="aw-agent-swatch"
-                        style={{ background: agent.color }}
-                        aria-hidden="true"
-                      />
-                      <span className="aw-agent-name">{agent.name}</span>
-                      {agentHasConflict ? (
-                        <span className="pill pill--warn" title="Touches a file another agent is editing">
-                          overlap
-                        </span>
-                      ) : null}
-                      <span
-                        className={`pill ${
-                          agent.state === "ready_for_pr" ? "pill--ok" : "pill--accent"
-                        }`}
+                        className="tac-unit-chip"
+                        style={{ borderColor: `${agent.color}88`, color: agent.color }}
                       >
-                        {agent.state === "ready_for_pr" ? "PR ready" : "modifying"}
+                        <span className="tac-unit-pulse" style={{ background: agent.color }} />
+                        {agent.callsign}
                       </span>
+                      <span className="aw-agent-name">{agent.name}</span>
+                      {agentHasConflict ? <span className="pill pill--warn">contested</span> : null}
                     </div>
                     <div className="aw-agent-pr">{agent.prTitle}</div>
                     <div className="aw-agent-meta">
@@ -341,46 +376,43 @@ export function AgentWatchPanel({
                         <GitBranch size={11} /> {agent.branch}
                       </span>
                       <span className="dot-sep">·</span>
-                      <span>{agent.paths.length} paths</span>
-                      <span className="dot-sep">·</span>
-                      <span>{agent.updatedAt}</span>
+                      <span>
+                        {agent.paths.length} files · {fnCount} fn ops
+                      </span>
                     </div>
                   </button>
                 );
               })}
             </div>
 
-            {selectedAgent ? (
+            {detailAgent ? (
               <div className="aw-detail">
                 <div className="aw-detail-head">
                   <div className="aw-detail-title-row">
                     <span
-                      className="aw-agent-swatch"
-                      style={{ background: selectedAgent.color }}
-                    />
-                    <h3 className="aw-detail-title">{selectedAgent.name}</h3>
-                    <span className="aw-worktree-tag" title="Isolated git worktree">
-                      {selectedAgent.worktree}
+                      className="tac-unit-chip"
+                      style={{ borderColor: `${detailAgent.color}88`, color: detailAgent.color }}
+                    >
+                      <span className="tac-unit-pulse" style={{ background: detailAgent.color }} />
+                      UNIT {detailAgent.callsign}
                     </span>
+                    <h3 className="aw-detail-title">{detailAgent.name}</h3>
                   </div>
-                  <p className="aw-mission">{selectedAgent.mission}</p>
+                  <p className="aw-mission">{detailAgent.mission}</p>
                 </div>
 
                 <div className="aw-paths-header">
                   <span className="section-label">
-                    Modified Paths & Purpose ({selectedAgent.paths.length})
+                    Planned Function Operations ({detailAgent.paths.length} files)
                   </span>
-                  <span className="aw-paths-hint">Click path to inspect code or graph</span>
                 </div>
 
                 <div className="aw-path-cards">
-                  {selectedAgent.paths.map((mod) => {
+                  {detailAgent.paths.map((mod) => {
                     const sharedWith = (conflicts.get(mod.path) ?? []).filter(
-                      (a) => a.id !== selectedAgent.id,
+                      (a) => a.id !== detailAgent.id,
                     );
-                    const parentDir = mod.path.includes("/")
-                      ? mod.path.slice(0, mod.path.lastIndexOf("/"))
-                      : ".";
+                    const sectorPath = sectorForFilePath(mod.path);
                     return (
                       <div
                         key={mod.path}
@@ -390,58 +422,70 @@ export function AgentWatchPanel({
                           <button
                             type="button"
                             className="aw-path-link"
-                            onClick={() => onOpenFile(mod.path)}
-                            title={`Open ${mod.path} in Symbol view`}
+                            onClick={() => {
+                              setEnlargedSector(sectorPath);
+                              onShowPlanGraph();
+                            }}
+                            title={`Click to enlarge sector "${sectorPath}" on the Command Map`}
                           >
                             <StatusGlyph status={mod.status} />
-                            <PathText path={mod.path} maxDirChars={26} />
+                            <PathText path={mod.path} maxDirChars={24} />
                           </button>
                           <div className="aw-diff-stat">
                             <span className="is-add">+{mod.additions}</span>
-                            <span className="is-del">-{mod.deletions}</span>
+                            <span className="is-del">−{mod.deletions}</span>
                           </div>
                         </div>
 
-                        <p className="aw-path-purpose">{mod.purpose}</p>
+                        {/* Explicit Per-Function +ADD / ~MOD / -DEL List */}
+                        <div className="aw-fn-ops">
+                          {mod.operations.map((op) => (
+                            <div key={`${op.op}:${op.name}`} className="aw-fn-op-item">
+                              <div className="aw-fn-op-head">
+                                <OpBadge op={op.op} />
+                                <code className={`aw-fn-name${op.op === "delete" ? " is-strike" : ""}`}>
+                                  {op.name}()
+                                </code>
+                                <span className="aw-fn-kind">{op.kind}</span>
+                              </div>
+                              <div className="aw-fn-summary">{op.summary}</div>
+                            </div>
+                          ))}
+                        </div>
 
                         {sharedWith.length > 0 ? (
                           <div className="aw-path-overlap">
                             <AlertTriangle size={11} />
                             <span>
-                              Also being modified by{" "}
-                              <strong>{sharedWith.map((a) => a.name).join(", ")}</strong>
+                              Contested with{" "}
+                              <strong>
+                                {sharedWith.map((a) => `${a.callsign} (${a.name})`).join(", ")}
+                              </strong>
                             </span>
                           </div>
                         ) : null}
 
                         <div className="aw-path-foot">
-                          {mod.symbols.length > 0 ? (
-                            <div className="aw-sym-pills">
-                              {mod.symbols.map((sym) => (
-                                <span key={sym} className="aw-sym-pill">
-                                  {sym}
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <span />
-                          )}
+                          <span className="aw-sector-tag">Sector: {sectorPath}</span>
                           <div className="aw-path-actions">
                             <button
                               type="button"
                               className="aw-mini-btn"
-                              onClick={() => onFocusFileInGraph(mod.path)}
-                              title="Focus file neighborhood in Graph view"
+                              onClick={() => {
+                                setEnlargedSector(sectorPath);
+                                onShowPlanGraph();
+                              }}
+                              title="Enlarge this sector on the Command Map"
                             >
-                              <Waypoints size={11} /> Graph
+                              <Maximize2 size={10} /> Enlarge Sector
                             </button>
                             <button
                               type="button"
                               className="aw-mini-btn"
-                              onClick={() => onSelectFolder(parentDir)}
-                              title={`Inspect module folder (${parentDir})`}
+                              onClick={() => onOpenFile(mod.path)}
+                              title="Inspect full file source code"
                             >
-                              <Layers size={11} /> Module
+                              <Code2 size={11} /> Code
                             </button>
                           </div>
                         </div>
@@ -466,9 +510,9 @@ export function AgentWatchPanel({
 
               <div className="aw-pr-progress">
                 <div className="aw-pr-progress-row">
-                  <span className="section-label">Watched Path Review Progress</span>
+                  <span className="section-label">Sector Path Verification</span>
                   <span className="aw-pr-pct">
-                    {reviewStats.done} of {reviewStats.total} paths verified ({reviewStats.pct}%)
+                    {reviewStats.done}/{reviewStats.total} verified ({reviewStats.pct}%)
                   </span>
                 </div>
                 <div className="idx-bar">
@@ -476,6 +520,19 @@ export function AgentWatchPanel({
                 </div>
               </div>
             </div>
+
+            <button
+              type="button"
+              className={`aw-theatre-btn${ws.selectedReviewSectionId === null && !ws.enlargedSectorPath ? " is-selected" : ""}`}
+              onClick={() => {
+                selectReviewSection(null);
+                setEnlargedSector(null);
+                onShowPlanGraph();
+              }}
+            >
+              <Crosshair size={13} />
+              <span>Full PR Tactical Map (All Zones)</span>
+            </button>
 
             <div className="aw-review-sections">
               {ws.prReview.sections.map((sec) => {
@@ -489,9 +546,11 @@ export function AgentWatchPanel({
                     <button
                       type="button"
                       className="aw-review-sec-head"
-                      onClick={() =>
-                        selectReviewSection(isFocused ? null : sec.id)
-                      }
+                      onClick={() => {
+                        selectReviewSection(isFocused ? null : sec.id);
+                        setEnlargedSector(null);
+                        onShowPlanGraph();
+                      }}
                     >
                       <div className="aw-review-sec-title-row">
                         <span className="aw-review-sec-title">{sec.title}</span>
@@ -499,90 +558,97 @@ export function AgentWatchPanel({
                       </div>
                       <p className="aw-review-sec-rationale">{sec.rationale}</p>
                       <div className="aw-review-sec-meta">
-                        <span>Guided by {sec.reviewerAgent}</span>
+                        <span>{sec.reviewerAgent}</span>
                         <span className="dot-sep">·</span>
                         <span>
-                          {doneCount}/{sec.paths.length} watched paths checked
+                          {doneCount}/{sec.paths.length} paths checked
                         </span>
                       </div>
                     </button>
 
                     <div className="aw-review-paths">
-                      {sec.paths.map((item) => (
-                        <div
-                          key={item.path}
-                          className={`aw-path-card aw-review-path-card${
-                            item.reviewed ? " is-reviewed" : ""
-                          }`}
-                        >
-                          <div className="aw-path-top">
-                            <button
-                              type="button"
-                              className="aw-check-btn"
-                              onClick={() => toggleReviewPathChecked(sec.id, item.path)}
-                              title={item.reviewed ? "Mark path unreviewed" : "Mark path reviewed"}
-                              aria-pressed={Boolean(item.reviewed)}
-                            >
-                              {item.reviewed ? (
-                                <CheckCircle2 size={15} className="is-checked" />
-                              ) : (
-                                <Circle size={15} />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              className="aw-path-link"
-                              onClick={() => {
-                                selectReviewSection(sec.id);
-                                onOpenFile(item.path);
-                              }}
-                              title={`Inspect ${item.path}`}
-                            >
-                              <StatusGlyph status={item.status} />
-                              <PathText path={item.path} maxDirChars={24} />
-                            </button>
-                            <div className="aw-diff-stat">
-                              <span className="is-add">+{item.additions}</span>
-                              <span className="is-del">-{item.deletions}</span>
+                      {sec.paths.map((item) => {
+                        const secPath = sectorForFilePath(item.path);
+                        return (
+                          <div
+                            key={item.path}
+                            className={`aw-path-card aw-review-path-card${
+                              item.reviewed ? " is-reviewed" : ""
+                            }`}
+                          >
+                            <div className="aw-path-top">
+                              <button
+                                type="button"
+                                className="aw-check-btn"
+                                onClick={() => toggleReviewPathChecked(sec.id, item.path)}
+                                title={item.reviewed ? "Mark unreviewed" : "Mark reviewed"}
+                              >
+                                {item.reviewed ? (
+                                  <CheckCircle2 size={15} className="is-checked" />
+                                ) : (
+                                  <Circle size={15} />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                className="aw-path-link"
+                                onClick={() => {
+                                  setEnlargedSector(secPath);
+                                  onShowPlanGraph();
+                                }}
+                              >
+                                <StatusGlyph status={item.status} />
+                                <PathText path={item.path} maxDirChars={22} />
+                              </button>
+                              <div className="aw-diff-stat">
+                                <span className="is-add">+{item.additions}</span>
+                                <span className="is-del">−{item.deletions}</span>
+                              </div>
                             </div>
-                          </div>
 
-                          <p className="aw-path-purpose">{item.purpose}</p>
-                          <div className="aw-review-note">
-                            <strong>Watch point:</strong> {item.reviewNote}
-                          </div>
-
-                          <div className="aw-path-foot">
-                            <div className="aw-sym-pills">
-                              {item.symbols.map((sym) => (
-                                <span key={sym} className="aw-sym-pill">
-                                  {sym}
-                                </span>
+                            <div className="aw-fn-ops">
+                              {item.operations.map((op) => (
+                                <div key={`${op.op}:${op.name}`} className="aw-fn-op-item">
+                                  <div className="aw-fn-op-head">
+                                    <OpBadge op={op.op} />
+                                    <code className={`aw-fn-name${op.op === "delete" ? " is-strike" : ""}`}>
+                                      {op.name}()
+                                    </code>
+                                  </div>
+                                  <div className="aw-fn-summary">{op.summary}</div>
+                                </div>
                               ))}
                             </div>
-                            <div className="aw-path-actions">
-                              <button
-                                type="button"
-                                className="aw-mini-btn"
-                                onClick={() => {
-                                  selectReviewSection(sec.id);
-                                  onFocusFileInGraph(item.path);
-                                }}
-                                title="Watch blast radius in Graph view"
-                              >
-                                <Waypoints size={11} /> Blast radius
-                              </button>
-                              <button
-                                type="button"
-                                className="aw-mini-btn"
-                                onClick={() => toggleReviewPathChecked(sec.id, item.path)}
-                              >
-                                <Check size={11} /> {item.reviewed ? "Done" : "Sign off"}
-                              </button>
+
+                            <div className="aw-review-note">
+                              <strong>Watch:</strong> {item.reviewNote}
+                            </div>
+
+                            <div className="aw-path-foot">
+                              <span className="aw-sector-tag">Sector: {secPath}</span>
+                              <div className="aw-path-actions">
+                                <button
+                                  type="button"
+                                  className="aw-mini-btn"
+                                  onClick={() => {
+                                    setEnlargedSector(secPath);
+                                    onShowPlanGraph();
+                                  }}
+                                >
+                                  <Maximize2 size={10} /> Enlarge
+                                </button>
+                                <button
+                                  type="button"
+                                  className="aw-mini-btn"
+                                  onClick={() => toggleReviewPathChecked(sec.id, item.path)}
+                                >
+                                  <Check size={11} /> {item.reviewed ? "Done" : "Verify"}
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 );

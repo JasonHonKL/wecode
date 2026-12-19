@@ -191,19 +191,19 @@ export function TopBar({
         ))}
       </nav>
 
-      <button
-        type="button"
-        className="topbar-search"
-        onClick={onOpenPalette}
-        title={`Search symbols (${shortcut})`}
-        aria-label="Search symbols"
-      >
-        <Search size={14} className="topbar-search-icon" />
-        <span className="topbar-search-text">Search symbols…</span>
-        <kbd className="topbar-kbd">{shortcut}</kbd>
-      </button>
-
       <div className="topbar-right">
+        <button
+          type="button"
+          className="topbar-search"
+          onClick={onOpenPalette}
+          title={`Search symbols (${shortcut})`}
+          aria-label="Search symbols"
+        >
+          <Search size={14} className="topbar-search-icon" />
+          <span className="topbar-search-text">Search…</span>
+          <kbd className="topbar-kbd">{shortcut}</kbd>
+        </button>
+
         <div className="popover-wrap" ref={agent.ref}>
           <button
             type="button"
