@@ -5,11 +5,13 @@
 
 import { useSyncExternalStore } from "react";
 import { errMsg, genRequestId } from "./format";
-import { cancelManagerChat, managerChat } from "./ipc";
+import { cancelManagerChat, managerChat, onManagerEvent } from "./ipc";
 import { hashAgentsKey } from "./agentsStore";
 import type {
   AgentId,
   LanguageSetting,
+  ManagerChatReply,
+  ManagerEvent,
   ManagerTask,
   ManagerTurn,
 } from "../types/wire";
@@ -64,6 +66,15 @@ export interface ManagerSessionMeta {
   turnCount: number;
 }
 
+export interface ManagerLiveView {
+  /** Latest backend status line (e.g. "Reading the project…"). */
+  statusText: string | null;
+  /** Tail of clean raw output, single-line. */
+  tail: string;
+  /** Total streamed characters (shown when output is too noisy to preview). */
+  chars: number;
+}
+
 export interface ManagerChatSnapshot {
   root: string;
   activeSessionId: string;
@@ -73,6 +84,8 @@ export interface ManagerChatSnapshot {
   turns: ManagerStoredTurn[];
   /** In-flight request for the active session (if any). */
   pending: ManagerPending | null;
+  /** Throttled live status/activity for the pending request. */
+  live: ManagerLiveView | null;
   notice: ManagerNotice | null;
   /** True while any request is in flight for this project (blocks session switching). */
   busy: boolean;
@@ -203,16 +216,145 @@ function persistStored(projectRoot: string, stored: StoredSessions): void {
   }
 }
 
+interface ManagerLiveInternal {
+  requestId: string;
+  statusText: string | null;
+  raw: string;
+  chars: number;
+  lastEventAt: number;
+}
+
 interface InternalState {
   stored: StoredSessions;
   pending: ManagerPending | null;
   notices: Record<string, ManagerNotice | undefined>;
+  live: ManagerLiveInternal | null;
 }
 
 const states = new Map<string, InternalState>();
 const listeners = new Set<() => void>();
 // One stable snapshot object per state version (required by useSyncExternalStore).
 const snapshotCache = new WeakMap<InternalState, ManagerChatSnapshot>();
+
+/* --------------------- live manager:event stream (lazy) -------------------- */
+
+const LIVE_FLUSH_MS = 110;
+const liveTimers = new Map<string, number>();
+let managerListenerStarted = false;
+
+function ensureManagerListener(): void {
+  if (managerListenerStarted || typeof window === "undefined") return;
+  managerListenerStarted = true;
+  onManagerEvent((ev) => handleManagerEvent(ev)).catch(() => {
+    // Event bridge unavailable (plain browser preview) — request promises still settle.
+    managerListenerStarted = false;
+  });
+}
+
+function cleanLiveTail(raw: string): string {
+  if (!raw) return "";
+  let text = raw.replace(/[\u0000-\u0008\u000b-\u001f]/g, " ");
+  text = text.replace(/[{}\[\]"]/g, " ");
+  text = text.replace(
+    /\b(?:reply|tasks|title|prompt|slug|agent|purpose|response|message|content|text|output|name|reason|status|kind)\b\s*:/gi,
+    " ",
+  );
+  text = text.replace(/\b(?:true|false|null)\b/gi, " ");
+  text = text.replace(/\\[nrt]/g, " ");
+  text = text.replace(/\\u[0-9a-fA-F]{4}/g, " ");
+  text = text.replace(/\s+/g, " ").trim();
+  text = text.replace(/^[\s,;:\-]+|[\s,;:\-]+$/g, "");
+  if (!text) return "";
+  const letters = (text.match(/[A-Za-z\u00c0-\u024f\u4e00-\u9fff]/g) ?? []).length;
+  if (letters < 2) return "";
+  // Still noisy JSON-ish fragments? Fall back to the char-count activity line.
+  const separators = (text.match(/[,;]/g) ?? []).length;
+  if (separators > 2) return "";
+  return text.length > 110 ? `…${text.slice(-110).trimStart()}` : text;
+}
+
+function clearLiveTimer(key: string): void {
+  const timer = liveTimers.get(key);
+  if (timer !== undefined && typeof window !== "undefined") {
+    window.clearTimeout(timer);
+    liveTimers.delete(key);
+  } else {
+    liveTimers.delete(key);
+  }
+}
+
+function scheduleLiveFlush(key: string, requestId: string): void {
+  if (liveTimers.has(key)) return;
+  if (typeof window === "undefined") return;
+  const timer = window.setTimeout(() => {
+    liveTimers.delete(key);
+    const cur = states.get(key);
+    if (!cur || !cur.pending || cur.pending.requestId !== requestId) return;
+    if (!cur.live || cur.live.requestId !== requestId) return;
+    // New state object → useSyncExternalStore sees the throttled update.
+    setInternal(key, { ...cur, live: { ...cur.live } });
+  }, LIVE_FLUSH_MS);
+  liveTimers.set(key, timer);
+}
+
+function updateLiveState(
+  key: string,
+  requestId: string,
+  update: (live: ManagerLiveInternal) => void,
+): void {
+  const cur = states.get(key);
+  if (!cur || !cur.pending || cur.pending.requestId !== requestId) return;
+  let live = cur.live && cur.live.requestId === requestId
+    ? cur.live
+    : { requestId, statusText: null, raw: "", chars: 0, lastEventAt: Date.now() };
+  update(live);
+  live.lastEventAt = Date.now();
+  if (cur.live !== live) cur.live = live;
+  scheduleLiveFlush(key, requestId);
+}
+
+function handleManagerEvent(ev: ManagerEvent | null | undefined): void {
+  if (!ev || !ev.requestId) return;
+  let key: string | null = null;
+  for (const [candidateKey, candidate] of states) {
+    if (candidate.pending && candidate.pending.requestId === ev.requestId) {
+      key = candidateKey;
+      break;
+    }
+  }
+  if (key === null) return; // stale / cancelled / unknown request
+  if (ev.type === "done") {
+    if (ev.reply) {
+      settleManagerSuccess(key, ev.requestId, ev.reply);
+    } else {
+      clearLiveTimer(key);
+      const cur = states.get(key);
+      if (cur && cur.pending?.requestId === ev.requestId && cur.live) {
+        setInternal(key, { ...cur, live: null });
+      }
+    }
+    return;
+  }
+  if (ev.type === "error") {
+    settleManagerError(key, ev.requestId, ev.message || "unknown error");
+    return;
+  }
+  if (ev.type === "status") {
+    const message = typeof ev.message === "string" ? ev.message.trim() : "";
+    if (!message) return;
+    updateLiveState(key, ev.requestId, (live) => {
+      live.statusText = message;
+    });
+    return;
+  }
+  if (ev.type === "chunk" && ev.delta) {
+    const delta = String(ev.delta);
+    updateLiveState(key, ev.requestId, (live) => {
+      live.raw = (live.raw + delta).slice(-4000);
+      live.chars += delta.length;
+    });
+  }
+}
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
@@ -226,7 +368,7 @@ function getInternal(projectRoot: string): InternalState {
   const key = rootKey(projectRoot);
   let state = states.get(key);
   if (!state) {
-    state = { stored: loadStored(key), pending: null, notices: {} };
+    state = { stored: loadStored(key), pending: null, notices: {}, live: null };
     states.set(key, state);
   }
   return state;
@@ -250,6 +392,7 @@ function sessionTitle(session: ManagerSession): string {
 }
 
 export function subscribeManagerChat(listener: () => void): () => void {
+  ensureManagerListener();
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -263,6 +406,8 @@ export function getManagerChatSnapshot(projectRoot: string): ManagerChatSnapshot
   const active = activeSessionOf(state);
   const pending = state.pending && state.pending.sessionId === active.id ? state.pending : null;
   const notice = state.notices[active.id] ?? null;
+  const liveInternal =
+    state.live && pending && state.live.requestId === pending.requestId ? state.live : null;
   const snapshot: ManagerChatSnapshot = {
     root: rootKey(projectRoot),
     activeSessionId: active.id,
@@ -275,6 +420,13 @@ export function getManagerChatSnapshot(projectRoot: string): ManagerChatSnapshot
     })),
     turns: active.turns,
     pending,
+    live: liveInternal
+      ? {
+          statusText: liveInternal.statusText,
+          tail: cleanLiveTail(liveInternal.raw),
+          chars: liveInternal.chars,
+        }
+      : null,
     notice,
     busy: Boolean(state.pending),
   };
@@ -322,7 +474,68 @@ function patchSession(
   };
 }
 
+function settleManagerSuccess(key: string, requestId: string, reply: ManagerChatReply): void {
+  const state = getInternal(key);
+  // Ignore stale settlements (cancelled / replaced request).
+  if (!state.pending || state.pending.requestId !== requestId) return;
+  const pending = state.pending;
+  clearLiveTimer(key);
+  const tasks = (Array.isArray(reply?.tasks) ? reply.tasks : [])
+    .map(normalizeTask)
+    .filter((task): task is ManagerTaskRecord => Boolean(task));
+  const replyText = String(reply?.reply ?? "").trim();
+  const ts = Date.now();
+  const managerTurn: ManagerStoredTurn = {
+    id: genRequestId(),
+    role: "manager",
+    content: replyText,
+    tasks,
+    spawned: tasks.map(() => null),
+    ts: ts + 1,
+  };
+  const nextStored: StoredSessions = {
+    ...state.stored,
+    sessions: state.stored.sessions.map((session) =>
+      session.id === pending.sessionId
+        ? {
+            ...session,
+            updatedAt: ts,
+            turns: [...session.turns, managerTurn].slice(-MAX_TURNS_PER_SESSION),
+          }
+        : session,
+    ),
+  };
+  const notices = { ...state.notices };
+  delete notices[pending.sessionId];
+  const next: InternalState = { stored: nextStored, pending: null, notices, live: null };
+  persistStored(key, nextStored);
+  setInternal(key, next);
+}
+
+function settleManagerError(key: string, requestId: string, detail: string): void {
+  const state = getInternal(key);
+  if (!state.pending || state.pending.requestId !== requestId) return;
+  const pending = state.pending;
+  clearLiveTimer(key);
+  const notice: ManagerNotice = {
+    kind: "error",
+    userTurnId: pending.userTurnId,
+    message: pending.message,
+    detail,
+    ts: Date.now(),
+    sessionId: pending.sessionId,
+  };
+  setInternal(key, {
+    stored: state.stored,
+    pending: null,
+    notices: { ...state.notices, [pending.sessionId]: notice },
+    live: null,
+  });
+}
+
 function startManagerRequest(projectRoot: string, opts: RequestOptions): void {
+  ensureManagerListener();
+  const key = rootKey(projectRoot);
   managerChat({
     requestId: opts.requestId,
     message: opts.message,
@@ -332,56 +545,10 @@ function startManagerRequest(projectRoot: string, opts: RequestOptions): void {
     language: opts.language ?? null,
   })
     .then((reply) => {
-      const state = getInternal(projectRoot);
-      // Ignore stale settlements (cancelled / replaced request).
-      if (!state.pending || state.pending.requestId !== opts.requestId) return;
-      const tasks = (Array.isArray(reply?.tasks) ? reply.tasks : [])
-        .map(normalizeTask)
-        .filter((task): task is ManagerTaskRecord => Boolean(task));
-      const replyText = String(reply?.reply ?? "").trim();
-      const ts = Date.now();
-      const managerTurn: ManagerStoredTurn = {
-        id: genRequestId(),
-        role: "manager",
-        content: replyText,
-        tasks,
-        spawned: tasks.map(() => null),
-        ts: ts + 1,
-      };
-      const nextStored: StoredSessions = {
-        ...state.stored,
-        sessions: state.stored.sessions.map((session) =>
-          session.id === opts.sessionId
-            ? {
-                ...session,
-                updatedAt: ts,
-                turns: [...session.turns, managerTurn].slice(-MAX_TURNS_PER_SESSION),
-              }
-            : session,
-        ),
-      };
-      const notices = { ...state.notices };
-      delete notices[opts.sessionId];
-      const next: InternalState = { stored: nextStored, pending: null, notices };
-      persistStored(projectRoot, nextStored);
-      setInternal(projectRoot, next);
+      settleManagerSuccess(key, opts.requestId, reply);
     })
     .catch((e) => {
-      const state = getInternal(projectRoot);
-      if (!state.pending || state.pending.requestId !== opts.requestId) return;
-      const notice: ManagerNotice = {
-        kind: "error",
-        userTurnId: opts.userTurnId,
-        message: opts.message,
-        detail: errMsg(e),
-        ts: Date.now(),
-        sessionId: opts.sessionId,
-      };
-      setInternal(projectRoot, {
-        stored: state.stored,
-        pending: null,
-        notices: { ...state.notices, [opts.sessionId]: notice },
-      });
+      settleManagerError(key, opts.requestId, errMsg(e));
     });
 }
 
@@ -429,7 +596,7 @@ export function sendManagerMessage({
   }));
   const notices = { ...updated.notices };
   delete notices[active.id];
-  const next: InternalState = { stored: updated.stored, pending, notices };
+  const next: InternalState = { stored: updated.stored, pending, notices, live: null };
   // Persist the optimistic user turn immediately (survives a hard reload).
   persistStored(projectRoot, next.stored);
   setInternal(projectRoot, next);
@@ -478,7 +645,7 @@ export function retryManagerMessage({
   };
   const notices = { ...state.notices };
   delete notices[active.id];
-  setInternal(projectRoot, { stored: state.stored, pending, notices });
+  setInternal(projectRoot, { stored: state.stored, pending, notices, live: null });
   startManagerRequest(projectRoot, {
     requestId,
     sessionId: active.id,
@@ -505,10 +672,12 @@ export function cancelManagerPending(projectRoot: string): void {
     ts: Date.now(),
     sessionId: pending.sessionId,
   };
+  clearLiveTimer(rootKey(projectRoot));
   setInternal(projectRoot, {
     stored: state.stored,
     pending: null,
     notices: { ...state.notices, [pending.sessionId]: notice },
+    live: null,
   });
   void cancelManagerChat(pending.requestId).catch(() => {});
 }
@@ -519,7 +688,12 @@ export function dismissManagerNotice(projectRoot: string): void {
   if (!state.notices[active.id]) return;
   const notices = { ...state.notices };
   delete notices[active.id];
-  setInternal(projectRoot, { stored: state.stored, pending: state.pending, notices });
+  setInternal(projectRoot, {
+    stored: state.stored,
+    pending: state.pending,
+    notices,
+    live: state.live,
+  });
 }
 
 /** Start a fresh, empty session. The Manager never sees turns from other sessions. */
@@ -531,7 +705,7 @@ export function newManagerSession(projectRoot: string): string | null {
   const sessions = [session, ...state.stored.sessions].slice(0, MAX_SESSIONS);
   const stored: StoredSessions = { activeId: session.id, sessions };
   persistStored(projectRoot, stored);
-  setInternal(projectRoot, { stored, pending: null, notices: {} });
+  setInternal(projectRoot, { stored, pending: null, notices: {}, live: null });
   return session.id;
 }
 
@@ -543,7 +717,7 @@ export function selectManagerSession(projectRoot: string, sessionId: string): bo
   if (state.stored.activeId === sessionId) return true;
   const stored: StoredSessions = { ...state.stored, activeId: sessionId };
   persistStored(projectRoot, stored);
-  setInternal(projectRoot, { stored, pending: null, notices: state.notices });
+  setInternal(projectRoot, { stored, pending: null, notices: state.notices, live: null });
   return true;
 }
 
@@ -570,6 +744,10 @@ export function updateManagerTurn(
 
 /** Test/debug helper: clear in-memory chat states (localStorage is untouched). */
 export function resetManagerChatStates(): void {
+  for (const timer of liveTimers.values()) {
+    if (typeof window !== "undefined") window.clearTimeout(timer);
+  }
+  liveTimers.clear();
   states.clear();
   emit();
 }

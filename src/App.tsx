@@ -22,6 +22,7 @@ import { SearchPalette } from "./components/SearchPalette";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
+import { HarnessPanel } from "./components/harness/HarnessPanel";
 import { TopBar } from "./components/TopBar";
 import { AgentPlanGraphView } from "./components/views/AgentPlanGraphView";
 import type { FlowLaunch } from "./components/views/FlowView";
@@ -703,6 +704,7 @@ function AppRoot() {
           selectedAgent={selectedAgent}
           onChooseAgent={(id) => void handleChooseAgent(id)}
           onOpenReview={openReviewForWorktree}
+          onUpdateSettings={updateSettings}
         />
       );
     } else if (activeView === "rules") {
@@ -892,6 +894,7 @@ function AppRoot() {
             {t("Focus mode · Esc to exit")}
           </button>
         ) : null}
+        <HarnessPanel />
       </div>
     );
   }

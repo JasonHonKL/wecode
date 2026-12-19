@@ -16,6 +16,8 @@ export const FLOW_PAD_BOTTOM = 20;
 
 const LANE_FIRST_GAP = 18;
 const LANE_PITCH = 20;
+/** Horizontal clearance from a column edge to the vertical gutter used by lane edges. */
+const LANE_GUTTER = 14;
 const MAX_DEPTH_COL = 24;
 const MIN_CANVAS_W = 420;
 const MIN_CANVAS_H = 164;
@@ -51,6 +53,8 @@ export interface FlowLayoutEdge {
   routing: FlowEdgeRouting;
   /** SVG path `d`. */
   path: string;
+  /** Sampled polyline (forward beziers) or corner points (lane routes) in canvas coordinates. */
+  points: Array<{ x: number; y: number }>;
   label: string;
   labelX: number;
   labelY: number;
@@ -97,11 +101,61 @@ function compareEdgeGroups(
   );
 }
 
+interface FlowPoint {
+  x: number;
+  y: number;
+}
+
+function fmt(n: number): string {
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
+
+/** Orthogonal polyline with softly rounded corners. */
+function roundedOrthoPath(points: FlowPoint[], radius = 8): string {
+  // Collapse duplicate / collinear points first.
+  const pts: FlowPoint[] = [];
+  for (const p of points) {
+    const last = pts[pts.length - 1];
+    if (last && Math.abs(last.x - p.x) < 0.01 && Math.abs(last.y - p.y) < 0.01) continue;
+    while (pts.length >= 2) {
+      const a = pts[pts.length - 2];
+      const b = pts[pts.length - 1];
+      const sameX = Math.abs(a.x - b.x) < 0.01 && Math.abs(b.x - p.x) < 0.01;
+      const sameY = Math.abs(a.y - b.y) < 0.01 && Math.abs(b.y - p.y) < 0.01;
+      if (sameX || sameY) pts.pop();
+      else break;
+    }
+    pts.push(p);
+  }
+  if (pts.length === 0) return "";
+  let d = `M ${fmt(pts[0].x)} ${fmt(pts[0].y)}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1];
+    const cur = pts[i];
+    const next = pts[i + 1];
+    const lenIn = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    const lenOut = Math.hypot(next.x - cur.x, next.y - cur.y);
+    const r = Math.min(radius, lenIn / 2, lenOut / 2);
+    if (r < 0.5) {
+      d += ` L ${fmt(cur.x)} ${fmt(cur.y)}`;
+      continue;
+    }
+    const inX = cur.x + ((prev.x - cur.x) / lenIn) * r;
+    const inY = cur.y + ((prev.y - cur.y) / lenIn) * r;
+    const outX = cur.x + ((next.x - cur.x) / lenOut) * r;
+    const outY = cur.y + ((next.y - cur.y) / lenOut) * r;
+    d += ` L ${fmt(inX)} ${fmt(inY)} Q ${fmt(cur.x)} ${fmt(cur.y)} ${fmt(outX)} ${fmt(outY)}`;
+  }
+  const last = pts[pts.length - 1];
+  return `${d} L ${fmt(last.x)} ${fmt(last.y)}`;
+}
+
 /** Cubic bezier that leaves the right side of `source` and enters the left side of `target`. */
 function forwardPath(
   source: { x: number; y: number },
   target: { x: number; y: number },
-): { d: string; labelX: number; labelY: number } {
+): { d: string; labelX: number; labelY: number; points: FlowPoint[] } {
   const x0 = source.x + FLOW_CARD_W;
   const y0 = source.y + FLOW_CARD_H / 2;
   const x3 = target.x - 2;
@@ -109,43 +163,57 @@ function forwardPath(
   const span = Math.max(36, (x3 - x0) * 0.5);
   const c1x = x0 + span;
   const c2x = x3 - span;
+  const points: FlowPoint[] = [];
+  const STEPS = 16;
+  for (let i = 0; i <= STEPS; i++) {
+    const t = i / STEPS;
+    const u = 1 - t;
+    points.push({
+      x: u * u * u * x0 + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * x3,
+      y: u * u * u * y0 + 3 * u * u * t * y0 + 3 * u * t * t * y3 + t * t * t * y3,
+    });
+  }
   return {
     d: `M ${x0} ${y0} C ${c1x} ${y0}, ${c2x} ${y3}, ${x3} ${y3}`,
     labelX: (x0 + x3) / 2,
     labelY: (y0 + y3) / 2,
+    points,
   };
 }
 
 /**
- * Routes below every card (backward calls, same-column calls and defensively any
- * multi-column jump). Starts at the bottom of the source and rises into the bottom
- * of the target so the arrowhead points up at the callee.
+ * Route below every card through the inter-column gutters (backward calls,
+ * same-column calls and multi-column jumps). Leaves the source's right edge into
+ * the vertical gutter right of its column, drops to a lane below all cards,
+ * travels horizontally to the gutter left of the target's column, rises to the
+ * target's vertical centre and enters the target's left edge — so the path never
+ * passes through cards stacked in the same column.
  */
 function lanePath(
   source: { x: number; y: number },
   target: { x: number; y: number },
   laneY: number,
-  sameCol: boolean,
-): { d: string; labelX: number; labelY: number } {
-  const startFrac = sameCol ? 0.32 : 0.5;
-  const endFrac = sameCol ? 0.68 : 0.5;
-  const sx = source.x + FLOW_CARD_W * startFrac;
-  const sy = source.y + FLOW_CARD_H;
-  const tx = target.x + FLOW_CARD_W * endFrac;
-  const ty = target.y + FLOW_CARD_H + 1.5;
-  const dx = tx - sx;
-  const clearance = laneY - Math.max(sy, ty);
-  const r = Math.max(0, Math.min(10, Math.abs(dx) / 2, clearance - 2));
-  let d: string;
-  if (r <= 0.5) {
-    d = `M ${sx} ${sy} L ${sx} ${laneY} L ${tx} ${laneY} L ${tx} ${ty}`;
-  } else {
-    const dir = dx >= 0 ? 1 : -1;
-    d =
-      `M ${sx} ${sy} L ${sx} ${laneY - r} Q ${sx} ${laneY} ${sx + dir * r} ${laneY} ` +
-      `L ${tx - dir * r} ${laneY} Q ${tx} ${laneY} ${tx} ${laneY - r} L ${tx} ${ty}`;
-  }
-  return { d, labelX: (sx + tx) / 2, labelY: laneY };
+): { d: string; labelX: number; labelY: number; points: FlowPoint[] } {
+  const y0 = source.y + FLOW_CARD_H / 2;
+  const y3 = target.y + FLOW_CARD_H / 2;
+  const sx = source.x + FLOW_CARD_W;
+  const g1 = source.x + FLOW_CARD_W + LANE_GUTTER;
+  const g2 = target.x - LANE_GUTTER;
+  const tx = target.x;
+  const points: FlowPoint[] = [
+    { x: sx, y: y0 },
+    { x: g1, y: y0 },
+    { x: g1, y: laneY },
+    { x: g2, y: laneY },
+    { x: g2, y: y3 },
+    { x: tx, y: y3 },
+  ];
+  return {
+    d: roundedOrthoPath(points),
+    labelX: (g1 + g2) / 2,
+    labelY: laneY,
+    points,
+  };
 }
 
 export function layoutCallFlow(payload: CallFlowPayload): FlowLayoutResult {
@@ -318,6 +386,7 @@ export function layoutCallFlow(payload: CallFlowPayload): FlowLayoutResult {
       color: edgeColor(primary.kind),
       routing: "forward",
       path: geo.d,
+      points: geo.points,
       label: compactEdgeLabel(g.edges),
       labelX: geo.labelX,
       labelY: geo.labelY,
@@ -329,9 +398,7 @@ export function layoutCallFlow(payload: CallFlowPayload): FlowLayoutResult {
     const primary = g.edges[0];
     const laneY = contentBottom + LANE_FIRST_GAP + i * LANE_PITCH;
     lastLaneY = laneY;
-    const sc = depthById.get(g.source)!;
-    const tc = depthById.get(g.target)!;
-    const geo = lanePath(pos.get(g.source)!, pos.get(g.target)!, laneY, sc === tc);
+    const geo = lanePath(pos.get(g.source)!, pos.get(g.target)!, laneY);
     edges.push({
       id: `${g.source}->${g.target}`,
       source: g.source,
@@ -341,6 +408,7 @@ export function layoutCallFlow(payload: CallFlowPayload): FlowLayoutResult {
       color: edgeColor(primary.kind),
       routing: "lane",
       path: geo.d,
+      points: geo.points,
       label: compactEdgeLabel(g.edges),
       labelX: geo.labelX,
       labelY: geo.labelY,

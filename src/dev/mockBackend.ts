@@ -31,6 +31,8 @@ import type {
   ImpactNode,
   ImpactResult,
   IndexProgress,
+  LearnEvent,
+  LearnModule,
   IndexSummary,
   ManagerChatReply,
   ManagerEvent,
@@ -46,6 +48,7 @@ import type {
   PathResult,
   PredictedPath,
   ProjectInfo,
+  ReviewCommit,
   ReviewDiffPayload,
   ReviewFileSource,
   ReviewOverviewPayload,
@@ -996,6 +999,9 @@ export function installMockBackend(): void {
   };
   const emitManager = (e: ManagerEvent) => {
     void emit("manager:event", e);
+  };
+  const emitLearn = (e: LearnEvent) => {
+    void emit("learn:event", e);
   };
 
   const contentHashFor = (targetKind: TargetKind, targetId: string, rev = revision): string => {
@@ -2247,6 +2253,73 @@ export function installMockBackend(): void {
     MOCK_WORKTREES.find((spec) => spec.relativePath === info.relativePath) ??
     agentRunSpecFor(info);
 
+  const MOCK_REVIEW_BRANCHES = [
+    "experiment/graph-export",
+    "feat/agent-pr-paths",
+    "fix/flow-camera",
+    "main",
+    "origin/feat/agent-pr-paths",
+    "origin/main",
+  ];
+
+  const reviewBranchesFor = (info: WorktreeInfo): string[] => {
+    const locals = MOCK_REVIEW_BRANCHES.filter((b) => !b.includes("/") || !b.startsWith("origin/"));
+    const remotes = MOCK_REVIEW_BRANCHES.filter((b) => b.startsWith("origin/"));
+    const looksLocal = (b: string) => !b.startsWith("origin/");
+    const sortedLocals = [...new Set(locals.filter(looksLocal))].sort((a, b) => a.localeCompare(b));
+    const sortedRemotes = [...new Set(remotes)].sort((a, b) => a.localeCompare(b));
+    const own = info.branch?.trim();
+    const out = [...sortedLocals, ...sortedRemotes];
+    if (own && !out.includes(own)) out.unshift(own);
+    return out;
+  };
+
+  const mockCommit = (shortHash: string, subject: string, author: string, minutesAgo: number): ReviewCommit => ({
+    hash: `${shortHash}${"0123456789abcdef0123456789abcdef0123456789".slice(shortHash.length)}`,
+    shortHash,
+    subject,
+    author,
+    date: Date.now() - minutesAgo * 60_000,
+  });
+
+  const reviewCommitsFor = (info: WorktreeInfo, baseArg: string): ReviewCommit[] => {
+    let list: ReviewCommit[];
+    if (info.relativePath.includes("agent-pr-paths")) {
+      list = [
+        mockCommit("8f6833b", "Add renderDiffPreview fixture for review", "Maya Chen", 38),
+        mockCommit("2b9e1d4", "Handle non-positive limits in rankHits", "Leo Park", 126),
+        mockCommit("c41d2a8", "Record edges when building the review index", "Maya Chen", 1540),
+      ];
+    } else if (info.relativePath.includes("fix-flow-camera")) {
+      list = [
+        mockCommit("c41d2a9", "Keep the Flow camera on the requested view", "Priya Nair", 55),
+        mockCommit("9a4f2c1", "Normalize CLI output in AgentRunner.spawnCli", "Priya Nair", 290),
+      ];
+    } else if (info.relativePath.includes("graph-export")) {
+      list = [];
+    } else {
+      const run = agentRuns.find((r) => r.worktreePath === info.path);
+      if (run) {
+        const ageMin = Math.max(1, Math.round((Date.now() - (run.finishedAt ?? run.createdAt)) / 60_000));
+        list = [
+          mockCommit(hashId(`${run.id}:head`).slice(0, 7), `feat: ${run.title}`, "WeCode Agent", ageMin),
+          mockCommit(hashId(`${run.id}:base`).slice(0, 7), `chore: prepare ${run.slug} worktree`, "WeCode Agent", ageMin + 12),
+        ];
+      } else {
+        const slug = info.relativePath.replace(/^\.worktrees\//, "").replace(/[-_]+/g, " ").trim() || "changes";
+        list = [
+          mockCommit(hashId(`${info.path}:commit`).slice(0, 7), `feat: ${slug}`, "WeCode Agent", 20),
+        ];
+      }
+    }
+    // Non-default bases show a different subset so base switches are visible in the UI.
+    if (baseArg === "experiment/graph-export") return list.slice(0, Math.min(1, list.length));
+    if (baseArg && baseArg !== "main" && baseArg !== "origin/main" && baseArg !== "master") {
+      return list.slice(0, Math.min(2, list.length));
+    }
+    return list;
+  };
+
   const predictPaths = (prompt: string, limit: number): PredictedPath[] => {
     const q = prompt.toLowerCase();
     const all: PredictedPath[] = [
@@ -2530,6 +2603,30 @@ export function installMockBackend(): void {
         edges: [...edges],
       };
     }
+    // Choosing an older base (experiment/graph-export) demonstrates a reduced diff.
+    if (baseArg === "experiment/graph-export") {
+      const reducedFiles = files.slice(0, Math.min(files.length, 2));
+      const keptSymbols = template.symbols.filter((sym) => sym.change !== "deleted").slice(0, 2);
+      const keptIds = new Set(keptSymbols.map((sym) => sym.node.id));
+      const reducedEdges = template.edges.filter(
+        (e) => keptIds.has(e.source) && keptIds.has(e.target),
+      );
+      const relevantNeighborIds = new Set<string>();
+      for (const e of reducedEdges) {
+        relevantNeighborIds.add(e.source);
+        relevantNeighborIds.add(e.target);
+      }
+      const reducedNeighbors = template.neighbors.filter((n) =>
+        relevantNeighborIds.has(n.id) || keptIds.has(n.id),
+      );
+      return {
+        base: baseArg,
+        files: reducedFiles,
+        symbols: keptSymbols,
+        neighbors: reducedNeighbors,
+        edges: reducedEdges,
+      };
+    }
     return {
       base: baseArg || spec.base,
       files,
@@ -2806,14 +2903,24 @@ export function useCamera(initial: CameraState): CameraState {
 
   const changeAnnotations = new Map<string, AnnotationRecord>();
   const transientChangeFailureOnce = new Set<string>();
-  const changeKey = (worktreePath: string, symbolId: string, language?: unknown): string =>
-    `${worktreePath}::${symbolId}::${typeof language === "string" ? language : ""}`;
+  const changeKey = (
+    worktreePath: string,
+    symbolId: string,
+    language?: unknown,
+    base?: string | null,
+  ): string =>
+    `${worktreePath}::${symbolId}::${typeof language === "string" ? language : ""}::${base ?? ""}`;
 
-  const changeHashFor = (info: WorktreeInfo, symbol: SymbolChange): string =>
+  const changeHashFor = (
+    info: WorktreeInfo,
+    symbol: SymbolChange,
+    base?: string | null,
+  ): string =>
     hashId(
       [
         info.path,
         info.head,
+        base ?? "",
         symbol.node.id,
         symbol.change,
         symbol.additions,
@@ -3039,7 +3146,7 @@ export function useCamera(initial: CameraState): CameraState {
         : `Returns the value produced by ${node.name}; no indexed callers consume it yet.`);
 
     return {
-      purpose: purposeForChange(info, symbol),
+      purpose: `${purposeForChange(info, symbol)} Compared with ${overview.base}.`,
       inputs,
       outputs,
       sideEffects: [],
@@ -3062,7 +3169,8 @@ export function useCamera(initial: CameraState): CameraState {
       emitExplain({ requestId, type: "error", message: `Worktree not found: ${worktreePath}` });
       throw new Error(`Worktree not found: ${worktreePath}`);
     }
-    const overview = overviewFor(info);
+    const overview = overviewFor(info, args.baseBranch);
+    const baseKey = overview.base;
     const symbol = overview.symbols.find((s) => s.node.id === symbolId);
     if (!symbol) {
       emitExplain({ requestId, type: "error", message: `Changed symbol not found: ${symbolId}` });
@@ -3074,8 +3182,8 @@ export function useCamera(initial: CameraState): CameraState {
       throw new Error(`${agent} is not installed`);
     }
 
-    const key = changeKey(worktreePath, symbolId, languageArg);
-    const hash = changeHashFor(info, symbol);
+    const key = changeKey(worktreePath, symbolId, languageArg, baseKey);
+    const hash = changeHashFor(info, symbol, baseKey);
     const existing = changeAnnotations.get(key);
     if (existing && existing.fresh && existing.contentHash === hash && !force) {
       emitExplain({ requestId, type: "status", message: "Using cached explanation" });
@@ -3296,6 +3404,14 @@ export function useCamera(initial: CameraState): CameraState {
             hits: [],
           };
         }
+        if (/fail/i.test(info.relativePath)) {
+          return {
+            ...base,
+            status: "fail",
+            message: "The agent found new behavior without matching tests.",
+            hits: [],
+          };
+        }
         if (info.relativePath.includes("agent-pr-paths")) {
           return {
             ...base,
@@ -3318,6 +3434,14 @@ export function useCamera(initial: CameraState): CameraState {
             status: "warn",
             message:
               "AgentRunner.spawnCli output is typed as string; confirm the new template output is never undefined and document the change.",
+            hits: [],
+          };
+        }
+        if (/fail/i.test(info.relativePath)) {
+          return {
+            ...base,
+            status: "warn",
+            message: "One changed helper uses a loose return type; explain it or tighten it.",
             hits: [],
           };
         }
@@ -3465,8 +3589,8 @@ export function useCamera(initial: CameraState): CameraState {
   /* -------------------- PR-level overview explanation ---------------------- */
 
   const prOverviewAnnotations = new Map<string, AnnotationRecord>();
-  const prOverviewKey = (worktreePath: string, language?: unknown): string =>
-    `${worktreePath}::${typeof language === "string" ? language : ""}`;
+  const prOverviewKey = (worktreePath: string, language: unknown, base: string): string =>
+    `${worktreePath}::${typeof language === "string" ? language : ""}::${base}`;
 
   const prOverviewHashFor = (info: WorktreeInfo, overview: ReviewOverviewPayload): string =>
     hashId(
@@ -3482,8 +3606,8 @@ export function useCamera(initial: CameraState): CameraState {
   const buildPrOverviewBrief = (info: WorktreeInfo, overview: ReviewOverviewPayload): Brief => {
     const isFix = info.relativePath.includes("fix-flow-camera");
     const purpose = isFix
-      ? "This PR fixes the Flow camera interaction by reading the initial view from the URL on mount and normalizing CLI output in AgentRunner.spawnCli. Together these changes make the camera start on the right screen and keep agent runs consistent across modes."
-      : "This PR adds multi-agent worktrees, a project map, and PR path review so developers can hand work to local coding agents and understand each change before opening a pull request. It also streamlines how changed symbols are reviewed, explained, and validated.";
+      ? `Compared to ${overview.base}, this PR fixes the Flow camera interaction by reading the initial view from the URL on mount and normalizing CLI output in AgentRunner.spawnCli. Together these changes make the camera start on the right screen and keep agent runs consistent across modes.`
+      : `Compared to ${overview.base}, this PR adds multi-agent worktrees, a project map, and PR path review so developers can hand work to local coding agents and understand each change before opening a pull request. It also streamlines how changed symbols are reviewed, explained, and validated.`;
     const steps = isFix
       ? [
           "Reads the initial view in mountApp and passes it into GraphView so the camera opens on the requested screen.",
@@ -3584,7 +3708,7 @@ export function useCamera(initial: CameraState): CameraState {
       emitExplain({ requestId, type: "error", message: `${agent} is not installed` });
       throw new Error(`${agent} is not installed`);
     }
-    const key = prOverviewKey(worktreePath, languageArg);
+    const key = prOverviewKey(worktreePath, languageArg, overview.base);
     const hash = prOverviewHashFor(info, overview);
     const existing = prOverviewAnnotations.get(key);
     if (existing && existing.fresh && existing.contentHash === hash && !force) {
@@ -3660,20 +3784,31 @@ export function useCamera(initial: CameraState): CameraState {
     emitAgent({ runId: run.id, type: "status", message: "Starting agent", run: { ...run } });
 
     const shouldFail = /fail/i.test(run.title);
-    const chunks = [
+    const lines = [
       `$ ${run.agent} --workdir ${run.worktreePath}\n`,
       `Prompt: ${run.prompt.slice(0, 120)}${run.prompt.length > 120 ? "…" : ""}\n`,
       `Reading ${run.worktreePath}\n`,
       "Scanning changed files and tests\n",
-      shouldFail ? "Running tests…\n" : "Writing changes…\n",
-      shouldFail ? "Tests failed: 1 assertion in searchSymbols test\n" : "Updating src/lib/search.ts\n",
-      shouldFail ? "Exiting with code 1\n" : "Done — changes ready to review\n",
+      "Inspecting imports for searchSymbols and GraphIndex\n",
+      "Checking changed symbols: searchSymbols, rankHits\n",
+      "Reading existing tests in src/lib/search.test.ts\n",
+      "Comparing the worktree against main\n",
+      shouldFail ? "Running tests…\n" : "Planning edits…\n",
+      shouldFail ? "Running vitest --run searchSymbols\n" : "Writing changes to src/lib/search.ts\n",
+      shouldFail ? "Tests failed: 1 assertion in searchSymbols test\n" : "Updating docs/flow.md\n",
+      shouldFail ? "Stack trace: searchSymbols > handles empty query\n" : "Verifying formatting and types\n",
+      shouldFail ? "Exiting with code 1\n" : "Running tests to verify the change\n",
+      shouldFail ? "Done (with errors)\n" : "All tests passed\n",
+      "Report: 1 file changed, 2 files inspected\n",
+      shouldFail ? "Done (with errors)\n" : "Done — changes ready to review\n",
     ];
+    // Stream small pieces quickly (~1.8s total) so batching + live log scrolling are exercised.
+    const chunks = lines.join("").match(/[\s\S]{1,15}/g) ?? lines;
     for (const chunk of chunks) {
       if (stoppedRunIds.has(run.id)) return;
       appendRunLog(run.id, chunk);
       emitAgent({ runId: run.id, type: "chunk", delta: chunk, run: { ...run } });
-      await sleep(260);
+      await sleep(42);
     }
     if (stoppedRunIds.has(run.id)) return;
     run.finishedAt = Date.now();
@@ -3846,21 +3981,26 @@ export function useCamera(initial: CameraState): CameraState {
           const worktreePath = String(args.worktreePath ?? "");
           const symbolId = String(args.symbolId ?? "");
           const languageArg = typeof args.language === "string" ? args.language : "";
-          const rec = changeAnnotations.get(changeKey(worktreePath, symbolId, languageArg));
-          if (!rec) return null;
-          let fresh = rec.fresh;
+          let rec: AnnotationRecord | undefined;
+          let fresh = false;
           try {
-            const info = findWorktree(worktreePath);
-            if (!info) {
-              fresh = false;
-            } else {
-              const overview = overviewFor(info);
-              const symbol = overview.symbols.find((s) => s.node.id === symbolId);
-              fresh = Boolean(symbol && rec.contentHash === changeHashFor(info, symbol));
+            const info = worktreeInfoList().find((w) => w.path === worktreePath);
+            if (info) {
+              const overview = overviewFor(info, args.baseBranch);
+              rec = changeAnnotations.get(
+                changeKey(worktreePath, symbolId, languageArg, overview.base),
+              );
+              if (rec) {
+                const symbol = overview.symbols.find((s) => s.node.id === symbolId);
+                fresh = Boolean(
+                  symbol && rec.contentHash === changeHashFor(info, symbol, overview.base),
+                );
+              }
             }
           } catch {
             fresh = false;
           }
+          if (!rec) return null;
           return { ...rec, fresh } satisfies AnnotationRecord;
         }
         case "explain_pr_overview":
@@ -3870,21 +4010,21 @@ export function useCamera(initial: CameraState): CameraState {
           requireProject();
           const worktreePath = String(args.worktreePath ?? "");
           const languageArg = typeof args.language === "string" ? args.language : "";
-          const rec = prOverviewAnnotations.get(prOverviewKey(worktreePath, languageArg));
-          if (!rec) return null;
-          let fresh = rec.fresh;
           try {
-            const info = findWorktree(worktreePath);
-            if (!info) {
-              fresh = false;
-            } else {
-              const overview = overviewFor(info, args.baseBranch);
-              fresh = rec.contentHash === prOverviewHashFor(info, overview);
-            }
+            const info = worktreeInfoList().find((w) => w.path === worktreePath);
+            if (!info) return null;
+            const overview = overviewFor(info, args.baseBranch);
+            const rec = prOverviewAnnotations.get(
+              prOverviewKey(worktreePath, languageArg, overview.base),
+            );
+            if (!rec) return null;
+            return {
+              ...rec,
+              fresh: rec.contentHash === prOverviewHashFor(info, overview),
+            } satisfies AnnotationRecord;
           } catch {
-            fresh = false;
+            return null;
           }
-          return { ...rec, fresh } satisfies AnnotationRecord;
         }
         case "cancel_explain": {
           const requestId = String(args.requestId ?? "");
@@ -4009,6 +4149,22 @@ export function useCamera(initial: CameraState): CameraState {
             throw new Error("Cancelled by user");
           }
           return validationFor(info, args.baseBranch, "full");
+        }
+        case "list_review_branches": {
+          requireProject();
+          const worktreePath = String(args.worktreePath ?? "");
+          const info = worktreeInfoList().find((w) => w.path === worktreePath);
+          if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
+          return reviewBranchesFor(info);
+        }
+        case "get_review_commits": {
+          requireProject();
+          const worktreePath = String(args.worktreePath ?? "");
+          const info = worktreeInfoList().find((w) => w.path === worktreePath);
+          if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
+          if (info.isMain) return [];
+          const baseArg = typeof args.baseBranch === "string" ? args.baseBranch.trim() : "";
+          return reviewCommitsFor(info, baseArg) satisfies ReviewCommit[];
         }
         case "get_review_overview": {
           const worktreePath = String(args.worktreePath ?? "");
@@ -4198,39 +4354,38 @@ export function useCamera(initial: CameraState): CameraState {
             emitManager({ requestId, type: "error", message: `${agent} is not installed` });
             throw new Error(`${agent} is not installed`);
           }
-          emitManager({ requestId, type: "status", message: `Asking ${agentInfo.name}…` });
-          // One-shot simulated failure for exercising the error/Retry path.
-          if (!managerErrorUsed && /trigger error|\[error\]/i.test(message)) {
-            managerErrorUsed = true;
-            await sleep(220);
+          const ensureNotCancelled = () => {
             if (cancelled.has(requestId)) {
               cancelled.delete(requestId);
               emitManager({ requestId, type: "error", message: "Cancelled by user" });
               throw new Error("Cancelled by user");
             }
+          };
+          emitManager({ requestId, type: "status", message: "Reading the project…" });
+          await sleep(180);
+          ensureNotCancelled();
+          // One-shot simulated failure for exercising the error/Retry path.
+          if (!managerErrorUsed && /trigger error|\[error\]/i.test(message)) {
+            managerErrorUsed = true;
             const failure = "The manager could not reach the coding agent.";
             emitManager({ requestId, type: "error", message: failure });
             throw new Error(failure);
           }
+          emitManager({ requestId, type: "status", message: "Planning tasks…" });
+          await sleep(160);
+          ensureNotCancelled();
+          emitManager({ requestId, type: "status", message: "Writing the plan…" });
           const reply = managerReplyFor(message, agent);
-          const chunkCount = 5;
-          for (let i = 0; i < chunkCount; i++) {
-            if (cancelled.has(requestId)) {
-              cancelled.delete(requestId);
-              emitManager({ requestId, type: "error", message: "Cancelled by user" });
-              throw new Error("Cancelled by user");
-            }
-            const start = Math.floor((i * reply.reply.length) / chunkCount);
-            const end = Math.floor(((i + 1) * reply.reply.length) / chunkCount);
-            const slice = reply.reply.slice(start, end);
-            if (slice) emitManager({ requestId, type: "chunk", delta: slice });
-            await sleep(130);
+          // Raw output chunks (the frontend cleans JSON noise for its live tail).
+          const raw = JSON.stringify(reply);
+          const chunkSize = 42;
+          for (let i = 0; i < raw.length; i += chunkSize) {
+            ensureNotCancelled();
+            emitManager({ requestId, type: "chunk", delta: raw.slice(i, i + chunkSize) });
+            await sleep(42);
           }
-          if (cancelled.has(requestId)) {
-            cancelled.delete(requestId);
-            emitManager({ requestId, type: "error", message: "Cancelled by user" });
-            throw new Error("Cancelled by user");
-          }
+          await sleep(60);
+          ensureNotCancelled();
           emitManager({ requestId, type: "done", reply });
           return reply satisfies ManagerChatReply;
         }
@@ -4241,6 +4396,95 @@ export function useCamera(initial: CameraState): CameraState {
         }
         case "predict_prompt_paths":
           return predictPaths(String(args.prompt ?? ""), Number(args.limit ?? 5));
+        case "generate_learn_module": {
+          const requestId = String(args.requestId ?? "");
+          const topic = String(args.topic ?? "").trim();
+          if (!topic) throw new Error("Topic is required");
+          if (!requestId) throw new Error("requestId is required");
+          emitLearn({ requestId, type: "status", message: "planning lesson" });
+          await sleep(420);
+          if (cancelled.has(requestId)) throw new Error("Cancelled");
+          const sample: LearnModule = {
+            id: null,
+            title: "Count edges by kind",
+            goal: `A tiny lesson built around “${topic.length > 80 ? `${topic.slice(0, 77)}…` : topic}”: group graph edges with one small loop.`,
+            minutes: 6,
+            steps: [
+              {
+                heading: "Every relationship is an edge",
+                body: "An edge has a source, a target and a kind such as calls or imports. Counting kinds tells you what a codebase is mostly made of.",
+              },
+              {
+                heading: "Group with one pass",
+                body: "Walk the edge list once and keep a tally object keyed by edge.kind — no nested loops needed.",
+              },
+              {
+                heading: "Edge cases still count",
+                body: "Kinds you did not expect still get counted, and an empty edge list returns an empty object.",
+              },
+            ],
+            lab: {
+              title: "Count edges by kind",
+              fnName: "countByKind",
+              intro: "Write countByKind(edges) so it returns an object mapping each edge kind to how many times it appears.",
+              starter:
+                "function countByKind(edges) {\n  // TODO: keep a tally object keyed by edge.kind.\n  // TODO: return the tally.\n  return {};\n}\n",
+              tests: [
+                { name: "empty graph", args: [[]], expected: {} },
+                {
+                  name: "counts calls and imports",
+                  args: [
+                    [
+                      { source: "a", target: "b", kind: "calls" },
+                      { source: "b", target: "c", kind: "calls" },
+                      { source: "a", target: "c", kind: "imports" },
+                    ],
+                  ],
+                  expected: { calls: 2, imports: 1 },
+                },
+                {
+                  name: "other kinds count too",
+                  args: [[{ source: "x", target: "y", kind: "references" }]],
+                  expected: { references: 1 },
+                },
+                {
+                  name: "mixed kinds stay separate",
+                  args: [
+                    [
+                      { source: "a", target: "b", kind: "instantiates" },
+                      { source: "b", target: "a", kind: "calls" },
+                      { source: "c", target: "a", kind: "instantiates" },
+                    ],
+                  ],
+                  expected: { instantiates: 2, calls: 1 },
+                },
+              ],
+              hints: [
+                "Start with an empty object accumulator.",
+                "For each edge, use edge.kind as the key in the tally.",
+                "Increment with tally[kind] = (tally[kind] ?? 0) + 1.",
+              ],
+              solution:
+                "function countByKind(edges) {\n  const tally = {};\n  for (const edge of edges) {\n    tally[edge.kind] = (tally[edge.kind] ?? 0) + 1;\n  }\n  return tally;\n}\n",
+            },
+          };
+          emitLearn({ requestId, type: "chunk", delta: JSON.stringify(sample).slice(0, 160) });
+          await sleep(380);
+          if (cancelled.has(requestId)) throw new Error("Cancelled");
+          emitLearn({ requestId, type: "done", module: sample });
+          return sample;
+        }
+        case "cancel_learn_generation": {
+          const requestId = String(args.requestId ?? "");
+          if (requestId) cancelled.add(requestId);
+          return null;
+        }
+        case "harness_open":
+        case "harness_set_bounds":
+        case "harness_navigate":
+        case "harness_action":
+        case "harness_close":
+          throw new Error("Embedded web view is only available in the desktop app.");
         case "plugin:dialog|open":
           return "/Users/demo/acme-web";
         default:

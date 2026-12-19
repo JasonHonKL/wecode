@@ -33,6 +33,8 @@ import { CitationList } from "../Citations";
 
 interface ChangePurposeProps {
   worktreePath: string;
+  /** Effective base branch for cache keys and explain_change requests. */
+  baseBranch?: string | null;
   symbol: NodeRef;
   agents: AgentInfo[];
   agentsLoading: boolean;
@@ -112,6 +114,7 @@ function ReviewDisclosure({
  */
 export function ChangePurpose({
   worktreePath,
+  baseBranch = null,
   symbol,
   agents,
   agentsLoading,
@@ -147,7 +150,7 @@ export function ChangePurpose({
     setPhase("loading");
     setLoadError(null);
     setRecord(null);
-    getChangeAnnotation(worktreePath, symbol.id, getUiLanguage())
+    getChangeAnnotation(worktreePath, symbol.id, getUiLanguage(), baseBranch ?? null)
       .then((rec) => {
         if (!alive) return;
         setRecord(rec ?? null);
@@ -163,7 +166,7 @@ export function ChangePurpose({
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [worktreePath, symbol.id, lang, loadNonce]);
+  }, [worktreePath, symbol.id, lang, loadNonce, baseBranch]);
 
   // A batch "Explain all changes" run finished this symbol: show it immediately,
   // cancelling any local stream so the authoritative record wins.
@@ -308,6 +311,7 @@ export function ChangePurpose({
       agent: selectedAgent,
       model: model ?? null,
       language: getUiLanguage(),
+      baseBranch: baseBranch ?? null,
       force,
     })
       .then((rec) => {

@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileCode,
+  GitCompareArrows,
   GitPullRequest,
   LoaderCircle,
   Maximize2,
@@ -17,8 +18,13 @@ import {
 } from "lucide-react";
 import { getModelForAgent, getUiLanguage, useAppSettings } from "../../lib/appSettings";
 import { t, tCount, useI18n } from "../../i18n";
-import { errMsg } from "../../lib/format";
-import { getReviewOverview, listWorktrees } from "../../lib/ipc";
+import { errMsg, formatRelativeTime } from "../../lib/format";
+import {
+  getReviewCommits,
+  getReviewOverview,
+  listReviewBranches,
+  listWorktrees,
+} from "../../lib/ipc";
 import {
   countChangeKinds,
   fileReviewId,
@@ -45,10 +51,12 @@ import {
   getReviewSessionSnapshot,
   invalidateReviewOverviewCache,
   recordReviewAnnotation,
+  rememberReviewBaseBranch,
   rememberReviewFocus,
   rememberReviewGraphMode,
   rememberReviewScroll,
   rememberReviewWorktree,
+  resetReviewBaseState,
   runReviewBatch,
   useReviewSession,
   type ReviewBatchState as BatchState,
@@ -57,6 +65,7 @@ import type {
   AgentId,
   AgentInfo,
   AnnotationRecord,
+  ReviewCommit,
   ReviewOverviewPayload,
   WorktreeInfo,
 } from "../../types/wire";
@@ -162,10 +171,25 @@ export function PrReviewView({
   const appliedInitialNonceRef = useRef<number | null>(null);
   const worktreePickerRef = useRef<HTMLElement | null>(null);
 
+  /* -------------------------- base branch & commits ------------------------ */
+
+  const [baseBranch, setBaseBranch] = useState<string | null>(
+    () => getReviewSessionSnapshot().baseBranch ?? null,
+  );
+  const [branches, setBranches] = useState<string[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState(false);
+  const [commits, setCommits] = useState<ReviewCommit[]>([]);
+  const [commitsLoading, setCommitsLoading] = useState(false);
+  const [commitsError, setCommitsError] = useState<string | null>(null);
+  const [showAllCommits, setShowAllCommits] = useState(false);
+
   /* -------------------------------- overview ------------------------------- */
 
   const [overview, setOverview] = useState<{
     path: string;
+    /** Requested base branch for this payload (null = auto-detect). */
+    base: string | null;
     payload: ReviewOverviewPayload;
   } | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
@@ -193,14 +217,6 @@ export function PrReviewView({
   } | null>(null);
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
 
-  /* --------------------------- explanations (batch) ------------------------ */
-
-  const session = useReviewSession();
-  const explainedIds =
-    session.explainedWorktreePath === selectedPath ? session.explainedIds : EMPTY_EXPLAINED_IDS;
-  const batch = session.batch && session.batch.worktreePath === selectedPath ? session.batch : null;
-  const liveAnnotation = session.lastAnnotation;
-
   const reviewViewRef = useRef<HTMLDivElement | null>(null);
   const restoredScrollRef = useRef(false);
   const prevSelectedPathRef = useRef<string | null>(selectedPath);
@@ -217,7 +233,26 @@ export function PrReviewView({
     () => linkedWorktrees.find((w) => w.path === selectedPath) ?? null,
     [linkedWorktrees, selectedPath],
   );
-  const currentOverview = overview && overview.path === selectedPath ? overview.payload : null;
+  const currentOverview =
+    overview && overview.path === selectedPath && overview.base === baseBranch
+      ? overview.payload
+      : null;
+  const effectiveBase = baseBranch ?? currentOverview?.base ?? "";
+  const compareBranch = selectedWorktree?.branch?.trim() || selectedWorktree?.relativePath || "";
+
+  /* --------------------------- explanations (batch) ------------------------ */
+
+  const session = useReviewSession();
+  const explainedIds =
+    session.explainedWorktreePath === selectedPath ? session.explainedIds : EMPTY_EXPLAINED_IDS;
+  const batch =
+    session.batch &&
+    session.batch.worktreePath === selectedPath &&
+    (session.batch.baseBranch ?? null) === (effectiveBase || null)
+      ? session.batch
+      : null;
+  const liveAnnotation = session.lastAnnotation;
+
 
   /* ----------------------------- load worktrees ---------------------------- */
 
@@ -285,6 +320,72 @@ export function PrReviewView({
     };
   }, [refreshTick, nonce, initialWorktreePath, initialWorktreeNonce]);
 
+  /* -------------------------- load branches & commits ---------------------- */
+
+  useEffect(() => {
+    if (!selectedPath) {
+      setBranches([]);
+      setBranchesLoading(false);
+      setBranchesError(false);
+      return;
+    }
+    let alive = true;
+    setBranchesLoading(true);
+    setBranchesError(false);
+    listReviewBranches(selectedPath)
+      .then((list) => {
+        if (!alive) return;
+        const clean = Array.isArray(list)
+          ? list
+              .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+              .map((b) => b.trim())
+          : [];
+        setBranches(Array.from(new Set(clean)));
+        setBranchesLoading(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setBranches([]);
+        setBranchesError(true);
+        setBranchesLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedPath, refreshTick, nonce]);
+
+  useEffect(() => {
+    if (!selectedPath) {
+      setCommits([]);
+      setCommitsLoading(false);
+      setCommitsError(null);
+      return;
+    }
+    let alive = true;
+    setCommitsLoading(true);
+    setCommitsError(null);
+    setShowAllCommits(false);
+    getReviewCommits(selectedPath, baseBranch)
+      .then((list) => {
+        if (!alive) return;
+        const clean = (Array.isArray(list) ? list : []).filter(
+          (c): c is ReviewCommit => Boolean(c && typeof c.subject === "string"),
+        );
+        clean.sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
+        setCommits(clean);
+        setCommitsLoading(false);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setCommits([]);
+        setCommitsError(errMsg(e));
+        setCommitsLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedPath, baseBranch, refreshTick, nonce]);
+
   /* ------------------------------ load overview ---------------------------- */
 
   useEffect(() => {
@@ -296,16 +397,22 @@ export function PrReviewView({
     }
     let alive = true;
     // Show the cached overview immediately when returning to a worktree; refresh quietly after.
-    const cached = getCachedReviewOverview(selectedPath);
-    if (cached) setOverview({ path: selectedPath, payload: cached });
+    const cached = getCachedReviewOverview(selectedPath, baseBranch);
+    if (cached) {
+      setOverview({ path: selectedPath, base: baseBranch, payload: cached });
+    } else {
+      setOverview((prev) =>
+        prev && prev.path === selectedPath && prev.base === baseBranch ? prev : null,
+      );
+    }
     setOverviewLoading(true);
     setOverviewError(null);
-    getReviewOverview(selectedPath)
+    getReviewOverview(selectedPath, baseBranch)
       .then((payload) => {
         if (!alive) return;
         const normalized = normalizeOverview(payload);
-        cacheReviewOverview(selectedPath, normalized);
-        setOverview({ path: selectedPath, payload: normalized });
+        cacheReviewOverview(selectedPath, normalized, baseBranch);
+        setOverview({ path: selectedPath, base: baseBranch, payload: normalized });
         setOverviewRev((n) => n + 1);
         setOverviewLoading(false);
       })
@@ -318,13 +425,20 @@ export function PrReviewView({
     return () => {
       alive = false;
     };
-  }, [selectedPath, refreshTick, nonce]);
+  }, [selectedPath, baseBranch, refreshTick, nonce]);
 
   // Reset per-worktree view state only when the worktree actually changes (not on restored mounts).
   useEffect(() => {
     if (prevSelectedPathRef.current === selectedPath) return;
     prevSelectedPathRef.current = selectedPath;
     rememberReviewWorktree(selectedPath);
+    setBaseBranch(null);
+    rememberReviewBaseBranch(null);
+    setBranches([]);
+    setBranchesError(false);
+    setCommits([]);
+    setCommitsError(null);
+    setShowAllCommits(false);
     setFocusSel(null);
     rememberReviewFocus(null);
     setGraphMode("focus");
@@ -338,6 +452,10 @@ export function PrReviewView({
     setOtherFlash(null);
     setScrollRequest(null);
   }, [selectedPath]);
+
+  useEffect(() => {
+    rememberReviewBaseBranch(baseBranch);
+  }, [baseBranch]);
 
   useEffect(() => {
     rememberReviewFocus(focusSel);
@@ -456,6 +574,44 @@ export function PrReviewView({
   const symbolCount = orderedSymbols.length;
   const batchRunning = batch?.status === "running";
 
+  const baseOptions = useMemo(() => {
+    const own = compareBranch.trim();
+    const filtered = branches.filter((b) => {
+      if (!own) return true;
+      if (b === own) return false;
+      if (b === `origin/${own}` || b === `upstream/${own}`) return false;
+      return true;
+    });
+    const effectiveValue = baseBranch ?? effectiveBase;
+    const out = [...filtered];
+    if (effectiveValue && !out.includes(effectiveValue)) out.unshift(effectiveValue);
+    return out;
+  }, [branches, compareBranch, baseBranch, effectiveBase]);
+  const baseSelectValue = baseBranch ?? effectiveBase;
+
+  const handleChangeBase = (nextBase: string) => {
+    const currentValue = baseBranch ?? effectiveBase;
+    if (!nextBase || nextBase === currentValue) return;
+    setBaseBranch(nextBase);
+    rememberReviewBaseBranch(nextBase);
+    // Drop everything derived from the previous base.
+    resetReviewBaseState();
+    setOverview(null);
+    setOverviewError(null);
+    setOverviewLoading(true);
+    setCommits([]);
+    setCommitsLoading(true);
+    setCommitsError(null);
+    setShowAllCommits(false);
+    setFocusSel(null);
+    rememberReviewFocus(null);
+    setDetailFlash(0);
+    setOtherFlash(null);
+    setScrollRequest(null);
+    setPreview(null);
+    setGraphExpanded(false);
+  };
+
   /* -------------------------------- actions -------------------------------- */
 
   const handleAnnotationKnown = useCallback((symbolId: string, record: AnnotationRecord) => {
@@ -570,6 +726,7 @@ export function PrReviewView({
     if (targets.length === 0) return;
     void runReviewBatch({
       worktreePath: selectedWorktree.path,
+      baseBranch: effectiveBase || null,
       targets: targets.map((s) => ({ id: s.node.id, name: s.node.name })),
       agent: selectedAgent,
       model: model ?? null,
@@ -610,9 +767,7 @@ export function PrReviewView({
 
   /* --------------------------------- render -------------------------------- */
 
-  const branchLabel = selectedWorktree
-    ? selectedWorktree.branch?.trim() || selectedWorktree.relativePath
-    : "";
+  const branchLabel = compareBranch;
   const liveForFocus =
     liveAnnotation && focusSymbol && liveAnnotation.symbolId === focusSymbol.node.id
       ? liveAnnotation
@@ -784,6 +939,62 @@ export function PrReviewView({
         ) : null}
 
         {selectedWorktree ? (
+          <section className="review-branch-bar" aria-label={t("Branch comparison")}>
+            <div className="review-branch-compare-row">
+              <span className="review-branch-compare-icon" aria-hidden="true">
+                <GitCompareArrows size={15} />
+              </span>
+              <div className="review-branch-side">
+                <label className="review-branch-label" htmlFor="review-base-branch-select">
+                  {t("base")}
+                </label>
+                <span
+                  className={`review-branch-select-wrap${
+                    branchesLoading || branchesError ? " is-disabled" : ""
+                  }`}
+                  title={
+                    branchesError
+                      ? t("Couldn’t load branches — using the detected base branch.")
+                      : t("Base branch")
+                  }
+                >
+                  <select
+                    id="review-base-branch-select"
+                    className="review-branch-select"
+                    aria-label={t("Base branch")}
+                    value={baseSelectValue}
+                    onChange={(e) => handleChangeBase(e.target.value)}
+                    disabled={branchesLoading || branchesError || baseOptions.length === 0}
+                  >
+                    {baseOptions.length === 0 ? <option value="">{t("Auto")}</option> : null}
+                    {baseOptions.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              </div>
+              <span className="review-branch-arrow" aria-hidden="true">
+                ←
+              </span>
+              <div className="review-branch-side review-branch-side--compare">
+                <span className="review-branch-label">{t("compare")}</span>
+                <code className="review-branch-name" title={branchLabel}>
+                  {branchLabel || t("detached HEAD")}
+                </code>
+              </div>
+            </div>
+            <p className="review-branch-caption">
+              {t("Showing what {compare} adds on top of {base} (compared from their merge-base).", {
+                compare: branchLabel || t("this branch"),
+                base: effectiveBase || baseSelectValue || t("the base branch"),
+              })}
+            </p>
+          </section>
+        ) : null}
+
+        {selectedWorktree ? (
           overviewError ? (
             <div className="banner banner--error review-banner review-overview-error" role="alert">
               <AlertTriangle size={15} />
@@ -819,6 +1030,7 @@ export function PrReviewView({
                     ·
                   </span>
                   <span className="review-summary-counts">
+                    {tCount(commits.length, "{n} commit", "{n} commits")} ·{" "}
                     {tCount(fileCount, "{n} file", "{n} files")} ·{" "}
                     {tCount(symbolCount, "{n} symbol", "{n} symbols")}
                   </span>
@@ -853,6 +1065,63 @@ export function PrReviewView({
                     </span>
                   ) : null}
                 </div>
+
+                {commits.length > 0 ? (
+                  <details className="review-commits">
+                    <summary className="review-commits-summary">
+                      <ChevronRight size={12} className="review-commits-chev" aria-hidden="true" />
+                      <span className="review-commits-title">
+                        {t("Commits ({n})", { n: commits.length })}
+                      </span>
+                      <span className="review-commits-sub">{t("what this branch adds")}</span>
+                      {commitsLoading ? (
+                        <LoaderCircle size={10} className="spin" aria-hidden="true" />
+                      ) : null}
+                    </summary>
+                    <div className="review-commits-body">
+                      <ul className="review-commit-list">
+                        {(showAllCommits ? commits : commits.slice(0, 5)).map((commit) => (
+                          <li key={commit.hash} className="review-commit-row">
+                            <code className="review-commit-hash" title={commit.hash}>
+                              {commit.shortHash}
+                            </code>
+                            <span className="review-commit-subject" title={commit.subject}>
+                              {commit.subject}
+                            </span>
+                            <span className="review-commit-meta">
+                              <span className="review-commit-author">{commit.author}</span>
+                              <span className="dot-sep" aria-hidden="true">
+                                ·
+                              </span>
+                              <span title={new Date(commit.date).toLocaleString()}>
+                                {formatRelativeTime(commit.date)}
+                              </span>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      {commits.length > 5 ? (
+                        <button
+                          type="button"
+                          className="link-btn review-commits-more"
+                          onClick={() => setShowAllCommits((v) => !v)}
+                        >
+                          {showAllCommits
+                            ? t("Show latest 5")
+                            : t("Show all {n}", { n: commits.length })}
+                        </button>
+                      ) : null}
+                    </div>
+                  </details>
+                ) : !commitsLoading && !commitsError ? (
+                  <p className="review-commits-empty">
+                    {t("No new commits on this branch — showing uncommitted changes only.")}
+                  </p>
+                ) : commitsError ? (
+                  <p className="review-commits-empty">
+                    {t("Couldn’t load commits.")}
+                  </p>
+                ) : null}
 
                 <div className="review-summary-progress-row">
                   <div className="review-progress-inline">
@@ -1050,9 +1319,11 @@ export function PrReviewView({
               ) : null}
 
               <ReviewPrPurpose
-                key={`${selectedWorktree.path}:${lang}`}
+                key={`${selectedWorktree.path}:${lang}:${effectiveBase}`}
                 worktreePath={selectedWorktree.path}
-                base={currentOverview.base}
+                base={effectiveBase || currentOverview.base}
+                baseLabel={effectiveBase || currentOverview.base}
+                branchLabel={branchLabel}
                 files={currentOverview.files}
                 refreshToken={overviewRev}
                 agents={agents}
@@ -1188,6 +1459,7 @@ export function PrReviewView({
                   <div ref={detailAnchorRef} className="review-detail-anchor">
                     <ReviewDetail
                       worktreePath={selectedWorktree.path}
+                      baseBranch={effectiveBase || null}
                       symbol={focusSymbol}
                       reviewed={reviewed.has(symbolReviewId(focusSymbol.node.id))}
                       onToggleReviewed={() => toggleReviewed(symbolReviewId(focusSymbol.node.id))}
@@ -1323,6 +1595,7 @@ export function PrReviewView({
           <ReviewCreatePr
             worktree={selectedWorktree}
             overview={currentOverview}
+            baseBranch={effectiveBase || currentOverview.base}
             symbols={orderedSymbols}
             changeCounts={changeCounts}
             reviewedCount={reviewedCount}

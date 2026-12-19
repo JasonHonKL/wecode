@@ -170,8 +170,9 @@ export function buildPrDescription(input: {
   reviewedCount: number;
   reviewedTotal: number;
   results: RuleResult[];
+  base?: string | null;
 }): string {
-  const { filesCount, symbols, counts, reviewedCount, reviewedTotal, results } = input;
+  const { filesCount, symbols, counts, reviewedCount, reviewedTotal, results, base } = input;
   const symCount = symbols.length;
   const names = symbols
     .slice(0, 10)
@@ -193,6 +194,7 @@ export function buildPrDescription(input: {
   });
   const lines: string[] = [
     `## ${t("Summary")}`,
+    ...(base ? [`- ${t("Compared to {base}", { base })}`] : []),
     `- ${filePhrase} · ${symPhrase} (${countsPhrase})`,
     `- ${t("Changed symbols: {names}", { names: symbolsPhrase })}`,
     `- ${t("Review progress: {progress}", { progress: reviewedPhrase })}`,

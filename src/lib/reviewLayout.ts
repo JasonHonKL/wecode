@@ -48,6 +48,8 @@ export interface ReviewLayoutNode {
   h: number;
 }
 
+export type ReviewEdgeRouting = "forward" | "lane";
+
 export interface ReviewLayoutEdge {
   id: string;
   source: string;
@@ -57,6 +59,10 @@ export interface ReviewLayoutEdge {
   color: string;
   /** SVG path `d` (canvas coordinates). */
   path: string;
+  /** "forward" beziers stay inside the column gap; "lane" routes run below every card via side gutters. */
+  routing: ReviewEdgeRouting;
+  /** Sampled bezier (forward) or corner polyline (lane) in canvas coordinates — used by tests/hit checks. */
+  points: Array<{ x: number; y: number }>;
   label: string;
   labelX: number;
   labelY: number;
@@ -143,8 +149,79 @@ export function sortSymbolChanges(symbols: SymbolChange[]): SymbolChange[] {
   return [...(symbols ?? [])].sort(compareSymbolChanges);
 }
 
-function cubicPath(x0: number, y0: number, x3: number, y3: number, span: number): string {
-  return `M ${x0} ${y0} C ${x0 + span} ${y0}, ${x3 - span} ${y3}, ${x3} ${y3}`;
+/** Clearance from a column edge to the vertical gutter used by lane-routed edges. */
+const LANE_GUTTER = 12;
+const LANE_PITCH = 14;
+const LANE_FIRST_GAP = 18;
+
+function fmtCoord(n: number): string {
+  const r = Math.round(n * 10) / 10;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
+
+/** Smooth cubic from (x0,y0) to (x3,y3) with horizontal control offsets `span`. */
+function cubicGeometry(
+  x0: number,
+  y0: number,
+  x3: number,
+  y3: number,
+  span: number,
+  steps = 12,
+): { path: string; points: Array<{ x: number; y: number }> } {
+  const c1x = x0 + span;
+  const c2x = x3 - span;
+  const points: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    points.push({
+      x: u * u * u * x0 + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * x3,
+      y: u * u * u * y0 + 3 * u * u * t * y0 + 3 * u * t * t * y3 + t * t * t * y3,
+    });
+  }
+  return {
+    path: `M ${fmtCoord(x0)} ${fmtCoord(y0)} C ${fmtCoord(c1x)} ${fmtCoord(y0)}, ${fmtCoord(c2x)} ${fmtCoord(y3)}, ${fmtCoord(x3)} ${fmtCoord(y3)}`,
+    points,
+  };
+}
+
+/** Orthogonal polyline with softly rounded corners (used by below-canvas lane routes). */
+function roundedOrthoPath(rawPoints: Array<{ x: number; y: number }>, radius = 7): string {
+  const pts: Array<{ x: number; y: number }> = [];
+  for (const p of rawPoints) {
+    const last = pts[pts.length - 1];
+    if (last && Math.abs(last.x - p.x) < 0.01 && Math.abs(last.y - p.y) < 0.01) continue;
+    while (pts.length >= 2) {
+      const a = pts[pts.length - 2];
+      const b = pts[pts.length - 1];
+      const sameX = Math.abs(a.x - b.x) < 0.01 && Math.abs(b.x - p.x) < 0.01;
+      const sameY = Math.abs(a.y - b.y) < 0.01 && Math.abs(b.y - p.y) < 0.01;
+      if (sameX || sameY) pts.pop();
+      else break;
+    }
+    pts.push(p);
+  }
+  if (pts.length === 0) return "";
+  let d = `M ${fmtCoord(pts[0].x)} ${fmtCoord(pts[0].y)}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = pts[i - 1];
+    const cur = pts[i];
+    const next = pts[i + 1];
+    const lenIn = Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    const lenOut = Math.hypot(next.x - cur.x, next.y - cur.y);
+    const r = Math.min(radius, lenIn / 2, lenOut / 2);
+    if (r < 0.5) {
+      d += ` L ${fmtCoord(cur.x)} ${fmtCoord(cur.y)}`;
+      continue;
+    }
+    const inX = cur.x + ((prev.x - cur.x) / lenIn) * r;
+    const inY = cur.y + ((prev.y - cur.y) / lenIn) * r;
+    const outX = cur.x + ((next.x - cur.x) / lenOut) * r;
+    const outY = cur.y + ((next.y - cur.y) / lenOut) * r;
+    d += ` L ${fmtCoord(inX)} ${fmtCoord(inY)} Q ${fmtCoord(cur.x)} ${fmtCoord(cur.y)} ${fmtCoord(outX)} ${fmtCoord(outY)}`;
+  }
+  const last = pts[pts.length - 1];
+  return `${d} L ${fmtCoord(last.x)} ${fmtCoord(last.y)}`;
 }
 
 interface SideEntry {
@@ -349,6 +426,7 @@ export function layoutFocusGraph(
     const x3 = focusNode.x - 2;
     const y3 = focusNode.y + focusNode.h / 2;
     const span = Math.max(22, (x3 - x0) * 0.5);
+    const geo = cubicGeometry(x0, y0, x3, y3, span);
     layoutEdges.push({
       id: `${entry.node.id}->${focusId}`,
       source: entry.node.id,
@@ -356,7 +434,9 @@ export function layoutFocusGraph(
       kind: entry.kind,
       edges: entry.edges,
       color: edgeColor(entry.kind),
-      path: cubicPath(x0, y0, x3, y3, span),
+      path: geo.path,
+      routing: "forward",
+      points: geo.points,
       label: compactReviewEdgeLabel(entry.edges),
       labelX: (x0 + x3) / 2,
       labelY: (y0 + y3) / 2,
@@ -370,6 +450,7 @@ export function layoutFocusGraph(
     const x3 = tgt.x - 2;
     const y3 = tgt.y + tgt.h / 2;
     const span = Math.max(22, (x3 - x0) * 0.5);
+    const geo = cubicGeometry(x0, y0, x3, y3, span);
     layoutEdges.push({
       id: `${focusId}->${entry.node.id}`,
       source: focusId,
@@ -377,7 +458,9 @@ export function layoutFocusGraph(
       kind: entry.kind,
       edges: entry.edges,
       color: edgeColor(entry.kind),
-      path: cubicPath(x0, y0, x3, y3, span),
+      path: geo.path,
+      routing: "forward",
+      points: geo.points,
       label: compactReviewEdgeLabel(entry.edges),
       labelX: (x0 + x3) / 2,
       labelY: (y0 + y3) / 2,
@@ -439,9 +522,11 @@ export function layoutAllChanges(symbols: SymbolChange[], edges: EdgeInfo[]): Re
 
   const nodes: ReviewLayoutNode[] = [];
   const fileHeaders: ReviewFileHeader[] = [];
+  const columnOfFile = new Map<string, number>();
   let maxColH = 0;
 
   files.forEach((filePath, col) => {
+    columnOfFile.set(filePath, col);
     const list = colMap.get(filePath) as SymbolChange[];
     const x = REVIEW_PAD + col * (REVIEW_ALL_CARD_W + REVIEW_ALL_COL_GAP);
     fileHeaders.push({ path: filePath, x, y: REVIEW_PAD, w: REVIEW_ALL_CARD_W });
@@ -485,24 +570,51 @@ export function layoutAllChanges(symbols: SymbolChange[], edges: EdgeInfo[]): Re
     });
     extraH = 8 + REVIEW_MORE_NOTE_H;
   }
-  const height = REVIEW_PAD * 2 + maxColH + extraH;
 
   const posById = new Map(nodes.map((n) => [n.node.id, n]));
   const changedIds = new Set(posById.keys());
-  const layoutEdges: ReviewLayoutEdge[] = [];
   const groups = groupReviewEdges(
     (edges ?? []).filter((e) => e && changedIds.has(e.source) && changedIds.has(e.target)),
   );
+
+  // Adjacent-column forward edges stay in the gap between their two columns as
+  // beziers. Everything else (same column, backwards, multi-column jumps) is
+  // routed below every card through the side gutters of its source/target columns
+  // so edges never cut across cards of intermediate columns.
+  const forwardGroups: ReviewEdgeGroup[] = [];
+  const laneGroups: ReviewEdgeGroup[] = [];
   for (const g of groups) {
     const src = posById.get(g.source);
     const tgt = posById.get(g.target);
     if (!src || !tgt) continue;
+    const srcCol = columnOfFile.get(src.node.filePath);
+    const tgtCol = columnOfFile.get(tgt.node.filePath);
+    if (srcCol !== undefined && tgtCol !== undefined && tgtCol === srcCol + 1) {
+      forwardGroups.push(g);
+    } else {
+      laneGroups.push(g);
+    }
+  }
+
+  const laneCount = laneGroups.length;
+  const laneStartY = REVIEW_PAD + maxColH + extraH + LANE_FIRST_GAP;
+  const laneY = (index: number) => laneStartY + index * LANE_PITCH;
+  const height = Math.max(
+    REVIEW_PAD * 2 + maxColH + extraH,
+    laneCount > 0 ? laneY(laneCount - 1) + REVIEW_PAD : 0,
+  );
+
+  const layoutEdges: ReviewLayoutEdge[] = [];
+  for (const g of forwardGroups) {
+    const src = posById.get(g.source)!;
+    const tgt = posById.get(g.target)!;
     const x0 = src.x + src.w;
     const y0 = src.y + src.h / 2;
     const x3 = tgt.x - 2;
     const y3 = tgt.y + tgt.h / 2;
     const dx = x3 - x0;
     const span = Math.max(24, Math.min(Math.abs(dx) * 0.42, 130));
+    const geo = cubicGeometry(x0, y0, x3, y3, span);
     const primary = g.edges[0];
     layoutEdges.push({
       id: `${g.source}->${g.target}`,
@@ -511,12 +623,48 @@ export function layoutAllChanges(symbols: SymbolChange[], edges: EdgeInfo[]): Re
       kind: primary.kind,
       edges: g.edges,
       color: edgeColor(primary.kind),
-      path: cubicPath(x0, y0, x3, y3, span),
+      path: geo.path,
+      routing: "forward",
+      points: geo.points,
       label: "",
       labelX: 0,
       labelY: 0,
     });
   }
+  laneGroups.forEach((g, index) => {
+    const src = posById.get(g.source)!;
+    const tgt = posById.get(g.target)!;
+    const y0 = src.y + src.h / 2;
+    const y3 = tgt.y + tgt.h / 2;
+    const sx = src.x + src.w;
+    const g1 = src.x + src.w + LANE_GUTTER;
+    const g2 = tgt.x - LANE_GUTTER;
+    const tx = tgt.x;
+    const y = laneY(index);
+    const points = [
+      { x: sx, y: y0 },
+      { x: g1, y: y0 },
+      { x: g1, y },
+      { x: g2, y },
+      { x: g2, y: y3 },
+      { x: tx, y: y3 },
+    ];
+    const primary = g.edges[0];
+    layoutEdges.push({
+      id: `${g.source}->${g.target}`,
+      source: g.source,
+      target: g.target,
+      kind: primary.kind,
+      edges: g.edges,
+      color: edgeColor(primary.kind),
+      path: roundedOrthoPath(points),
+      routing: "lane",
+      points,
+      label: "",
+      labelX: 0,
+      labelY: 0,
+    });
+  });
 
   return {
     mode: "all",

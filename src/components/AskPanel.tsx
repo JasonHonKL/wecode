@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   LoaderCircle,
+  MessageSquareQuote,
   Pin,
   Plus,
   RefreshCw,
   Send,
   Square,
   Trash2,
+  X,
 } from "lucide-react";
 import { askQuestion, cancelExplain, deleteThread, getThread, listThreads } from "../lib/ipc";
 import {
@@ -29,6 +31,14 @@ import {
   resolveTargetName,
   targetKey,
 } from "../lib/askSession";
+import {
+  askQuotesKey,
+  buildAskMessage,
+  clearAskQuotes,
+  parseAskQuotes,
+  removeAskQuote,
+  useAskQuotes,
+} from "../lib/askQuotes";
 import { useAgentEvents } from "../hooks/useAgentEvents";
 import type {
   AgentId,
@@ -53,6 +63,8 @@ interface AskPanelProps {
   active?: boolean;
   /** Notifies the inspector whether an active conversation exists (for scroll reset logic). */
   onConversationActiveChange?: (active: boolean) => void;
+  /** Incremented by the inspector to focus the composer (quote added / Ask a follow-up). */
+  focusComposerNonce?: number;
 }
 
 interface ActiveRun {
@@ -89,6 +101,21 @@ function threadTargetKey(t: ThreadInfo): string {
   return targetKey(t.targetKind, normalizeTargetId(t.targetKind, t.targetId));
 }
 
+function UserMessageBody({ content }: { content: string }) {
+  const parsed = parseAskQuotes(content);
+  if (parsed.quotes.length === 0) return <p className="msg-plain">{content}</p>;
+  return (
+    <div className="msg-user-quoted">
+      {parsed.quotes.map((quote, i) => (
+        <blockquote key={i} className="msg-quote">
+          {quote}
+        </blockquote>
+      ))}
+      {parsed.body ? <p className="msg-plain">{parsed.body}</p> : null}
+    </div>
+  );
+}
+
 function MessageBubble({
   message,
   agentLabel,
@@ -106,7 +133,7 @@ function MessageBubble({
         <span className="msg-author">{agentLabel}</span>
       </div>
       <div className="msg-body">
-        {isUser ? <p className="msg-plain">{message.content}</p> : <Markdown text={message.content} />}
+        {isUser ? <UserMessageBody content={message.content} /> : <Markdown text={message.content} />}
       </div>
       {!isUser && citations.length > 0 ? (
         <CitationList citations={citations} onNavigate={onNavigateCitation} compact />
@@ -129,6 +156,7 @@ export function AskPanel({
   onNavigateCitation,
   active = true,
   onConversationActiveChange,
+  focusComposerNonce,
 }: AskPanelProps) {
   const { t } = useI18n();
   const { subscribeAsk } = useAgentEvents();
@@ -136,6 +164,8 @@ export function AskPanel({
   const resolvedTargetId = normalizeTargetId(targetKind, targetId);
   const currentKey = targetKey(targetKind, resolvedTargetId);
   const currentDisplayName = compactTargetLabel(targetKind, resolvedTargetId, targetName);
+  const quotesKey = askQuotesKey(targetKind, resolvedTargetId);
+  const { quotes } = useAskQuotes(quotesKey);
 
   // Threads belonging to the currently inspected target (for the selector / fresh state).
   const [targetThreads, setTargetThreads] = useState<ThreadInfo[]>([]);
@@ -166,6 +196,8 @@ export function AskPanel({
   const lastQuestionRef = useRef("");
   const messagesBoxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerAreaRef = useRef<HTMLDivElement | null>(null);
+  const handledFocusNonceRef = useRef(focusComposerNonce ?? 0);
 
   const currentTargetRef = useRef({
     kind: targetKind,
@@ -344,6 +376,21 @@ export function AskPanel({
     onConversationActiveChange?.(conversationActive);
   }, [conversationActive, onConversationActiveChange]);
 
+  // Focus and reveal the composer when the inspector asks for it (quote added / Ask a follow-up).
+  useEffect(() => {
+    const nonce = focusComposerNonce ?? 0;
+    if (!active || nonce <= handledFocusNonceRef.current) return;
+    handledFocusNonceRef.current = nonce;
+    const raf = window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      const area = composerAreaRef.current;
+      if (!area) return;
+      const reduce = document.documentElement.dataset.reduceMotion === "true";
+      area.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [focusComposerNonce, active]);
+
   // Remember the current target's display name so switching away keeps a readable anchor label.
   useEffect(() => {
     if (!targetName.trim()) return;
@@ -478,8 +525,12 @@ export function AskPanel({
   };
 
   const send = (questionArg?: string, opts?: { retry?: boolean }) => {
-    const rawQuestion = (questionArg ?? input).trim();
-    if (!rawQuestion || !selectedAgent || activeRunRef.current) return;
+    const typed = (questionArg ?? input).trim();
+    const pendingQuotes = opts?.retry ? [] : quotes;
+    const baseQuestion =
+      typed || (pendingQuotes.length > 0 ? t("Can you explain this?") : "");
+    if (!baseQuestion || !selectedAgent || activeRunRef.current) return;
+    const rawQuestion = opts?.retry ? typed : buildAskMessage(pendingQuotes, baseQuestion);
     const cur = currentTargetRef.current;
     const threadIdAtSend = activeThreadIdRef.current;
     const prevChat = chatTargetRef.current;
@@ -510,6 +561,7 @@ export function AskPanel({
 
     if (!opts?.retry) {
       setInput("");
+      if (pendingQuotes.length > 0) clearAskQuotes(quotesKey);
       const optimistic: ThreadMessage = {
         id: `optimistic-user-${requestId}`,
         threadId: threadIdAtSend ?? "",
@@ -666,13 +718,15 @@ export function AskPanel({
 
   const placeholder = !selectedAgent
     ? t("Install a coding-agent CLI to ask questions")
-    : showContextBar
-      ? targetKind === "node"
-        ? t("Ask a follow-up — includes {name} as context…", { name: currentDisplayName })
-        : t("Ask a follow-up about this chat…")
-      : targetKind === "folder"
-        ? t("Ask a follow-up about this folder…")
-        : t("Ask a follow-up about this symbol…");
+    : quotes.length > 0
+      ? t("Ask about the quoted text…")
+      : showContextBar
+        ? targetKind === "node"
+          ? t("Ask a follow-up — includes {name} as context…", { name: currentDisplayName })
+          : t("Ask a follow-up about this chat…")
+        : targetKind === "folder"
+          ? t("Ask a follow-up about this folder…")
+          : t("Ask a follow-up about this symbol…");
 
   const shownHeadName = headName === UNKNOWN_ANCHOR_FALLBACK ? t("previous symbol") : headName;
   const shownAnchorName =
@@ -964,50 +1018,90 @@ export function AskPanel({
         ) : null}
       </div>
 
-      <div className="ask-composer">
-        <textarea
-          ref={inputRef}
-          className="ask-input"
-          rows={2}
-          placeholder={placeholder}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(ev) => {
-            if (ev.key === "Enter" && !ev.shiftKey && !ev.nativeEvent.isComposing) {
-              ev.preventDefault();
-              if (!busy) send();
-            }
-          }}
-          disabled={!selectedAgent}
-          aria-label={t("Ask a follow-up question")}
-        />
-        <div className="ask-composer-row">
-          <span className="ask-composer-hint">
-            {busy
-              ? t("Answering — Stop to cancel")
-              : selectedAgent
-                ? t("Enter to send · Shift+Enter for a new line")
-                : t("No coding-agent CLI available")}
-          </span>
-          {busy ? (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm ask-stop"
-              onClick={cancelAsk}
-              title={t("Cancel this answer")}
-            >
-              <Square size={10} /> {t("Stop")}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => send()}
-              disabled={!selectedAgent || !input.trim()}
-            >
-              <Send size={12} /> {t("Ask")}
-            </button>
-          )}
+      <div className="ask-composer-area" ref={composerAreaRef}>
+        {quotes.length > 0 ? (
+          <div className="ask-quotes" role="group" aria-label={t("Quoted text")}>
+            <div className="ask-quotes-head">
+              <span className="ask-quotes-label">
+                <MessageSquareQuote size={12} aria-hidden="true" /> {t("Quoting")}
+              </span>
+              {quotes.length > 1 ? (
+                <span className="ask-quotes-count">
+                  {t("{n} quotes", { n: quotes.length })}
+                </span>
+              ) : null}
+            </div>
+            <div className="ask-quotes-list">
+              {quotes.map((quote, i) => (
+                <div key={`${i}-${quote}`} className="ask-quote-card">
+                  <span className="ask-quote-text" title={quote}>
+                    {quote}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn--sm ask-quote-remove"
+                    onClick={() => removeAskQuote(quotesKey, i)}
+                    title={t("Remove quote")}
+                    aria-label={t("Remove quote {n}", { n: i + 1 })}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="ask-composer">
+          <textarea
+            ref={inputRef}
+            className="ask-input"
+            rows={2}
+            placeholder={placeholder}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(ev) => {
+              if (ev.key === "Enter" && !ev.shiftKey && !ev.nativeEvent.isComposing) {
+                ev.preventDefault();
+                if (!busy) send();
+              }
+            }}
+            disabled={!selectedAgent}
+            aria-label={t("Ask a follow-up question")}
+          />
+          <div className="ask-composer-row">
+            <span className="ask-composer-hint">
+              {busy
+                ? t("Answering — Stop to cancel")
+                : selectedAgent
+                  ? t("Enter to send · Shift+Enter for a new line")
+                  : t("No coding-agent CLI available")}
+            </span>
+            {busy ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm ask-stop"
+                onClick={cancelAsk}
+                title={t("Cancel this answer")}
+              >
+                <Square size={10} /> {t("Stop")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => send()}
+                disabled={!selectedAgent || (!input.trim() && quotes.length === 0)}
+                title={
+                  !input.trim() && quotes.length > 0
+                    ? t("Send with the default question")
+                    : undefined
+                }
+              >
+                <Send size={12} /> {t("Ask")}
+              </button>
+            )}
+          </div>
         </div>
       </div>
       {!selectedAgent && !busy ? (

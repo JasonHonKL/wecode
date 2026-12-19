@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -26,15 +25,22 @@ import {
 } from "../../lib/learnRunner";
 import { truncate } from "../../lib/format";
 import { useI18n, type TranslateVars } from "../../i18n";
+import { CodeEditor } from "./CodeEditor";
 import { InlineText } from "./InlineText";
+import { LabDemo } from "./LabDemos";
 
 export interface LabDetailProps {
   lab: LearnLab;
-  nextLab: LearnLab | null;
   status: LabStatus | undefined;
+  levelId: number;
+  /** e.g. "Back to map" or "Back to Level 2". */
+  backLabel: string;
   onBack: () => void;
-  onOpenLab: (id: string) => void;
-  /** Called whenever the learner edits code (marks the lab as in progress). */
+  /** Next item in the same level, if any. */
+  nextItem: { id: string; title: string } | null;
+  onOpenNext: () => void;
+  onOpenLevel: () => void;
+  /** Called whenever the learner edits code or runs checks (marks in progress). */
   onEdit: (labId: string) => void;
   /** Called when every test passes (marks the lab as completed). */
   onPassed: (labId: string) => void;
@@ -99,10 +105,13 @@ function FailureDetail({
 
 export function LabDetail({
   lab,
-  nextLab,
   status,
+  levelId,
+  backLabel,
   onBack,
-  onOpenLab,
+  nextItem,
+  onOpenNext,
+  onOpenLevel,
   onEdit,
   onPassed,
 }: LabDetailProps) {
@@ -113,7 +122,6 @@ export function LabDetail({
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<LabRunOutcome | null>(null);
 
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const runSeqRef = useRef(0);
 
@@ -195,28 +203,6 @@ export function LabDetail({
     }
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Tab" && !event.shiftKey) {
-      event.preventDefault();
-      const target = event.currentTarget;
-      const start = target.selectionStart;
-      const end = target.selectionEnd;
-      const next = `${code.slice(0, start)}  ${code.slice(end)}`;
-      handleCodeChange(next);
-      window.requestAnimationFrame(() => {
-        const el = textareaRef.current;
-        if (!el) return;
-        const pos = start + 2;
-        el.setSelectionRange(pos, pos);
-      });
-      return;
-    }
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      event.preventDefault();
-      void runChecks();
-    }
-  };
-
   const statusLabel =
     status === "passed"
       ? t("Completed ✓")
@@ -233,6 +219,7 @@ export function LabDetail({
     outcome.results.length === lab.tests.length &&
     outcome.results.every((check) => check.pass);
   const passCount = outcome ? outcome.results.filter((check) => check.pass).length : 0;
+  const passed = status === "passed";
 
   let resultsNode: ReactNode = null;
   if (outcome) {
@@ -260,24 +247,25 @@ export function LabDetail({
               <CheckCircle2 size={17} aria-hidden="true" />
               <span>{t("All {n} tests pass — lab complete ✓", { n: outcome.results.length })}</span>
             </div>
-            {nextLab ? (
+            <span className="learn-demo-controls">
+              {nextItem ? (
+                <button type="button" className="btn btn-primary" onClick={onOpenNext}>
+                  {t("Next item →")}
+                </button>
+              ) : null}
               <button
                 type="button"
-                className="btn btn-primary"
-                onClick={() => onOpenLab(nextLab.id)}
+                className={nextItem ? "btn btn-ghost btn-sm" : "btn btn-primary"}
+                onClick={onOpenLevel}
               >
-                {t("Next lab →")}
+                {t("Back to level")}
               </button>
-            ) : (
-              <button type="button" className="btn btn-ghost" onClick={onBack}>
-                {t("All exercises")} <ArrowRight size={13} aria-hidden="true" />
-              </button>
-            )}
+            </span>
           </div>
           <div className="learn-success-next">
-            {nextLab
-              ? t("Up next: {title}", { title: t(nextLab.title) })
-              : t("That was the last lab — nicely done.")}
+            {nextItem
+              ? t("Up next: {title}", { title: t(nextItem.title) })
+              : t("That was the last item in Level {n}.", { n: levelId })}
           </div>
         </div>
       );
@@ -327,16 +315,21 @@ export function LabDetail({
   }
 
   return (
-    <div className="learn-lab">
+    <div className="learn-detail learn-lab">
       <button type="button" className="learn-back" onClick={onBack}>
-        <ArrowLeft size={14} aria-hidden="true" /> {t("All exercises")}
+        <ArrowLeft size={14} aria-hidden="true" /> {backLabel}
       </button>
 
-      <div className="learn-lab-head">
-        <div className="eyebrow">{t("Coding lab")}</div>
-        <h1 className="learn-lab-head-title">{t(lab.title)}</h1>
-        <div className="learn-lab-meta-row">
-          <span className={`learn-status${statusClass}`}>{statusLabel}</span>
+      <div className="learn-detail-head">
+        <div className="eyebrow">
+          {t("Code lab")} · {t("Level {n}", { n: levelId })}
+        </div>
+        <h1 className="learn-detail-title">{t(lab.title)}</h1>
+        <div className="learn-detail-meta">
+          <span className={`learn-status${statusClass}`}>
+            {passed ? <CheckCircle2 size={12} aria-hidden="true" /> : null}
+            {statusLabel}
+          </span>
           <span className="dot-sep" aria-hidden="true">
             ·
           </span>
@@ -354,6 +347,18 @@ export function LabDetail({
             <InlineText text={t(paragraph)} />
           </p>
         ))}
+      </div>
+
+      <details className="learn-details">
+        <summary>{t("Details")}</summary>
+        <p>
+          <InlineText text={t(lab.details)} />
+        </p>
+      </details>
+
+      <div className="learn-lab-demo">
+        <div className="section-label learn-lab-demo-title">{t("How it works")}</div>
+        <LabDemo labId={lab.id} />
       </div>
 
       <section className="learn-editor-card" aria-label={t("Your code")}>
@@ -408,19 +413,12 @@ export function LabDetail({
           </div>
         ) : null}
 
-        <textarea
-          ref={textareaRef}
-          className="learn-editor"
+        <CodeEditor
           value={code}
-          onChange={(event) => handleCodeChange(event.target.value)}
-          onKeyDown={handleKeyDown}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          autoComplete="off"
-          wrap="off"
-          rows={10}
-          aria-label={t("Your code editor")}
+          onChange={handleCodeChange}
+          onRun={() => void runChecks()}
+          ariaLabel={t("Your code editor")}
+          fileName={`${lab.fnName}.js`}
         />
 
         <div className="learn-editor-foot">
@@ -442,6 +440,9 @@ export function LabDetail({
               ? t("Running {n} checks…", { n: lab.tests.length })
               : t("Runs in a sandbox — nothing in your project changes.")}
           </span>
+          <span className="learn-editor-hint learn-editor-kbd">
+            {t("Tab indents · {key}+Enter runs", { key: "⌘/Ctrl" })}
+          </span>
         </div>
 
         {showSolution ? (
@@ -449,13 +450,12 @@ export function LabDetail({
             <div className="learn-solution-head">
               {t("Reference solution — compare after your attempt, and try the hints first.")}
             </div>
-            <pre
-              className="learn-code-block"
-              tabIndex={0}
-              aria-label={t("Reference solution")}
-            >
-              <code>{lab.solution}</code>
-            </pre>
+            <CodeEditor
+              value={lab.solution}
+              readOnly
+              ariaLabel={t("Reference solution")}
+              className="is-solution"
+            />
           </div>
         ) : null}
       </section>
@@ -479,6 +479,32 @@ export function LabDetail({
           ))}
         </div>
       </details>
+
+      <div className="learn-detail-foot">
+        {passed ? (
+          <>
+            {nextItem ? (
+              <button type="button" className="btn btn-primary btn-lg" onClick={onOpenNext}>
+                {t("Next item →")}
+              </button>
+            ) : (
+              <button type="button" className="btn btn-primary btn-lg" onClick={onOpenLevel}>
+                {t("Back to level")}
+              </button>
+            )}
+            {nextItem ? (
+              <button type="button" className="btn btn-ghost" onClick={onOpenLevel}>
+                {t("Back to level")}
+              </button>
+            ) : null}
+            <span className="learn-foot-hint">{t("Completed ✓ — edit and re-run any time.")}</span>
+          </>
+        ) : (
+          <span className="learn-foot-hint">
+            {t("Pass all checks to finish this lab — or come back tomorrow.")}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

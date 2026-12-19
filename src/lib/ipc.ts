@@ -26,6 +26,7 @@ import type {
   ExplainEvent,
   ExplainPrOverviewRequest,
   ExplainRequest,
+  GenerateLearnModuleRequest,
   FileTreeNode,
   GraphStats,
   ImpactResult,
@@ -33,12 +34,15 @@ import type {
   IndexSummary,
   MapPayload,
   LanguageSetting,
+  LearnEvent,
+  LearnModule,
   NodeDetail,
   NodeRef,
   OpenPullRequest,
   PathResult,
   PredictedPath,
   ProjectInfo,
+  ReviewCommit,
   ReviewDiffPayload,
   ReviewFileSource,
   ReviewOverviewPayload,
@@ -201,12 +205,25 @@ export const getChangeAnnotation = (
   worktreePath: string,
   symbolId: string,
   language?: LanguageSetting | null,
+  baseBranch?: string | null,
 ) =>
   invoke<AnnotationRecord | null>("get_change_annotation", {
     worktreePath,
     symbolId,
     language: language ?? null,
+    baseBranch: baseBranch ?? null,
   });
+
+/** Commits the worktree branch adds on top of the base branch (git log base..HEAD), newest first. */
+export const getReviewCommits = (worktreePath: string, baseBranch?: string | null) =>
+  invoke<ReviewCommit[]>("get_review_commits", {
+    worktreePath,
+    baseBranch: baseBranch ?? null,
+  });
+
+/** Branch names available as a comparison base for this worktree (local + remote branches, sorted). */
+export const listReviewBranches = (worktreePath: string) =>
+  invoke<string[]>("list_review_branches", { worktreePath });
 
 /** Read a file from a review worktree (for viewing added/modified files that aren't in the main index). */
 export const getReviewFile = (worktreePath: string, filePath: string) =>
@@ -249,3 +266,38 @@ export function onAgentEvent(handler: (e: AgentEvent) => void): Promise<Unlisten
 export function onManagerEvent(handler: (e: ManagerEvent) => void): Promise<UnlistenFn> {
   return listen<ManagerEvent>("manager:event", (e) => handler(e.payload));
 }
+
+// ---------------------------------------------------------------------------
+// Harness side panel (embedded native web view on the right, plugin-driven)
+// ---------------------------------------------------------------------------
+
+export type HarnessWebAction = "back" | "forward" | "reload";
+
+/** Create (or navigate) the embedded child webview positioned over the panel host (logical CSS px). */
+export const harnessOpen = (url: string, x: number, y: number, width: number, height: number) =>
+  invoke<void>("harness_open", { url, x, y, width, height });
+/** Move / resize the embedded webview (use off-screen bounds to temporarily hide it). */
+export const harnessSetBounds = (x: number, y: number, width: number, height: number) =>
+  invoke<void>("harness_set_bounds", { x, y, width, height });
+/** Navigate the embedded webview to another http(s) URL. */
+export const harnessNavigate = (url: string) => invoke<void>("harness_navigate", { url });
+/** History / reload inside the embedded webview. */
+export const harnessAction = (action: HarnessWebAction) =>
+  invoke<void>("harness_action", { action });
+/** Destroy the embedded webview (panel closed). */
+export const harnessClose = () => invoke<void>("harness_close", {});
+
+// ---------------------------------------------------------------------------
+// Learn: agent-generated extension modules
+// ---------------------------------------------------------------------------
+
+/** Ask the local agent to design a short lesson (optionally with a TODO lab) for the Learn tab. */
+export const generateLearnModule = (request: GenerateLearnModuleRequest) =>
+  invoke<LearnModule>("generate_learn_module", { ...request });
+
+export function onLearnEvent(handler: (e: LearnEvent) => void): Promise<UnlistenFn> {
+  return listen<LearnEvent>("learn:event", (e) => handler(e.payload));
+}
+
+export const cancelLearnModule = (requestId: string) =>
+  invoke<void>("cancel_learn_generation", { requestId });

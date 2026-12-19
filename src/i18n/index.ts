@@ -8,13 +8,14 @@ import type { LanguageSetting } from "../types/wire";
 import { zh } from "./zh";
 import { zhAgents } from "./zh.agents";
 import { zhLearn } from "./zh.learn";
+import { zhUi } from "./zh.ui";
 
 export type UiLanguage = LanguageSetting;
 export type TranslateVars = Record<string, string | number>;
 
 const DICTIONARIES: Record<UiLanguage, Record<string, string>> = {
   en: {},
-  zh: { ...zh, ...zhAgents, ...zhLearn },
+  zh: { ...zh, ...zhAgents, ...zhLearn, ...zhUi },
 };
 
 export function interpolate(template: string, vars?: TranslateVars): string {

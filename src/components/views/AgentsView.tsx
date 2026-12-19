@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  AlertTriangle,
-  Bot,
-  LoaderCircle,
-  Plus,
-  RefreshCw,
-  Users,
-} from "lucide-react";
+import { AlertTriangle, Bot, LoaderCircle, Plus, RefreshCw, Users } from "lucide-react";
 import { tCount, useI18n } from "../../i18n";
-import { getModelForAgent, getUiLanguage } from "../../lib/appSettings";
+import { getModelForAgent, getUiLanguage, useAppSettings } from "../../lib/appSettings";
 import {
   cancelChecks,
   isActiveRunStatus,
@@ -18,10 +11,11 @@ import {
   runChecks,
   startRun,
   stopRun,
-  useAgentsStore,
+  useAgentsList,
 } from "../../lib/agentsStore";
 import { errMsg } from "../../lib/format";
-import type { AgentId, AgentInfo, AgentRun, StartAgentRunRequest } from "../../types/wire";
+import { prefersReducedMotion } from "../../lib/prReview";
+import type { AgentId, AgentInfo, AgentRun, Settings, StartAgentRunRequest } from "../../types/wire";
 import { ManagerPanel } from "../agents/ManagerPanel";
 import { NewAgentForm } from "../agents/NewAgentForm";
 import { AgentRunCard } from "../agents/RunCard";
@@ -65,6 +59,13 @@ function saveAgentsUi(next: AgentsUiState): void {
   }
 }
 
+function reducedMotion(): boolean {
+  if (typeof document !== "undefined" && document.documentElement.dataset.reduceMotion === "true") {
+    return true;
+  }
+  return prefersReducedMotion();
+}
+
 interface AgentsViewProps {
   refreshTick: number;
   projectRoot: string;
@@ -74,6 +75,7 @@ interface AgentsViewProps {
   selectedAgent: AgentId | null;
   onChooseAgent: (id: AgentId) => void;
   onOpenReview: (worktreePath: string) => void;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
 }
 
 /** Agents tab: Manager chat on the left, worker-agent runs on the right. */
@@ -86,43 +88,57 @@ export function AgentsView({
   selectedAgent,
   onChooseAgent,
   onOpenReview,
+  onUpdateSettings,
 }: AgentsViewProps) {
   const { t } = useI18n();
-  const snapshot = useAgentsStore();
+  // Subscribe so the Manager / New agent model pickers update as settings change.
+  const settings = useAppSettings();
+  const list = useAgentsList();
   const [ui, setUi] = useState<AgentsUiState>(() => agentsUiState);
   const [actionError, setActionError] = useState<string | null>(null);
   const newFormOpen = ui.newFormOpen;
   const expandedId = ui.expandedId;
   const highlightId = ui.highlightId;
-  const setNewFormOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
-    setUi((prev) => {
-      const value = typeof next === "function" ? next(prev.newFormOpen) : next;
-      if (value === prev.newFormOpen) return prev;
-      const updated = { ...prev, newFormOpen: value };
-      saveAgentsUi(updated);
-      return updated;
-    });
-  }, []);
-  const setExpandedId = useCallback((next: string | null | ((prev: string | null) => string | null)) => {
-    setUi((prev) => {
-      const value = typeof next === "function" ? next(prev.expandedId) : next;
-      if (value === prev.expandedId) return prev;
-      const updated = { ...prev, expandedId: value };
-      saveAgentsUi(updated);
-      return updated;
-    });
-  }, []);
-  const setHighlightId = useCallback((next: string | null | ((prev: string | null) => string | null)) => {
-    setUi((prev) => {
-      const value = typeof next === "function" ? next(prev.highlightId) : next;
-      if (value === prev.highlightId) return prev;
-      const updated = { ...prev, highlightId: value };
-      saveAgentsUi(updated);
-      return updated;
-    });
-  }, []);
 
-  const model = selectedAgent ? getModelForAgent(selectedAgent) : null;
+  const setNewFormOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setUi((prev) => {
+        const value = typeof next === "function" ? next(prev.newFormOpen) : next;
+        if (value === prev.newFormOpen) return prev;
+        const updated = { ...prev, newFormOpen: value };
+        saveAgentsUi(updated);
+        return updated;
+      });
+    },
+    [],
+  );
+  const setExpandedId = useCallback(
+    (next: string | null | ((prev: string | null) => string | null)) => {
+      setUi((prev) => {
+        const value = typeof next === "function" ? next(prev.expandedId) : next;
+        if (value === prev.expandedId) return prev;
+        const updated = { ...prev, expandedId: value };
+        saveAgentsUi(updated);
+        return updated;
+      });
+    },
+    [],
+  );
+  const setHighlightId = useCallback(
+    (next: string | null | ((prev: string | null) => string | null)) => {
+      setUi((prev) => {
+        const value = typeof next === "function" ? next(prev.highlightId) : next;
+        if (value === prev.highlightId) return prev;
+        const updated = { ...prev, highlightId: value };
+        saveAgentsUi(updated);
+        return updated;
+      });
+    },
+    [],
+  );
+
+  const storedModel = selectedAgent ? settings.models?.[selectedAgent] ?? "" : "";
+  const runs = list.runs;
 
   useEffect(() => {
     void refreshRuns();
@@ -130,12 +146,12 @@ export function AgentsView({
 
   // Load diff stats once per finished run.
   useEffect(() => {
-    for (const run of snapshot.runs) {
+    for (const run of runs) {
       if (isActiveRunStatus(run.status)) continue;
       if (!run.worktreePath) continue;
       void loadDiffStats(run);
     }
-  }, [snapshot.runs]);
+  }, [runs]);
 
   // Clear the transient highlight after a moment.
   useEffect(() => {
@@ -146,55 +162,140 @@ export function AgentsView({
     return () => window.clearTimeout(timer);
   }, [highlightId, setHighlightId]);
 
-  const focusRun = useCallback((runId: string) => {
-    setHighlightId(runId);
-    window.requestAnimationFrame(() => {
-      const el = document.getElementById(`agent-run-${runId}`);
-      if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    });
-  }, [setHighlightId]);
+  const focusRun = useCallback(
+    (runId: string) => {
+      setHighlightId(runId);
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(`agent-run-${runId}`);
+        if (el) {
+          el.scrollIntoView({
+            block: "nearest",
+            behavior: reducedMotion() ? "auto" : "smooth",
+          });
+        }
+      });
+    },
+    [setHighlightId],
+  );
 
-  const handleStart = useCallback(async (request: StartAgentRunRequest): Promise<AgentRun> => {
+  const handleStart = useCallback(
+    async (request: StartAgentRunRequest): Promise<AgentRun> => {
+      setActionError(null);
+      const run = await startRun(request);
+      setHighlightId(run.id);
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(`agent-run-${run.id}`);
+        if (el) {
+          el.scrollIntoView({
+            block: "nearest",
+            behavior: reducedMotion() ? "auto" : "smooth",
+          });
+        }
+      });
+      return run;
+    },
+    [setHighlightId],
+  );
+
+  const handleStop = useCallback((runId: string) => {
     setActionError(null);
-    const run = await startRun(request);
-    setHighlightId(run.id);
-    window.requestAnimationFrame(() => {
-      const el = document.getElementById(`agent-run-${run.id}`);
-      if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    });
-    return run;
-  }, [setHighlightId]);
+    void stopRun(runId).catch((e) => setActionError(errMsg(e)));
+  }, []);
 
-  const handleStop = (run: AgentRun) => {
-    setActionError(null);
-    void stopRun(run.id).catch((e) => setActionError(errMsg(e)));
-  };
+  const handleRunChecks = useCallback(
+    (runId: string) => {
+      if (!selectedAgent) return;
+      setActionError(null);
+      void runChecks(runId, {
+        agent: selectedAgent,
+        model: getModelForAgent(selectedAgent),
+        language: getUiLanguage(),
+      });
+    },
+    [selectedAgent],
+  );
 
-  const handleRunChecks = (run: AgentRun) => {
-    if (!selectedAgent) return;
-    setActionError(null);
-    void runChecks(run.id, {
-      agent: selectedAgent,
-      model: getModelForAgent(selectedAgent),
-      language: getUiLanguage(),
-    });
-  };
+  const handleCancelChecks = useCallback((runId: string) => {
+    cancelChecks(runId);
+  }, []);
 
-  const runs = snapshot.runs;
-  const activeCount = runs.filter((r) => isActiveRunStatus(r.status)).length;
+  const handleLoadLog = useCallback((runId: string) => {
+    void loadLog(runId);
+  }, []);
+
+  const handleRetryDiff = useCallback((run: AgentRun) => {
+    void loadDiffStats(run, true);
+  }, []);
+
+  const handleToggleExpand = useCallback(
+    (runId: string) => {
+      setExpandedId((cur) => (cur === runId ? null : runId));
+    },
+    [setExpandedId],
+  );
+
+  const handleCloseNewForm = useCallback(() => {
+    setNewFormOpen(false);
+  }, [setNewFormOpen]);
+
+  const activeCount = runs.reduce(
+    (count, run) => count + (isActiveRunStatus(run.status) ? 1 : 0),
+    0,
+  );
   const hasRuns = runs.length > 0;
 
   return (
     <div className="agents-view">
       <div className="agents-inner">
-        <header className="agents-header">
-          <div className="eyebrow">{t("Agents")}</div>
-          <h1 className="agents-title">{t("Your agent team, in one calm place")}</h1>
-          <p className="agents-sub">
-            {t(
-              "Plan work with the Manager, then spawn worker agents in their own worktrees. Watch them stream, review their changes, and run your instructions before opening a PR.",
-            )}
-          </p>
+        <header className="agents-topbar">
+          <div className="agents-topbar-title">
+            <h1 className="agents-title">
+              <Users size={17} className="agents-title-icon" aria-hidden="true" />
+              <span>{t("Agents")}</span>
+            </h1>
+            <p className="agents-sub">
+              {t("Plan with the Manager, spawn workers, and watch them stream in their own worktrees.")}
+            </p>
+          </div>
+          <div className="agents-topbar-actions">
+            <div className="agents-topbar-summary" aria-live="polite">
+              {activeCount > 0 ? (
+                <>
+                  <span className="agents-live-dot" aria-hidden="true" />
+                  <span className="agents-live-working">
+                    {tCount(activeCount, "{n} working", "{n} working")}
+                  </span>
+                </>
+              ) : (
+                <span className="agents-live-idle">{hasRuns ? t("Idle") : t("No runs yet")}</span>
+              )}
+              {hasRuns ? (
+                <span className="agents-live-total">
+                  · {tCount(runs.length, "{n} run", "{n} runs")}
+                </span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="btn btn-quiet btn-sm agents-topbar-refresh"
+              onClick={() => void refreshRuns()}
+              disabled={list.loading}
+              title={t("Refresh agent runs")}
+            >
+              <RefreshCw size={12} className={list.loading ? "spin" : ""} aria-hidden="true" />
+              <span className="agents-topbar-btn-label">{t("Refresh")}</span>
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm agents-topbar-new${newFormOpen ? " btn-ghost" : " btn-primary"}`}
+              onClick={() => setNewFormOpen((v) => !v)}
+              aria-expanded={newFormOpen}
+              title={t("Start a worker agent manually")}
+            >
+              <Plus size={13} aria-hidden="true" />
+              <span>{t("New agent")}</span>
+            </button>
+          </div>
         </header>
 
         <div className="agents-grid">
@@ -204,17 +305,17 @@ export function AgentsView({
             agentsLoading={agentsLoading}
             agentsError={agentsError}
             selectedAgent={selectedAgent}
-            model={model}
+            storedModel={storedModel}
             onChooseAgent={onChooseAgent}
+            onUpdateSettings={onUpdateSettings}
             runs={runs}
             onFocusRun={focusRun}
           />
 
-          <section className="agents-panel agents-runs" aria-label={t("Agents")}>
+          <section className="agents-panel agents-runs" aria-label={t("Runs")}>
             <header className="agents-panel-head agents-runs-head">
               <div className="agents-panel-title">
-                <Users size={15} className="agents-panel-icon" aria-hidden="true" />
-                <span className="section-label">{t("Agents")}</span>
+                <span className="section-label">{t("Runs")}</span>
                 {hasRuns ? (
                   <span className="agents-runs-counts" aria-live="polite">
                     {activeCount > 0
@@ -223,32 +324,6 @@ export function AgentsView({
                   </span>
                 ) : null}
               </div>
-              <div className="agents-runs-toolbar">
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-sm"
-                  onClick={() => void refreshRuns()}
-                  disabled={snapshot.loading}
-                  title={t("Refresh agent runs")}
-                >
-                  <RefreshCw
-                    size={12}
-                    className={snapshot.loading ? "spin" : ""}
-                    aria-hidden="true"
-                  />
-                  {t("Refresh")}
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm${newFormOpen ? " btn-ghost" : " btn-primary"}`}
-                  onClick={() => setNewFormOpen((v) => !v)}
-                  aria-expanded={newFormOpen}
-                  title={t("Start a worker agent manually")}
-                >
-                  <Plus size={13} aria-hidden="true" />
-                  {t("New agent")}
-                </button>
-              </div>
             </header>
 
             {newFormOpen ? (
@@ -256,7 +331,8 @@ export function AgentsView({
                 agents={agents}
                 selectedAgent={selectedAgent}
                 onStart={handleStart}
-                onCancel={() => setNewFormOpen(false)}
+                onCancel={handleCloseNewForm}
+                onUpdateSettings={onUpdateSettings}
               />
             ) : null}
 
@@ -267,10 +343,10 @@ export function AgentsView({
               </div>
             ) : null}
 
-            {snapshot.error && hasRuns ? (
+            {list.error && hasRuns ? (
               <div className="agents-inline-error" role="alert">
                 <AlertTriangle size={13} aria-hidden="true" />
-                <span>{t("Couldn’t refresh runs: {error}", { error: snapshot.error })}</span>
+                <span>{t("Couldn’t refresh runs: {error}", { error: list.error })}</span>
                 <button type="button" className="link-btn" onClick={() => void refreshRuns()}>
                   {t("Retry")}
                 </button>
@@ -278,15 +354,15 @@ export function AgentsView({
             ) : null}
 
             {!hasRuns ? (
-              snapshot.loading ? (
+              list.loading ? (
                 <div className="agents-runs-loading" role="status" aria-label={t("Loading agent runs")}>
                   <LoaderCircle size={14} className="spin" aria-hidden="true" />
                   <span>{t("Loading agent runs…")}</span>
                 </div>
-              ) : snapshot.error ? (
+              ) : list.error ? (
                 <div className="agents-inline-error" role="alert">
                   <AlertTriangle size={13} aria-hidden="true" />
-                  <span>{t("Couldn’t load runs: {error}", { error: snapshot.error })}</span>
+                  <span>{t("Couldn’t load runs: {error}", { error: list.error })}</span>
                   <button type="button" className="link-btn" onClick={() => void refreshRuns()}>
                     {t("Retry")}
                   </button>
@@ -319,20 +395,15 @@ export function AgentsView({
                     run={run}
                     agents={agents}
                     selectedAgent={selectedAgent}
-                    log={snapshot.logs[run.id]}
-                    diff={snapshot.diffs[run.id]}
-                    validation={snapshot.validations[run.id]}
                     expanded={expandedId === run.id}
                     highlighted={highlightId === run.id}
-                    onToggleExpand={() =>
-                      setExpandedId((cur) => (cur === run.id ? null : run.id))
-                    }
-                    onStop={() => handleStop(run)}
-                    onReview={() => onOpenReview(run.worktreePath)}
-                    onRunChecks={() => handleRunChecks(run)}
-                    onCancelChecks={() => cancelChecks(run.id)}
-                    onLoadLog={() => void loadLog(run.id)}
-                    onRetryDiff={() => void loadDiffStats(run, true)}
+                    onToggleExpand={handleToggleExpand}
+                    onStop={handleStop}
+                    onReview={onOpenReview}
+                    onRunChecks={handleRunChecks}
+                    onCancelChecks={handleCancelChecks}
+                    onLoadLog={handleLoadLog}
+                    onRetryDiff={handleRetryDiff}
                   />
                 ))}
               </div>

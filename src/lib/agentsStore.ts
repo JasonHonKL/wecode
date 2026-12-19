@@ -60,15 +60,58 @@ const EMPTY_SNAPSHOT: AgentsSnapshot = {
   error: null,
 };
 
+export interface AgentsListSnapshot {
+  runs: AgentRun[];
+  loading: boolean;
+  loaded: boolean;
+  error: string | null;
+}
+
 let snapshot: AgentsSnapshot = EMPTY_SNAPSHOT;
 const listeners = new Set<() => void>();
+
+let listSnapshot: AgentsListSnapshot = {
+  runs: snapshot.runs,
+  loading: snapshot.loading,
+  loaded: snapshot.loaded,
+  error: snapshot.error,
+};
+
+function syncListSnapshot(): void {
+  const prev = listSnapshot;
+  if (
+    prev.runs === snapshot.runs &&
+    prev.loading === snapshot.loading &&
+    prev.loaded === snapshot.loaded &&
+    prev.error === snapshot.error
+  ) {
+    return;
+  }
+  listSnapshot = {
+    runs: snapshot.runs,
+    loading: snapshot.loading,
+    loaded: snapshot.loaded,
+    error: snapshot.error,
+  };
+}
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
 function patch(partial: Partial<AgentsSnapshot>): void {
+  let changed = false;
+  const prev = snapshot as unknown as Record<string, unknown>;
+  const next = partial as unknown as Record<string, unknown>;
+  for (const key of Object.keys(next)) {
+    if (prev[key] !== next[key]) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return;
   snapshot = { ...snapshot, ...partial };
+  syncListSnapshot();
   emit();
 }
 
@@ -83,9 +126,44 @@ export function getAgentsSnapshot(): AgentsSnapshot {
   return snapshot;
 }
 
-/** React hook subscribing to the agents store. */
+/** List-only projection: log/validation updates do not re-render list consumers. */
+export function getAgentsListSnapshot(): AgentsListSnapshot {
+  return listSnapshot;
+}
+
+/** React hook subscribing to the full agents store (rarely needed; prefer selectors). */
 export function useAgentsStore(): AgentsSnapshot {
   return useSyncExternalStore(subscribeAgents, getAgentsSnapshot, getAgentsSnapshot);
+}
+
+/** React hook subscribing only to runs + list loading/error (not logs/diffs/checks). */
+export function useAgentsList(): AgentsListSnapshot {
+  return useSyncExternalStore(subscribeAgents, getAgentsListSnapshot, getAgentsListSnapshot);
+}
+
+/** Per-run selectors so each run card only re-renders for its own live data. */
+export function useAgentRunLog(runId: string): string | undefined {
+  return useSyncExternalStore(
+    subscribeAgents,
+    () => getAgentsSnapshot().logs[runId],
+    () => getAgentsSnapshot().logs[runId],
+  );
+}
+
+export function useAgentRunDiff(runId: string): AgentDiffState | undefined {
+  return useSyncExternalStore(
+    subscribeAgents,
+    () => getAgentsSnapshot().diffs[runId],
+    () => getAgentsSnapshot().diffs[runId],
+  );
+}
+
+export function useAgentRunValidation(runId: string): AgentValidationState | undefined {
+  return useSyncExternalStore(
+    subscribeAgents,
+    () => getAgentsSnapshot().validations[runId],
+    () => getAgentsSnapshot().validations[runId],
+  );
 }
 
 export function isActiveRunStatus(status: AgentRunStatus): boolean {
@@ -156,20 +234,84 @@ function ensureAgentListener(): void {
   });
 }
 
+function agentRunEqual(a: AgentRun, b: AgentRun): boolean {
+  return (
+    a.id === b.id &&
+    a.title === b.title &&
+    a.prompt === b.prompt &&
+    a.agent === b.agent &&
+    (a.model ?? null) === (b.model ?? null) &&
+    a.worktreePath === b.worktreePath &&
+    a.branch === b.branch &&
+    a.slug === b.slug &&
+    a.status === b.status &&
+    a.createdAt === b.createdAt &&
+    (a.startedAt ?? null) === (b.startedAt ?? null) &&
+    (a.finishedAt ?? null) === (b.finishedAt ?? null) &&
+    (a.exitCode ?? null) === (b.exitCode ?? null) &&
+    (a.error ?? null) === (b.error ?? null)
+  );
+}
+
+function sameRunArray(a: AgentRun[], b: AgentRun[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 function upsertRun(run: AgentRun): void {
   if (!run || !run.id) return;
   const existing = snapshot.runs.find((r) => r.id === run.id);
+  if (existing && agentRunEqual(existing, run)) return;
   const merged: AgentRun = existing ? { ...existing, ...run } : run;
   const next = existing
     ? snapshot.runs.map((r) => (r.id === run.id ? merged : r))
     : [...snapshot.runs, merged];
-  patch({ runs: sortAgentRuns(next), loaded: true });
+  const sorted = sortAgentRuns(next);
+  patch({
+    runs: sameRunArray(snapshot.runs, sorted) ? snapshot.runs : sorted,
+    loaded: true,
+  });
+}
+
+/* --------------------------- batched log streaming -------------------------- */
+
+const LOG_FLUSH_MS = 80;
+const pendingLogDeltas = new Map<string, string>();
+let logFlushTimer: number | null = null;
+
+/** Flush all buffered log deltas immediately (single store update). */
+export function flushLogChunks(): void {
+  if (logFlushTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(logFlushTimer);
+    logFlushTimer = null;
+  }
+  if (pendingLogDeltas.size === 0) return;
+  const logs = { ...snapshot.logs };
+  for (const [runId, delta] of pendingLogDeltas) {
+    logs[runId] = capRunLog((logs[runId] ?? "") + delta);
+  }
+  pendingLogDeltas.clear();
+  patch({ logs });
+}
+
+function scheduleLogFlush(): void {
+  if (logFlushTimer !== null) return;
+  if (typeof window === "undefined") {
+    flushLogChunks();
+    return;
+  }
+  logFlushTimer = window.setTimeout(() => {
+    logFlushTimer = null;
+    flushLogChunks();
+  }, LOG_FLUSH_MS);
 }
 
 function appendLogChunk(runId: string, delta: string): void {
   if (!runId || !delta) return;
-  const current = snapshot.logs[runId] ?? "";
-  patch({ logs: { ...snapshot.logs, [runId]: capRunLog(current + delta) } });
+  pendingLogDeltas.set(runId, (pendingLogDeltas.get(runId) ?? "") + delta);
+  scheduleLogFlush();
 }
 
 export function applyAgentEvent(ev: AgentEvent | null | undefined): void {
@@ -184,6 +326,8 @@ export function applyAgentEvent(ev: AgentEvent | null | undefined): void {
     return;
   }
   if (ev.type === "done" || ev.type === "error") {
+    // Flush buffered output immediately when a run settles.
+    flushLogChunks();
     if (!ev.run) {
       // No final run payload — reconcile via list.
       void refreshRuns();
@@ -219,9 +363,15 @@ export function refreshRuns(): Promise<void> {
         if (!local) return run;
         // A local terminal state is newer than a stale "running" list snapshot.
         if (isTerminalStatus(local.status) && !isTerminalStatus(run.status)) return local;
-        return { ...local, ...run };
+        return agentRunEqual(local, run) ? local : { ...local, ...run };
       });
-      patch({ runs: sortAgentRuns(merged), loading: false, loaded: true, error: null });
+      const sorted = sortAgentRuns(merged);
+      patch({
+        runs: sameRunArray(snapshot.runs, sorted) ? snapshot.runs : sorted,
+        loading: false,
+        loaded: true,
+        error: null,
+      });
     } catch (e) {
       if (seq !== refreshSeq) return;
       patch({ loading: false, loaded: true, error: errMsg(e) });
@@ -271,6 +421,8 @@ export function loadLog(runId: string): Promise<void> {
     try {
       const fetchedRaw = await getAgentRunLog(runId, MAX_RUN_LOG_CHARS);
       const fetched = typeof fetchedRaw === "string" ? fetchedRaw : "";
+      // Apply any chunks buffered while the request was in flight before merging.
+      flushLogChunks();
       const current = snapshot.logs[runId];
       if (current === undefined) {
         patch({ logs: { ...snapshot.logs, [runId]: capRunLog(fetched) } });

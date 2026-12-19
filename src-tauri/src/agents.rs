@@ -1166,7 +1166,7 @@ pub fn get_agent_run_log_core(
 // Manager chat
 // ---------------------------------------------------------------------------
 
-fn executable_on_path(binary: &str) -> bool {
+pub(crate) fn executable_on_path(binary: &str) -> bool {
     let Ok(path_var) = std::env::var("PATH") else {
         return false;
     };

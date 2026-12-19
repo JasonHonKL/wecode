@@ -61,6 +61,8 @@ import { KindGlyph } from "../KindGlyph";
 interface ReviewCreatePrProps {
   worktree: WorktreeInfo;
   overview: { base: string; files: { path: string }[] };
+  /** Effective base branch for this review comparison (defaults to overview.base). */
+  baseBranch?: string | null;
   symbols: SymbolChange[];
   changeCounts: { added: number; modified: number; deleted: number };
   reviewedCount: number;
@@ -141,6 +143,7 @@ function RuleResultRow({ result }: { result: RuleResult }) {
 export function ReviewCreatePr({
   worktree,
   overview,
+  baseBranch = null,
   symbols,
   changeCounts,
   reviewedCount,
@@ -155,6 +158,7 @@ export function ReviewCreatePr({
 }: ReviewCreatePrProps) {
   const { t } = useI18n();
   const branch = worktree.branch?.trim() || worktree.relativePath || "worktree";
+  const effectiveBase = baseBranch?.trim() || overview.base || "main";
   const filesCount = overview.files.length;
   const symbolCount = symbols.length;
   const isDirty = worktree.dirtyFiles > 0;
@@ -272,7 +276,7 @@ export function ReviewCreatePr({
     const seq = validateSeqRef.current;
 
     if (mode === "deterministic") {
-      runReviewChecks(worktree.path, overview.base)
+      runReviewChecks(worktree.path, effectiveBase)
         .then((res) => {
           if (seq !== validateSeqRef.current) return;
           setValidation(res ?? null);
@@ -292,7 +296,7 @@ export function ReviewCreatePr({
     validateReview({
       requestId: local.requestId,
       worktreePath: worktree.path,
-      baseBranch: overview.base,
+      baseBranch: effectiveBase,
       agent: selectedAgent,
       model: model ?? null,
       language: getUiLanguage(),
@@ -322,6 +326,24 @@ export function ReviewCreatePr({
         setValidating(false);
       });
   };
+
+  // Base changes invalidate validation; re-run it when the Validate step is open.
+  const prevBaseRef = useRef(effectiveBase);
+  useEffect(() => {
+    if (prevBaseRef.current === effectiveBase) return;
+    prevBaseRef.current = effectiveBase;
+    cancelActiveValidation();
+    setValidation(null);
+    setValidateError(null);
+    setValidateCancelled(false);
+    setOverride(false);
+    setDeterministicMode(false);
+    if (step === "validate") {
+      if (selectedAgent) beginValidateRun("full");
+      else beginValidateRun("deterministic");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveBase]);
 
   const enterValidateStep = () => {
     setStep("validate");
@@ -364,6 +386,7 @@ export function ReviewCreatePr({
         reviewedCount,
         reviewedTotal,
         results: validation.results,
+        base: effectiveBase,
       }),
     );
     setPush(true);
@@ -517,13 +540,19 @@ export function ReviewCreatePr({
             <div className="review-wiz-summary">
               <div className="review-wiz-card">
                 <div className="review-wiz-branch-line">
-                  <span className="review-wiz-branch-name">{branch}</span>
+                  <span className="review-wiz-compare">
+                    <span className="review-wiz-side-label">{t("compare")}</span>
+                    <span className="review-wiz-branch-name" title={branch}>
+                      {branch}
+                    </span>
+                  </span>
                   <span className="review-worktree-head" title={`HEAD ${worktree.head}`}>
                     {shortHash(worktree.head)}
                   </span>
                   <ArrowRight size={13} className="review-wiz-arrow" aria-hidden="true" />
-                  <span className="review-wiz-base">
-                    {t("against")} <strong>{overview.base}</strong>
+                  <span className="review-wiz-base" title={t("Base branch")}>
+                    <span className="review-wiz-side-label">{t("base")}</span>{" "}
+                    <strong>{effectiveBase}</strong>
                   </span>
                 </div>
                 <div className="review-wiz-count-line">

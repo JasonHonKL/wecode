@@ -127,19 +127,19 @@ body.is-panel-resizing {
 }
 
 /* ==========================================================================
-   Symbol view — breadcrumb toolbar, container outline, member grid
+   Symbol view — breadcrumb toolbar, rail toggles, outline strip, member index
    ========================================================================== */
 
 .sym-toolbar {
-  gap: 10px;
-  padding: 0 12px;
+  gap: 8px;
+  padding: 0 10px 0 12px;
 }
 
 .sym-breadcrumbs {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   height: 100%;
   overflow: hidden;
@@ -264,35 +264,402 @@ button.sym-crumb--file:hover .path-text-base {
   white-space: nowrap;
 }
 
+/* ---- Rail toggles: always visible, counts keep the neighborhood discoverable ---- */
+
+.sym-rail-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sym-toolbar-sep {
+  flex-shrink: 0;
+  width: 1px;
+  height: 18px;
+  margin: 0 1px;
+  background: var(--hairline);
+}
+
+.sym-rail-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.sym-rail-toggle:hover {
+  background: var(--paper-3);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.sym-rail-toggle.is-active {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+
+.sym-rail-toggle.is-active:hover {
+  background: var(--accent-hover);
+}
+
+.sym-rail-toggle-icon {
+  flex-shrink: 0;
+  color: var(--faint);
+  transition: color var(--speed) var(--ease);
+}
+
+.sym-rail-toggle:hover .sym-rail-toggle-icon {
+  color: var(--ink-2);
+}
+
+.sym-rail-toggle.is-active .sym-rail-toggle-icon {
+  color: var(--accent);
+}
+
+.sym-rail-toggle-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint);
+}
+
+.sym-rail-toggle.is-active .sym-rail-toggle-count {
+  color: var(--accent-strong);
+}
+
+.sym-rail-toggle-label {
+  display: inline;
+}
+
+.sym-rail-toggle-short {
+  display: none;
+}
+
+/* ---- Narrow layout: rails float over the code as overlay drawers ---- */
+
+.symbol-view.is-narrow .sym-rail--overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 30;
+  width: min(280px, 78%);
+  box-shadow: var(--shadow-float);
+}
+
+.symbol-view.is-narrow .sym-rail--overlay.sym-rail--left {
+  left: 0;
+  border-right: 1px solid var(--hairline);
+  animation: symDrawerLeft 160ms var(--ease);
+}
+
+.symbol-view.is-narrow .sym-rail--overlay.sym-rail--right {
+  right: 0;
+  border-left: 1px solid var(--hairline);
+  animation: symDrawerRight 160ms var(--ease);
+}
+
+@keyframes symDrawerLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes symDrawerRight {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+:root[data-theme="light"] .sym-rail-scrim {
+  background: rgba(64, 48, 24, 0.22);
+}
+
+.sym-rail-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: rgba(12, 10, 6, 0.3);
+  animation: symScrimIn 160ms var(--ease);
+}
+
+@keyframes symScrimIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---- Compact / tiny toolbar tiers (driven by the measured container width) ---- */
+
+.symbol-view.is-compact .sym-rail-toggle {
+  height: 24px;
+  padding: 0 7px 0 5px;
+  gap: 3px;
+}
+
+.symbol-view.is-compact .sym-rail-toggle-full {
+  display: none;
+}
+
+.symbol-view.is-compact .sym-rail-toggle-short {
+  display: inline;
+}
+
+.symbol-view.is-compact .seg-btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.symbol-view.is-compact .sym-toolbar-right {
+  gap: 5px;
+}
+
+.symbol-view.is-compact .code-copy {
+  height: 24px;
+  min-width: 24px;
+}
+
+.symbol-view.is-compact .sym-file-status-text {
+  display: none;
+}
+
+.symbol-view.is-compact .sym-members-preview {
+  display: none;
+}
+
+.symbol-view.is-compact .sym-outline-kind {
+  display: none;
+}
+
+.symbol-view.is-compact .sym-outline-parent {
+  max-width: 62%;
+}
+
+.symbol-view.is-compact .sym-outline-parent .path-text-dir {
+  display: none;
+}
+
+.symbol-view.is-tiny .sym-toolbar {
+  gap: 5px;
+  padding: 0 6px 0 8px;
+}
+
+.symbol-view.is-tiny .sym-toolbar-right {
+  gap: 4px;
+}
+
+.symbol-view.is-tiny .sym-crumb {
+  height: 22px;
+  padding: 0 4px;
+  font-size: 10.5px;
+}
+
+.symbol-view.is-tiny .sym-crumb--file {
+  min-width: 0;
+}
+
+.symbol-view.is-tiny .sym-crumb--file .path-text-dir {
+  display: none;
+}
+
+.symbol-view.is-tiny .sym-crumb--ancestor {
+  max-width: 96px;
+}
+
+.symbol-view.is-tiny .sym-breadcrumbs .sym-range {
+  margin-left: 1px;
+  padding: 1px 4px;
+  font-size: 9.5px;
+}
+
+.symbol-view.is-tiny .sym-rail-toggle {
+  height: 22px;
+  padding: 0 5px;
+  gap: 2px;
+}
+
+.symbol-view.is-tiny .sym-rail-toggle-label {
+  display: none;
+}
+
+.symbol-view.is-tiny .sym-rail-toggle-count {
+  font-size: 9.5px;
+}
+
+.symbol-view.is-tiny .seg {
+  padding: 1px;
+  gap: 0;
+}
+
+.symbol-view.is-tiny .seg-btn {
+  height: 21px;
+  padding: 0 5px;
+  font-size: 10.5px;
+}
+
+.symbol-view.is-tiny .sym-toolbar-sep {
+  display: none;
+}
+
+.symbol-view.is-tiny .code-copy {
+  height: 22px;
+  min-width: 22px;
+}
+
+.symbol-view.is-tiny .code-copy.is-copied {
+  padding: 0;
+}
+
+.symbol-view.is-tiny .code-copy-label {
+  display: none;
+}
+
+.symbol-view.is-tiny .sym-file-pill {
+  display: none;
+}
+
+/* Micro tier: the code column is extremely narrow (e.g. both shell panels open).
+   Let the toolbar wrap into calm rows so every toggle stays reachable. */
+.symbol-view.is-micro .sym-toolbar {
+  height: auto;
+  min-height: 38px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding: 4px 6px;
+}
+
+.symbol-view.is-micro .sym-breadcrumbs {
+  order: 1;
+  flex: 1 1 100%;
+  height: 22px;
+}
+
+.symbol-view.is-micro .sym-toolbar-right {
+  order: 2;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  min-width: 0;
+  gap: 4px;
+  row-gap: 4px;
+}
+
+.symbol-view.is-micro .sym-rail-toggles {
+  flex-wrap: wrap;
+}
+
+.symbol-view.is-micro .sym-toolbar-sep {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .symbol-view.is-narrow .sym-rail--overlay,
+  .sym-rail-scrim {
+    animation: none;
+  }
+  .sym-outline-chevron,
+  .sym-members-chevron {
+    transition: none;
+  }
+}
+
+/* ---- Container outline: one-line strip of member chips, collapsible ---- */
+
 .sym-outline {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
-  padding: 7px 14px 8px;
+  padding: 5px 12px 5px;
   border-bottom: 1px solid var(--hairline);
   background: var(--paper-2);
+}
+
+.sym-outline.is-collapsed {
+  gap: 0;
 }
 
 .sym-outline-head {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
+  height: 24px;
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--faint);
 }
 
-.sym-outline-label {
+.sym-outline-toggle {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 5px 0 2px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
   font-family: var(--font-sans);
   font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--muted);
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+button.sym-outline-toggle:hover {
+  background: var(--paper-3);
+  border-color: var(--hairline-soft);
+  color: var(--ink);
+}
+
+.sym-outline-toggle--static {
+  padding: 0 6px 0 4px;
+}
+
+.sym-outline-chevron {
+  flex-shrink: 0;
+  color: var(--faint);
+  transition: transform 150ms var(--ease);
+}
+
+.sym-outline:not(.is-collapsed) .sym-outline-chevron {
+  transform: rotate(90deg);
 }
 
 .sym-outline-parent {
@@ -301,16 +668,18 @@ button.sym-crumb--file:hover .path-text-base {
   gap: 4px;
   flex: 0 1 auto;
   min-width: 0;
-  height: 20px;
-  padding: 0 4px;
+  max-width: 70%;
+  height: 22px;
+  padding: 0 5px;
   border: 1px solid transparent;
-  border-radius: 2px;
+  border-radius: 3px;
   background: transparent;
   color: var(--ink-2);
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 550;
   white-space: nowrap;
+  overflow: hidden;
   transition:
     background var(--speed) var(--ease),
     border-color var(--speed) var(--ease),
@@ -324,7 +693,9 @@ button.sym-crumb--file:hover .path-text-base {
 }
 
 .sym-outline-parent .path-text {
+  flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
 }
 
 .sym-outline-icon {
@@ -352,31 +723,49 @@ button.sym-crumb--file:hover .path-text-base {
 .sym-outline-count {
   flex-shrink: 0;
   margin-left: auto;
-  padding-left: 6px;
+  padding-left: 8px;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 10px;
   color: var(--faint);
+  white-space: nowrap;
+}
+
+.sym-outline:not(.is-collapsed) .sym-outline-count {
+  margin-left: 0;
+}
+
+.sym-outline-count--num {
+  margin-left: 0;
+  padding: 0 6px;
+  line-height: 1.5;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  border-radius: 10px;
 }
 
 .sym-outline-chips {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 3px 4px;
+  gap: 4px;
   min-width: 0;
-  max-height: 74px;
-  overflow-y: auto;
-  padding-right: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 1px 2px 3px 0;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
 }
 
 .outline-chip {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 4px;
   min-width: 0;
   max-width: 200px;
   height: 22px;
-  padding: 0 6px 0 3px;
+  padding: 0 7px 0 3px;
   border: 1px solid var(--hairline-soft);
   border-radius: 3px;
   background: var(--paper-inset);
@@ -417,6 +806,7 @@ button.sym-crumb--file:hover .path-text-base {
 }
 
 .sym-outline-more {
+  flex-shrink: 0;
   padding: 0 4px;
   font-family: var(--font-mono);
   font-size: 10px;
@@ -424,8 +814,8 @@ button.sym-crumb--file:hover .path-text-base {
   white-space: nowrap;
 }
 
-.sym-members--class {
-  max-height: 190px;
+.sym-members--class .sym-members-list {
+  max-height: 150px;
 }
 
 .member-name,
