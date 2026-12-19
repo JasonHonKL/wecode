@@ -288,3 +288,49 @@ html[data-reduce-motion="true"] *::after {
 html[data-reduce-motion="true"] .spin {
   animation: none !important;
 }
+
+/* ==========================================================================
+   Calm mode (ADHD-friendly)
+   Quiet gradients/shadows, no hover lifts, and always-labelled navigation.
+   Motion is also disabled via data-reduce-motion (see applyUiSettings).
+   ========================================================================== */
+
+html[data-calm="true"] {
+  --shadow-pop: 0 6px 18px rgba(0, 0, 0, 0.22);
+  --shadow-card: none;
+  --shadow-float: 0 4px 12px rgba(0, 0, 0, 0.18);
+  --shadow-node: none;
+}
+
+html[data-calm="true"] .workspace,
+html[data-calm="true"] .main-area,
+html[data-calm="true"] .sidebar,
+html[data-calm="true"] .inspector,
+html[data-calm="true"] .topbar,
+html[data-calm="true"] .overview,
+html[data-calm="true"] .graph-view,
+html[data-calm="true"] .map-view,
+html[data-calm="true"] .flow-view,
+html[data-calm="true"] .symbol-view,
+html[data-calm="true"] .entries-view,
+html[data-calm="true"] .review-view,
+html[data-calm="true"] .rules-view,
+html[data-calm="true"] .learn-view,
+html[data-calm="true"] .agents-view {
+  background-image: none !important;
+}
+
+html[data-calm="true"] .topbar .view-tab {
+  width: auto;
+  padding: 0 7px;
+  gap: 4px;
+}
+
+html[data-calm="true"] .topbar .view-tab > span {
+  display: inline;
+}
+
+html[data-calm="true"] .tac-sector:hover,
+html[data-calm="true"] .review-return-pill:hover {
+  transform: none;
+}

@@ -42,6 +42,9 @@ pub struct UiSettings {
     pub text_size: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reduce_motion: Option<bool>,
+    /// ADHD-friendly calm mode: quieter surfaces, reduced motion, fewer panels on open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calm_mode: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_view: Option<String>,
     /// "dark" | "light" | "system"; stored as given, None = unset/default.
@@ -103,6 +106,21 @@ mod tests {
         // UiSettings::default() serializes without a theme key.
         assert!(UiSettings::default().theme.is_none());
         assert!(!serde_json::to_value(UiSettings::default()).unwrap().as_object().unwrap().contains_key("theme"));
+    }
+
+    #[test]
+    fn settings_ui_calm_mode_roundtrip() {
+        let s: Settings = serde_json::from_str(r#"{"ui":{"calmMode":true}}"#).unwrap();
+        assert_eq!(s.ui.calm_mode, Some(true));
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["ui"]["calmMode"], true);
+        let back: Settings = serde_json::from_value(v).unwrap();
+        assert_eq!(back.ui.calm_mode, Some(true));
+        assert!(!serde_json::to_value(UiSettings::default())
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("calmMode"));
     }
 
     #[test]

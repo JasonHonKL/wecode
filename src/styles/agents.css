@@ -1610,6 +1610,17 @@
     display: none;
   }
 
+  /* Keep the active tab's name visible so icon-only navigation never loses "where am I". */
+  .topbar .view-tab.is-active {
+    width: auto;
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  .topbar .view-tab.is-active > span {
+    display: inline;
+  }
+
   .topbar .view-tab svg {
     width: 15px;
     height: 15px;

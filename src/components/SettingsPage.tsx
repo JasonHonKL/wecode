@@ -125,6 +125,7 @@ export function SettingsPage({
     ? (ui.defaultView as DefaultViewSetting)
     : "graph";
   const reduceMotion = Boolean(ui.reduceMotion);
+  const calmMode = Boolean(ui.calmMode);
   const theme: ThemeSetting = ui.theme === "light" || ui.theme === "system" ? ui.theme : "dark";
 
   const pendingAgents = agentsLoading && agents.length === 0;
@@ -524,6 +525,30 @@ export function SettingsPage({
                   </button>
                 </div>
                 {renderUiError("reduceMotion", t("reduce motion"))}
+              </div>
+
+              <div className="settings-row-block">
+                <div className="settings-row">
+                  <div className="settings-row-text">
+                    <span className="settings-row-label" id="settings-calm-mode-label">
+                      {t("Calm mode (ADHD-friendly)")}
+                    </span>
+                    <span className="settings-row-help">
+                      {t("Quieter surfaces, less motion, fewer panels on open, and always-visible tab names.")}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={calmMode}
+                    aria-labelledby="settings-calm-mode-label"
+                    className={`settings-switch${calmMode ? " is-on" : ""}`}
+                    onClick={() => void saveUi("calmMode", { calmMode: !calmMode })}
+                  >
+                    <span className="settings-switch-knob" aria-hidden="true" />
+                  </button>
+                </div>
+                {renderUiError("calmMode", t("calm mode"))}
               </div>
 
               <div className="settings-row-block">

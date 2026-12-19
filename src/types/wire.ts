@@ -304,6 +304,8 @@ export interface UiSettings {
   textSize?: TextSizeSetting;
   /** Disable non-essential animations/transitions. */
   reduceMotion?: boolean;
+  /** ADHD-friendly calm mode: quieter surfaces, reduced motion, fewer panels on open, clear tab labels. */
+  calmMode?: boolean;
   /** View opened when entering a project workspace. */
   defaultView?: DefaultViewSetting;
   /** Color theme: dark (default), light, or follow the OS. */

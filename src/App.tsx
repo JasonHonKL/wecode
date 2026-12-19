@@ -208,6 +208,13 @@ function AppRoot() {
     void refreshOpenPrs();
   }, [project?.root, projectEpoch]);
 
+  // Calm mode starts each project with fewer panels; the user can still reopen Agents & PR manually.
+  const calmMode = Boolean(settings.ui?.calmMode);
+  useEffect(() => {
+    if (!calmMode || !project?.root) return;
+    toggleWatchPanel(false);
+  }, [calmMode, project?.root, projectEpoch]);
+
   // Reset navigation state when the open project changes.
   const prevRootRef = useRef<string | null>(null);
   const prevEpochRef = useRef(projectEpoch);
