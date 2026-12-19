@@ -1597,3 +1597,435 @@
   min-height: 0;
   width: 100%;
 }
+
+/* ==========================================================================
+   ADHD-Friendly Concise Map & Agent Worktree Styles
+   ========================================================================== */
+
+.tac-folder-icon {
+  color: var(--teal);
+  flex-shrink: 0;
+}
+
+.tac-quiet-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.tac-file-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.tac-file-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 3px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+}
+
+.tac-file-group.is-contested {
+  border-color: rgba(207, 167, 108, 0.55);
+  background: rgba(207, 167, 108, 0.06);
+}
+
+.tac-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tac-file-title {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-file-owners {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.tac-file-fns {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tac-fn-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+/* ---------- Right Panel Concise Controls ---------- */
+
+.aw-top-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.aw-agent-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.aw-agent-row-compact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+  text-align: left;
+  transition: background var(--speed) var(--ease), border-color var(--speed) var(--ease);
+}
+
+.aw-agent-row-compact:hover {
+  background: var(--paper-4);
+}
+
+.aw-agent-row-compact.is-selected {
+  background: var(--paper-inset);
+  border-color: var(--accent-line);
+}
+
+.aw-agent-row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-agent-row-title strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.aw-agent-row-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  flex-shrink: 0;
+}
+
+.aw-subagent-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 18px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--hairline-soft);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  font-size: 11px;
+  text-align: left;
+}
+
+.aw-subagent-pill:hover {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.aw-sub-status {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.aw-cli-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: var(--paper-3);
+  color: var(--muted);
+}
+
+/* ---------- Prompt Card & Worktree Sync Box ---------- */
+
+.aw-prompt-card {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border-left: 2px solid var(--accent-line);
+  background: var(--paper-inset);
+}
+
+.aw-prompt-label {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 3px;
+}
+
+.aw-prompt-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.aw-worktree-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+}
+
+.aw-wt-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.aw-wt-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.aw-wt-meta code {
+  font-size: 10.5px;
+  color: var(--teal);
+}
+
+.aw-wt-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aw-wt-actions .btn {
+  flex: 1;
+}
+
+.aw-wt-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--green);
+}
+
+.aw-pr-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+
+/* ---------- Sub-agents section & compact fn ops ---------- */
+
+.aw-subs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 11px;
+}
+
+.aw-sub-card {
+  padding: 6px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--hairline-soft);
+  background: var(--paper-inset);
+  font-size: 11.5px;
+}
+
+.aw-sub-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+
+.aw-sub-card-top .pill {
+  margin-left: auto;
+}
+
+.aw-sub-prompt {
+  margin-top: 3px;
+  padding-left: 18px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.aw-sub-owner-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--purple);
+}
+
+.aw-fn-op-compact {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 3px 0;
+  font-size: 11px;
+}
+
+.aw-fn-op-compact .aw-fn-name {
+  flex: 0 1 auto;
+}
+
+.aw-fn-why {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ---------- New Agent Composer & Predicted Paths ---------- */
+
+.aw-create-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.aw-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.aw-textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.aw-textarea:focus {
+  border-color: var(--accent-line);
+}
+
+.aw-predicted-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-2);
+}
+
+.aw-predicted-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.aw-predicted-empty {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.aw-predicted-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.aw-predicted-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 4px 5px;
+  border-radius: 3px;
+  background: var(--paper-inset);
+  cursor: pointer;
+}
+
+.aw-predicted-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.aw-predicted-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.aw-pred-warn {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--amber-dim);
+  color: var(--amber);
+}
+
+.aw-predicted-syms {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+  margin-top: 1px;
+}
+
+.aw-wt-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.aw-wt-preview code {
+  color: var(--teal);
+  font-size: 10.5px;
+}

@@ -35,6 +35,7 @@ import type {
   NodeKind,
   NodeRef,
   PathResult,
+  PredictedPath,
   ProjectInfo,
   SearchHit,
   Settings,
@@ -43,6 +44,9 @@ import type {
   ThreadDetail,
   ThreadInfo,
   ThreadMessage,
+  WorktreeChangedFile,
+  WorktreeInfo,
+  WorktreeSyncResult,
 } from "../types/wire";
 
 /* -------------------------------------------------------------------------- */
@@ -876,6 +880,40 @@ export function installMockBackend(): void {
   const annotations = new Map<string, AnnotationRecord>();
   const threads = new Map<string, { info: ThreadInfo; messages: ThreadMessage[] }>();
   const cancelled = new Set<string>();
+  const mockWorktrees: WorktreeInfo[] = [
+    {
+      path: "/Users/demo/acme-web",
+      relativePath: ".",
+      branch: "main",
+      head: "f671df9",
+      isMain: true,
+      dirtyFiles: 0,
+    },
+    {
+      path: "/Users/demo/acme-web/.worktrees/graph-cache",
+      relativePath: ".worktrees/graph-cache",
+      branch: "agent/graph-cache",
+      head: "8a12c3d",
+      isMain: false,
+      dirtyFiles: 4,
+    },
+    {
+      path: "/Users/demo/acme-web/.worktrees/cli-stream",
+      relativePath: ".worktrees/cli-stream",
+      branch: "agent/cli-stream",
+      head: "9b44e1a",
+      isMain: false,
+      dirtyFiles: 3,
+    },
+    {
+      path: "/Users/demo/acme-web/.worktrees/ui-overlay",
+      relativePath: ".worktrees/ui-overlay",
+      branch: "agent/ui-overlay",
+      head: "c730f2b",
+      isMain: false,
+      dirtyFiles: 4,
+    },
+  ];
   const MODELS: Record<string, string | null> = { claude: "claude-sonnet-4-5", codex: "gpt-5-codex", opencode: null };
 
   const agents: AgentInfo[] = noAgents
@@ -1950,6 +1988,109 @@ export function installMockBackend(): void {
           if (!threads.has(id)) throw new Error(`Thread not found: ${id}`);
           threads.delete(id);
           return null;
+        }
+        case "list_worktrees":
+          return mockWorktrees;
+        case "create_agent_worktree": {
+          const slug = String(args.slug ?? "agent-task")
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, "-")
+            .replace(/^-|-$/g, "") || "agent-task";
+          const branch = String(args.branch ?? `agent/${slug}`);
+          const rel = `.worktrees/${slug}`;
+          const info: WorktreeInfo = {
+            path: `${project?.root ?? "/Users/demo/acme-web"}/${rel}`,
+            relativePath: rel,
+            branch,
+            head: hashId(`${slug}:${Date.now()}`).slice(0, 7),
+            isMain: false,
+            dirtyFiles: 0,
+          };
+          mockWorktrees.push(info);
+          return info;
+        }
+        case "get_worktree_diff": {
+          const list: WorktreeChangedFile[] = [];
+          return list;
+        }
+        case "commit_and_push_worktree": {
+          await sleep(320);
+          const wtPath = String(args.worktreePath ?? "");
+          const push = Boolean(args.push);
+          const createPr = Boolean(args.createPr);
+          const wt = mockWorktrees.find((w) => w.relativePath === wtPath || w.path === wtPath);
+          const branch = wt?.branch ?? "agent/feature";
+          if (wt) wt.dirtyFiles = 0;
+          const commitHash = hashId(`${wtPath}:${Date.now()}`).slice(0, 7);
+          return {
+            committed: true,
+            commitHash,
+            pushed: push,
+            branch,
+            prUrl: createPr ? `https://github.com/JasonHonKL/wecode/pull/new/${branch}` : null,
+            summary: createPr
+              ? `Committed (${commitHash}), pushed ${branch}, and opened PR.`
+              : push
+                ? `Committed (${commitHash}) & pushed ${branch} from ${wtPath}.`
+                : `Committed (${commitHash}) in worktree ${wtPath}.`,
+          } satisfies WorktreeSyncResult;
+        }
+        case "predict_prompt_paths": {
+          const prompt = String(args.prompt ?? "").toLowerCase();
+          const limit = Number(args.limit ?? 5);
+          const stop = new Set([
+            "the", "and", "for", "with", "that", "this", "from", "into", "when", "make",
+            "add", "update", "fix", "modify", "change", "create", "new", "file", "function",
+            "please", "help", "should", "need", "want", "agent", "work",
+          ]);
+          const tokens = Array.from(
+            new Set(
+              prompt
+                .split(/[^a-z0-9_/]+/)
+                .filter((t) => t.length >= 3 && !stop.has(t)),
+            ),
+          );
+          const byFile = new Map<string, { score: number; symbols: string[]; reason: string }>();
+          for (const tok of tokens) {
+            for (const hit of search(tok, 10)) {
+              const cur = byFile.get(hit.node.filePath) ?? {
+                score: 0,
+                symbols: [],
+                reason: `Matches "${tok}" in code graph`,
+              };
+              cur.score += hit.score;
+              if (
+                hit.node.kind !== "file" &&
+                !cur.symbols.includes(hit.node.name) &&
+                cur.symbols.length < 3
+              ) {
+                cur.symbols.push(hit.node.name);
+              }
+              byFile.set(hit.node.filePath, cur);
+            }
+          }
+          // Sensible fallback suggestions if prompt uses high-level concepts
+          if (byFile.size === 0 && prompt.trim().length > 2) {
+            byFile.set("src/core/config.ts", {
+              score: 3,
+              symbols: ["loadSettings", "saveSettings"],
+              reason: "Core configuration & persistence boundary",
+            });
+            byFile.set("src/lib/ipc.ts", {
+              score: 2.5,
+              symbols: ["callBackend"],
+              reason: "Shared backend IPC bridge",
+            });
+          }
+          return Array.from(byFile.entries())
+            .sort((a, b) => b[1].score - a[1].score)
+            .slice(0, Math.max(1, limit))
+            .map(([path, v]): PredictedPath => ({
+              path,
+              reason: v.reason,
+              symbols: v.symbols,
+              confidence: v.score >= 3 ? "high" : "medium",
+            }));
         }
         case "plugin:dialog|open":
           return "/Users/demo/acme-web";

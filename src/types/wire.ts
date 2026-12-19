@@ -360,3 +360,39 @@ export interface EntryPath {
   rootKind: EntryRootKind;
   path: PathResult;
 }
+
+// ---------------------------------------------------------------------------
+// Multi-Agent Worktrees & Graph Path Prediction
+// ---------------------------------------------------------------------------
+
+export interface WorktreeInfo {
+  path: string;
+  relativePath: string;
+  branch: string;
+  head: string;
+  isMain: boolean;
+  dirtyFiles: number;
+}
+
+export interface WorktreeChangedFile {
+  path: string;
+  status: "added" | "modified" | "deleted";
+  additions: number;
+  deletions: number;
+}
+
+export interface WorktreeSyncResult {
+  committed: boolean;
+  commitHash?: string | null;
+  pushed: boolean;
+  branch: string;
+  prUrl?: string | null;
+  summary: string;
+}
+
+export interface PredictedPath {
+  path: string;
+  reason: string;
+  symbols: string[];
+  confidence: "high" | "medium";
+}

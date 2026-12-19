@@ -1,18 +1,16 @@
 import { useSyncExternalStore } from "react";
+import { commitAndPushWorktree, createAgentWorktree } from "./ipc";
 
 export type ChangeStatus = "added" | "modified" | "deleted";
 export type SymbolOpType = "add" | "modify" | "delete";
-export type AgentRunState = "working" | "ready_for_pr" | "reviewing" | "idle";
+export type AgentRunState = "working" | "ready_for_pr" | "pushed" | "pr_open";
 export type ReviewRiskLevel = "high" | "medium" | "low";
 
 export interface SymbolOperation {
   op: SymbolOpType;
   kind: "function" | "method" | "class" | "interface";
-  /** Exact symbol name, e.g. "computeLayers", "AgentRunner.spawnCli", "subscribeAgentPaths". */
   name: string;
-  /** Planned or updated signature shown when enlarged. */
   signature: string;
-  /** Exact what & why for this specific function/class. */
   summary: string;
 }
 
@@ -24,28 +22,43 @@ export interface PathModification {
   operations: SymbolOperation[];
   additions: number;
   deletions: number;
+  /** Optional sub-agent label if this file is delegated to a sub-agent */
+  subAgentName?: string;
+}
+
+export interface SubAgentRun {
+  id: string;
+  name: string;
+  prompt: string;
+  state: "working" | "done";
+  paths: string[];
 }
 
 export interface WorkspaceAgentRun {
   id: string;
-  /** Short military/tactical unit callsign shown on the overview map (e.g. "UNIT ALPHA"). */
-  callsign: string;
+  /** Friendly short tag shown on map & tree, e.g. "Agent 1" */
+  shortLabel: string;
   name: string;
   cli: "claude" | "codex" | "opencode";
   model: string;
   color: string;
+  /** Exact user prompt given to spawn this agent */
+  prompt: string;
   branch: string;
   worktree: string;
   state: AgentRunState;
   prTitle: string;
-  mission: string;
+  lastCommitHash?: string | null;
+  prUrl?: string | null;
+  syncMessage?: string | null;
   updatedAt: string;
+  subAgents: SubAgentRun[];
   paths: PathModification[];
 }
 
 export interface PrReviewSection {
   id: string;
-  callsign: string;
+  shortLabel: string;
   title: string;
   rationale: string;
   risk: ReviewRiskLevel;
@@ -74,7 +87,7 @@ export type WatchOverlayMode = "agents" | "review";
 export interface PathBadgeInfo {
   agentColors: string[];
   agentNames: string[];
-  callsigns: string[];
+  shortLabels: string[];
   hasConflict: boolean;
   reviewRisk: ReviewRiskLevel | null;
   isFocused: boolean;
@@ -83,10 +96,10 @@ export interface PathBadgeInfo {
 interface AgentWorkspaceState {
   panelOpen: boolean;
   mode: WatchOverlayMode;
-  /** null = show ALL units across the theatre map simultaneously; string = spotlight one unit while keeping full map visible */
+  /** null = show all agents on the Project Map; string = spotlight one agent */
   selectedAgentId: string | null;
   selectedReviewSectionId: string | null;
-  /** Sector folder path currently enlarged (e.g. "src/core", "src/lib"), or null for Full Theatre Overview Map */
+  /** Folder path currently zoomed in (e.g. "src/core"), or null for full Project Map */
   enlargedSectorPath: string | null;
   agents: WorkspaceAgentRun[];
   prReview: PrReviewSession;
@@ -95,46 +108,48 @@ interface AgentWorkspaceState {
 
 const INITIAL_AGENTS: WorkspaceAgentRun[] = [
   {
-    id: "agent-graph-perf",
-    callsign: "ALPHA",
-    name: "Claude · Graph Engine",
+    id: "agent-1",
+    shortLabel: "Agent 1",
+    name: "Graph Cache",
     cli: "claude",
     model: "claude-sonnet-4-5",
     color: "#d48b96",
-    branch: "feat/incremental-graph-layers",
-    worktree: ".worktrees/graph-layers",
+    prompt:
+      "Speed up graph layer calculation when a single file changes so we don't recompute the whole repo, and spin up a sub-agent to add regression tests.",
+    branch: "agent/graph-cache",
+    worktree: ".worktrees/graph-cache",
     state: "working",
-    prTitle: "perf(core): incremental layer layout & dirty subgraph diff",
-    mission:
-      "Avoid full graph recomputation on single-file edits and expose dirty symbol blast-radius calculation.",
+    prTitle: "perf(core): incremental graph layer cache & dirty subgraph diff",
     updatedAt: "12s ago",
+    subAgents: [
+      {
+        id: "sub-1a",
+        name: "Test Writer",
+        prompt: "Add 2-hop incremental layer invalidation tests in tests/graph.test.ts",
+        state: "done",
+        paths: ["tests/graph.test.ts"],
+      },
+    ],
     paths: [
       {
         path: "src/core/graph.ts",
         status: "modified",
-        purpose: "Cache topological layer depths and add incremental dirty-edge invalidation.",
-        symbols: ["computeLayers", "GraphIndex.addEdge", "invalidateSubgraph"],
+        purpose: "Skip unchanged layers during incremental updates.",
+        symbols: ["computeLayers", "GraphIndex.build", "invalidateSubgraph"],
         operations: [
           {
             op: "modify",
             kind: "function",
             name: "computeLayers",
-            signature: "computeLayers(edges: Array<[string, string]>, dirtyIds?: Set<string>): Map<string, number>",
-            summary: "Accepts optional dirtyIds set to skip recomputing unchanged upstream layers.",
-          },
-          {
-            op: "modify",
-            kind: "method",
-            name: "GraphIndex.build",
-            signature: "GraphIndex.build(): Promise<void>",
-            summary: "Populates layer memo cache right after symbol extraction.",
+            signature: "computeLayers(edges, dirtyIds?): Map<string, number>",
+            summary: "Skips clean upstream layers when dirtyIds is provided.",
           },
           {
             op: "add",
             kind: "function",
             name: "invalidateSubgraph",
-            signature: "export function invalidateSubgraph(index: GraphIndex, changedPath: string): string[]",
-            summary: "NEW function: returns only symbol IDs within 2 hops of an edited file.",
+            signature: "invalidateSubgraph(index: GraphIndex, changedPath: string): string[]",
+            summary: "Finds symbols within 2 hops of an edited file.",
           },
         ],
         additions: 48,
@@ -143,63 +158,33 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
       {
         path: "src/core/index.ts",
         status: "modified",
-        purpose: "Wire selective cache warm-up after incremental index completes.",
-        symbols: ["rebuildIndex", "warmCache"],
+        purpose: "Refresh only affected symbols after rebuild.",
+        symbols: ["warmCache"],
         operations: [
           {
             op: "modify",
             kind: "function",
             name: "warmCache",
             signature: "warmCache(index: GraphIndex, root: string): void",
-            summary: "Calls invalidateSubgraph instead of flushing the entire project cache.",
+            summary: "Calls invalidateSubgraph instead of clearing the whole cache.",
           },
         ],
         additions: 22,
         deletions: 6,
       },
       {
-        path: "src/features/pr/conflict/coordinator.ts",
-        status: "added",
-        purpose: "New coordinator module computing cross-agent symbol collisions.",
-        symbols: ["DirtySubgraph", "computeDirtySubgraph"],
-        operations: [
-          {
-            op: "add",
-            kind: "interface",
-            name: "DirtySubgraph",
-            signature: "export interface DirtySubgraph { paths: string[]; impactedSymbols: number }",
-            summary: "NEW interface: typed blast-radius payload for each agent worktree.",
-          },
-          {
-            op: "add",
-            kind: "function",
-            name: "computeDirtySubgraph",
-            signature: "export async function computeDirtySubgraph(modifiedPaths: string[]): Promise<DirtySubgraph>",
-            summary: "NEW function: intersects modified paths across active agents to warn before merge conflicts.",
-          },
-        ],
-        additions: 64,
-        deletions: 0,
-      },
-      {
         path: "tests/graph.test.ts",
         status: "modified",
-        purpose: "Verify incremental layer memoization matches full rebuild.",
+        purpose: "Regression test for incremental layer updates.",
+        subAgentName: "Sub-agent · Test Writer",
         symbols: ["runGraphTests", "testIncrementalInvalidation"],
         operations: [
-          {
-            op: "modify",
-            kind: "function",
-            name: "runGraphTests",
-            signature: "runGraphTests(): Promise<void>",
-            summary: "Invokes new incremental invalidation test suite.",
-          },
           {
             op: "add",
             kind: "function",
             name: "testIncrementalInvalidation",
-            signature: "export async function testIncrementalInvalidation(): Promise<void>",
-            summary: "NEW test function: asserts 2-hop dirty subgraph accuracy.",
+            signature: "testIncrementalInvalidation(): Promise<void>",
+            summary: "Verifies 2-hop dirty subgraph matches full rebuild.",
           },
         ],
         additions: 31,
@@ -208,39 +193,40 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
     ],
   },
   {
-    id: "agent-cli-stream",
-    callsign: "BRAVO",
-    name: "Codex · CLI & IPC Stream",
+    id: "agent-2",
+    shortLabel: "Agent 2",
+    name: "CLI Stream",
     cli: "codex",
     model: "gpt-5-codex",
     color: "#78afa7",
-    branch: "feat/structured-path-intents",
-    worktree: ".worktrees/path-intents",
+    prompt:
+      "Have local Claude & Codex CLIs announce which files and functions they plan to edit over IPC before writing.",
+    branch: "agent/cli-stream",
+    worktree: ".worktrees/cli-stream",
     state: "ready_for_pr",
-    prTitle: "feat(agents): emit pre-edit function intents from local CLIs",
-    mission:
-      "Have Claude/Codex CLIs declare target files & exact functions (+ADD / ~MOD / -DEL) over IPC before editing.",
+    prTitle: "feat(agents): stream planned file & function edits over IPC",
     updatedAt: "2m ago",
+    subAgents: [],
     paths: [
       {
         path: "src/core/agents/runner.ts",
         status: "modified",
-        purpose: "Parse pre-flight symbol operation manifests from CLI JSON stream.",
+        purpose: "Parse planned function edits from agent CLI output.",
         symbols: ["AgentRunner.spawnCli", "parseSymbolIntent"],
         operations: [
           {
             op: "modify",
             kind: "method",
             name: "AgentRunner.spawnCli",
-            signature: "spawnCli(mode: string, id: string, count: number): Promise<string>",
-            summary: "Intercepts NDJSON intent frames and forwards planned function ops to UI.",
+            signature: "spawnCli(mode, id, count): Promise<string>",
+            summary: "Forwards planned function edits to the UI.",
           },
           {
             op: "add",
             kind: "function",
             name: "parseSymbolIntent",
-            signature: "export function parseSymbolIntent(line: string): SymbolOperation | null",
-            summary: "NEW function: validates +ADD / ~MOD / -DEL function declarations from agent stdout.",
+            signature: "parseSymbolIntent(line: string): SymbolOperation | null",
+            summary: "Parses +Add / ~Edit / -Delete function plans from stdout.",
           },
         ],
         additions: 57,
@@ -249,7 +235,7 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
       {
         path: "src/core/agents/adapters.ts",
         status: "modified",
-        purpose: "Enable structured plan-first flags on Claude Code & Codex CLI adapters.",
+        purpose: "Pass plan-output flags to Claude and Codex CLIs.",
         symbols: ["claudeAdapter", "codexAdapter"],
         operations: [
           {
@@ -257,14 +243,7 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
             kind: "function",
             name: "claudeAdapter",
             signature: "claudeAdapter(id: string): string",
-            summary: "Appends --declare-symbol-ops flag to headless invocation.",
-          },
-          {
-            op: "modify",
-            kind: "function",
-            name: "codexAdapter",
-            signature: "codexAdapter(id: string): string",
-            summary: "Enables JSON plan header in read/write worktree sandbox.",
+            summary: "Adds structured plan output flag.",
           },
         ],
         additions: 19,
@@ -273,22 +252,22 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
       {
         path: "src/lib/ipc.ts",
         status: "modified",
-        purpose: "Add typed IPC subscription channel for live agent symbol operations.",
-        symbols: ["callBackend", "subscribeAgentOps"],
+        purpose: "Add IPC listener for live agent file plans.",
+        symbols: ["subscribeAgentOps", "callBackend"],
         operations: [
           {
             op: "add",
             kind: "function",
             name: "subscribeAgentOps",
-            signature: "export function subscribeAgentOps(cb: (op: SymbolOperation) => void): Promise<() => void>",
-            summary: "NEW function: subscribes frontend Command Map to real-time agent symbol plans.",
+            signature: "subscribeAgentOps(cb): Promise<() => void>",
+            summary: "Subscribes the Project Map to live agent plans.",
           },
           {
             op: "modify",
             kind: "function",
             name: "callBackend",
             signature: "callBackend(command: string, payload: string): Promise<string>",
-            summary: "Adds correlation ID header for multi-agent worktree requests.",
+            summary: "Attaches worktree ID to IPC calls.",
           },
         ],
         additions: 29,
@@ -297,87 +276,79 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
     ],
   },
   {
-    id: "agent-ui-inspector",
-    callsign: "CHARLIE",
-    name: "Claude · UI Command Radar",
+    id: "agent-3",
+    shortLabel: "Agent 3",
+    name: "UI Map Overlay",
     cli: "claude",
     model: "claude-opus-4-5",
     color: "#cfa76c",
-    branch: "feat/tactical-map-overlay",
-    worktree: ".worktrees/tactical-map",
+    prompt:
+      "Highlight each agent's active files on the Project Map, remove the old refocusSelection helper, and warn when two agents edit the same file.",
+    branch: "agent/ui-overlay",
+    worktree: ".worktrees/ui-overlay",
     state: "working",
-    prTitle: "feat(ui): tactical overview map & contested sector alerts",
-    mission:
-      "Render active agent deployments across the whole-repo map and wire click-to-enlarge function blueprints.",
+    prTitle: "feat(ui): live agent badges on Project Map & conflict warning",
     updatedAt: "just now",
+    subAgents: [
+      {
+        id: "sub-3a",
+        name: "PR Checklist",
+        prompt: "Build path review sign-off helper under features/pr/review",
+        state: "working",
+        paths: ["src/features/pr/review/checklist/pathWatcher.ts"],
+      },
+    ],
     paths: [
       {
         path: "src/ui/GraphView.tsx",
         status: "modified",
-        purpose: "Add zoom-in sector blueprint and function-level diff badges.",
-        symbols: ["GraphView", "focusNode", "renderSectorBlueprint"],
+        purpose: "Add folder zoom-in view and clean up old selection helper.",
+        symbols: ["GraphView", "renderSectorBlueprint", "refocusSelection"],
         operations: [
           {
             op: "modify",
             kind: "function",
             name: "GraphView",
-            signature: "GraphView(root: HTMLElement, graph: unknown): void",
-            summary: "Renders tactical unit callsigns and +ADD / ~MOD badges on graph nodes.",
+            signature: "GraphView(root, graph): void",
+            summary: "Shows agent tags on modified nodes.",
           },
           {
             op: "add",
             kind: "function",
             name: "renderSectorBlueprint",
-            signature: "export function renderSectorBlueprint(sectorPath: string): void",
-            summary: "NEW function: enlarges a single module territory to inspect every function inside.",
+            signature: "renderSectorBlueprint(folderPath: string): void",
+            summary: "Zooms into a folder to show added/edited functions.",
           },
           {
             op: "delete",
             kind: "function",
             name: "refocusSelection",
-            signature: "refocusSelection(state: unknown, id: string): void",
-            summary: "REMOVE deprecated helper replaced by direct sector zoom controller.",
+            signature: "refocusSelection(state, id): void",
+            summary: "Removes unused legacy selection helper.",
           },
         ],
         additions: 41,
         deletions: 18,
       },
       {
-        path: "src/ui/Inspector.tsx",
-        status: "modified",
-        purpose: "Display per-function operation breakdown in right-hand Command Roster.",
-        symbols: ["renderInspector"],
-        operations: [
-          {
-            op: "modify",
-            kind: "function",
-            name: "renderInspector",
-            signature: "renderInspector(root: HTMLElement, graph: unknown): void",
-            summary: "Mounts unit roster cards and contested-file collision warnings.",
-          },
-        ],
-        additions: 73,
-        deletions: 12,
-      },
-      {
         path: "src/lib/ipc.ts",
         status: "modified",
-        purpose: "Bind UI cancel handler to worktree stream (CONTESTED with UNIT BRAVO!).",
+        purpose: "Cancel requests per worktree (overlaps with Agent 2!).",
         symbols: ["cancelRequest", "callBackend"],
         operations: [
           {
             op: "modify",
             kind: "function",
             name: "cancelRequest",
-            signature: "cancelRequest(requestId: string, worktreeId?: string): Promise<void>",
-            summary: "Passes worktreeId so cancelling one agent does not kill sibling agents.",
+            signature: "cancelRequest(requestId: string, worktree?: string): Promise<void>",
+            summary: "Cancels one agent without stopping other worktrees.",
           },
           {
             op: "modify",
             kind: "function",
             name: "callBackend",
             signature: "callBackend(command: string, payload: string): Promise<string>",
-            summary: "⚠ OVERLAP WITH BRAVO: also modifies callBackend signature for UI timeout.",
+            summary: "Conflict with Agent 2: also edits callBackend() signature.",
           },
         ],
         additions: 18,
@@ -386,22 +357,16 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
       {
         path: "src/features/pr/review/checklist/pathWatcher.ts",
         status: "added",
-        purpose: "Track reviewed functions & risk score on the PR Tactical Map.",
+        purpose: "Save PR review checkmarks per file.",
+        subAgentName: "Sub-agent · PR Checklist",
         symbols: ["watchReviewPaths", "scorePathRisk"],
         operations: [
           {
             op: "add",
             kind: "function",
             name: "watchReviewPaths",
-            signature: "export async function watchReviewPaths(prNumber: number, paths: string[]): Promise<number>",
-            summary: "NEW function: tracks per-sector sign-off status across PR commits.",
-          },
-          {
-            op: "add",
-            kind: "function",
-            name: "scorePathRisk",
-            signature: "export function scorePathRisk(dependents: number): string",
-            summary: "NEW function: classifies sectors into HIGH / MEDIUM / LOW blast radius.",
+            signature: "watchReviewPaths(prNumber, paths): Promise<number>",
+            summary: "Tracks reviewed files for a PR.",
           },
         ],
         additions: 86,
@@ -414,26 +379,26 @@ const INITIAL_AGENTS: WorkspaceAgentRun[] = [
 const INITIAL_PR_REVIEW: PrReviewSession = {
   id: "pr-142",
   number: 142,
-  title: "feat: parallel worktree agent coordinator & tactical PR map",
+  title: "Multi-agent worktree coordinator & PR path review",
   author: "JasonHonKL",
   baseBranch: "main",
-  headBranch: "feat/multi-agent-pr-orchestrator",
+  headBranch: "feat/multi-agent-worktrees",
   summary:
-    "Coordinates parallel coding agents across isolated git worktrees and maps every added, modified, or removed function onto the repository's sector architecture.",
+    "Groups PR changes by architecture impact so you review critical shared files first.",
   sections: [
     {
-      id: "rev-ipc-boundary",
-      callsign: "ZONE-1",
-      title: "Zone 1 · Core IPC & CLI Runner Boundary",
-      rationale: "High blast-radius contract changes shared between Rust backend, CLI runners, and UI.",
+      id: "rev-ipc",
+      shortLabel: "Step 1",
+      title: "1. Shared IPC & Agent Runner",
+      rationale: "Core bridge between Rust git worktrees and UI — review first.",
       risk: "high",
-      reviewerAgent: "Codex Reviewer",
+      reviewerAgent: "Codex",
       paths: [
         {
           path: "src/lib/ipc.ts",
           status: "modified",
-          purpose: "Multiplexed IPC channel for real-time agent symbol operations.",
-          reviewNote: "Verify cancelRequest(requestId, worktreeId) unsubscribes active listeners cleanly.",
+          purpose: "Adds worktree & live agent plan IPC calls.",
+          reviewNote: "Check that cancelRequest only stops the targeted worktree.",
           symbols: ["subscribeAgentOps", "callBackend", "cancelRequest"],
           operations: [
             {
@@ -441,21 +406,14 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
               kind: "function",
               name: "subscribeAgentOps",
               signature: "subscribeAgentOps(cb): Promise<() => void>",
-              summary: "Adds live event listener for pre-flight symbol plans.",
+              summary: "Subscribes UI to live agent edits.",
             },
             {
               op: "modify",
               kind: "function",
               name: "callBackend",
-              signature: "callBackend(command: string, payload: string): Promise<string>",
-              summary: "Adds worktree correlation metadata & timeout guard.",
-            },
-            {
-              op: "modify",
-              kind: "function",
-              name: "cancelRequest",
-              signature: "cancelRequest(requestId: string, worktreeId?: string): Promise<void>",
-              summary: "Scopes cancellation to a single agent worktree.",
+              signature: "callBackend(command, payload): Promise<string>",
+              summary: "Adds worktree header.",
             },
           ],
           additions: 47,
@@ -465,8 +423,8 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
         {
           path: "src/core/agents/runner.ts",
           status: "modified",
-          purpose: "Parses symbol intent frames from headless CLI stdout.",
-          reviewNote: "Check that malformed CLI stdout lines fall back gracefully without crashing stream.",
+          purpose: "Runs each agent inside its own .worktrees/ directory.",
+          reviewNote: "Verify worktree path cannot escape project root.",
           symbols: ["AgentRunner.spawnCli", "parseSymbolIntent"],
           operations: [
             {
@@ -474,14 +432,7 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
               kind: "method",
               name: "AgentRunner.spawnCli",
               signature: "spawnCli(mode, id, count): Promise<string>",
-              summary: "Streams symbol intent declarations prior to file edits.",
-            },
-            {
-              op: "add",
-              kind: "function",
-              name: "parseSymbolIntent",
-              signature: "parseSymbolIntent(line: string): SymbolOperation | null",
-              summary: "Parses +ADD / ~MOD / -DEL function manifest JSON.",
+              summary: "Streams planned function ops before editing.",
             },
           ],
           additions: 57,
@@ -491,18 +442,18 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
       ],
     },
     {
-      id: "rev-graph-impact",
-      callsign: "ZONE-2",
-      title: "Zone 2 · Graph Engine & Conflict Coordinator",
-      rationale: "Touches core topological layer ranking and dirty subgraph detection.",
+      id: "rev-graph",
+      shortLabel: "Step 2",
+      title: "2. Incremental Graph Cache",
+      rationale: "Speeds up layout refresh when files change.",
       risk: "medium",
-      reviewerAgent: "Claude Reviewer",
+      reviewerAgent: "Claude",
       paths: [
         {
           path: "src/core/graph.ts",
           status: "modified",
-          purpose: "Incremental layer memoization + 2-hop dirty symbol query.",
-          reviewNote: "Confirm cyclic module imports still terminate cleanly when dirtyIds is passed.",
+          purpose: "Caches unchanged upstream layers.",
+          reviewNote: "Verify cyclic imports still terminate cleanly.",
           symbols: ["computeLayers", "invalidateSubgraph"],
           operations: [
             {
@@ -510,76 +461,50 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
               kind: "function",
               name: "computeLayers",
               signature: "computeLayers(edges, dirtyIds?): Map<string, number>",
-              summary: "Skips clean upstream layers during incremental updates.",
+              summary: "Skips clean layers.",
             },
             {
               op: "add",
               kind: "function",
               name: "invalidateSubgraph",
               signature: "invalidateSubgraph(index, changedPath): string[]",
-              summary: "Computes 2-hop impacted symbol IDs for changed path.",
+              summary: "Returns 2-hop impacted symbols.",
             },
           ],
           additions: 48,
           deletions: 14,
           reviewed: true,
         },
-        {
-          path: "src/features/pr/conflict/coordinator.ts",
-          status: "added",
-          purpose: "Detects direct function collisions across parallel agent worktrees.",
-          reviewNote: "Clean standalone module under features/pr/conflict.",
-          symbols: ["DirtySubgraph", "computeDirtySubgraph"],
-          operations: [
-            {
-              op: "add",
-              kind: "function",
-              name: "computeDirtySubgraph",
-              signature: "computeDirtySubgraph(modifiedPaths): Promise<DirtySubgraph>",
-              summary: "Flags contested functions & 1-hop caller overlaps.",
-            },
-          ],
-          additions: 64,
-          deletions: 0,
-          reviewed: false,
-        },
       ],
     },
     {
-      id: "rev-ui-surfaces",
-      callsign: "ZONE-3",
-      title: "Zone 3 · UI Tactical Map & Regression Tests",
-      rationale: "Presentation layer & test assertions.",
+      id: "rev-ui",
+      shortLabel: "Step 3",
+      title: "3. UI Map & Tests",
+      rationale: "Visual components and regression coverage.",
       risk: "low",
-      reviewerAgent: "Claude Reviewer",
+      reviewerAgent: "Claude",
       paths: [
         {
           path: "src/ui/GraphView.tsx",
           status: "modified",
-          purpose: "Renders sector zoom blueprint & removes legacy refocus helper.",
-          reviewNote: "Verify keyboard back-navigation returns from enlarged sector to full map.",
+          purpose: "Folder zoom-in view & agent badges.",
+          reviewNote: "Check back button returns to full Project Map.",
           symbols: ["GraphView", "renderSectorBlueprint", "refocusSelection"],
           operations: [
-            {
-              op: "modify",
-              kind: "function",
-              name: "GraphView",
-              signature: "GraphView(root, graph): void",
-              summary: "Adds unit badges & sector zoom trigger.",
-            },
             {
               op: "add",
               kind: "function",
               name: "renderSectorBlueprint",
-              signature: "renderSectorBlueprint(sectorPath): void",
-              summary: "Renders enlarged function-level blueprint.",
+              signature: "renderSectorBlueprint(folderPath): void",
+              summary: "Renders zoomed-in function view.",
             },
             {
               op: "delete",
               kind: "function",
               name: "refocusSelection",
               signature: "refocusSelection(state, id): void",
-              summary: "Deletes unused legacy selection helper.",
+              summary: "Deletes unused legacy helper.",
             },
           ],
           additions: 41,
@@ -589,16 +514,16 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
         {
           path: "tests/graph.test.ts",
           status: "modified",
-          purpose: "Regression tests for incremental subgraph invalidation.",
-          reviewNote: "All assertions pass.",
-          symbols: ["runGraphTests", "testIncrementalInvalidation"],
+          purpose: "Tests 2-hop incremental cache.",
+          reviewNote: "All tests pass.",
+          symbols: ["testIncrementalInvalidation"],
           operations: [
             {
               op: "add",
               kind: "function",
               name: "testIncrementalInvalidation",
               signature: "testIncrementalInvalidation(): Promise<void>",
-              summary: "Tests 2-hop blast radius calculation.",
+              summary: "Asserts incremental cache matches full build.",
             },
           ],
           additions: 31,
@@ -613,7 +538,6 @@ const INITIAL_PR_REVIEW: PrReviewSession = {
 let state: AgentWorkspaceState = {
   panelOpen: true,
   mode: "agents",
-  // Default to null = Full Theatre Overview showing ALL active agents on the map!
   selectedAgentId: null,
   selectedReviewSectionId: null,
   enlargedSectorPath: null,
@@ -710,66 +634,186 @@ export function toggleReviewPathChecked(sectionId: string, path: string): void {
   emitChange();
 }
 
-export function spawnDemoAgentTask(input: {
-  name: string;
-  cli: "claude" | "codex" | "opencode";
-  branch: string;
-  prTitle: string;
-  mission: string;
-  path: string;
-  fnOp: SymbolOpType;
-  fnName: string;
-  purpose: string;
-}): WorkspaceAgentRun {
-  const callsigns = ["DELTA", "ECHO", "FOXTROT", "SIERRA", "VICTOR"];
+function slugifyTask(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 28) || "agent-task"
+  );
+}
+
+/**
+ * Spawns either:
+ * - A new top-level Agent in its OWN isolated git worktree (`git worktree add .worktrees/<slug> -b agent/<slug>`), or
+ * - A Sub-agent attached to an existing parent agent's worktree!
+ */
+export async function launchAgentWithWorktree(input: {
+  parentAgentId: string | null;
+  title: string;
+  cli: "claude" | "codex";
+  prompt: string;
+  predictedPaths: Array<{ path: string; symbols: string[]; reason: string }>;
+}): Promise<void> {
+  const cleanTitle = input.title.trim() || "New Task";
+  const cleanPrompt = input.prompt.trim() || cleanTitle;
+
+  if (input.parentAgentId) {
+    // Spawn as a Sub-agent inside the parent agent's worktree
+    const subId = `sub-${Date.now().toString(36)}`;
+    const pathsToUse =
+      input.predictedPaths.length > 0
+        ? input.predictedPaths
+        : [{ path: "tests/graph.test.ts", symbols: ["runGraphTests"], reason: "Sub-agent target" }];
+
+    state = {
+      ...state,
+      selectedAgentId: input.parentAgentId,
+      agents: state.agents.map((ag) => {
+        if (ag.id !== input.parentAgentId) return ag;
+        const nextSubs: SubAgentRun[] = [
+          ...ag.subAgents,
+          {
+            id: subId,
+            name: cleanTitle,
+            prompt: cleanPrompt,
+            state: "working",
+            paths: pathsToUse.map((p) => p.path),
+          },
+        ];
+        const existingPaths = new Set(ag.paths.map((p) => p.path));
+        const extraMods: PathModification[] = pathsToUse
+          .filter((p) => !existingPaths.has(p.path))
+          .map((p) => ({
+            path: p.path,
+            status: "modified",
+            purpose: cleanPrompt,
+            subAgentName: `Sub-agent · ${cleanTitle}`,
+            symbols: p.symbols,
+            operations: [
+              {
+                op: p.symbols[0] ? "modify" : "add",
+                kind: "function",
+                name: p.symbols[0] || "handleSubTask",
+                signature: `${p.symbols[0] || "handleSubTask"}()`,
+                summary: cleanPrompt,
+              },
+            ],
+            additions: 20,
+            deletions: 2,
+          }));
+        return {
+          ...ag,
+          updatedAt: "just now",
+          subAgents: nextSubs,
+          paths: [...ag.paths, ...extraMods],
+        };
+      }),
+    };
+    emitChange();
+    return;
+  }
+
+  // Top-level agent: create a dedicated git worktree first!
+  const slug = slugifyTask(cleanTitle);
+  const branch = `agent/${slug}`;
+  let worktreeRel = `.worktrees/${slug}`;
+  try {
+    const wt = await createAgentWorktree(slug, branch, null);
+    worktreeRel = wt.relativePath || worktreeRel;
+  } catch {
+    // Keep fallback relative worktree path if git branch already exists
+  }
+
+  const nextNum = state.agents.length + 1;
   const palette = ["#a79dcb", "#8db58c", "#d48b96", "#78afa7", "#cfa76c"];
-  const idx = state.agents.length;
-  const color = palette[idx % palette.length];
-  const callsign = callsigns[Math.max(0, idx - 3) % callsigns.length];
-  const id = `agent-${Date.now().toString(36)}`;
-  const cleanFn = input.fnName.trim() || "handleTask";
+  const color = palette[(nextNum - 1) % palette.length];
+  const id = `agent-${nextNum}-${Date.now().toString(36)}`;
+
+  const pathsToUse =
+    input.predictedPaths.length > 0
+      ? input.predictedPaths
+      : [{ path: "src/core/config.ts", symbols: ["saveSettings"], reason: "Predicted target" }];
+
   const created: WorkspaceAgentRun = {
     id,
-    callsign,
-    name: input.name,
+    shortLabel: `Agent ${nextNum}`,
+    name: cleanTitle,
     cli: input.cli,
     model: input.cli === "codex" ? "gpt-5-codex" : "claude-sonnet-4-5",
     color,
-    branch: input.branch,
-    worktree: `.worktrees/${input.branch.replace(/^feat\//, "")}`,
+    prompt: cleanPrompt,
+    branch,
+    worktree: worktreeRel,
     state: "working",
-    prTitle: input.prTitle,
-    mission: input.mission,
+    prTitle: `feat: ${cleanTitle.toLowerCase()}`,
     updatedAt: "just now",
-    paths: [
-      {
-        path: input.path,
-        status: input.fnOp === "add" ? "modified" : "modified",
-        purpose: input.purpose,
-        symbols: [cleanFn],
-        operations: [
-          {
-            op: input.fnOp,
-            kind: "function",
-            name: cleanFn,
-            signature: `${cleanFn}(): Promise<void>`,
-            summary: input.purpose,
-          },
-        ],
-        additions: 24,
-        deletions: input.fnOp === "add" ? 0 : 5,
-      },
-    ],
+    subAgents: [],
+    paths: pathsToUse.map((p) => ({
+      path: p.path,
+      status: "modified",
+      purpose: p.reason || cleanPrompt,
+      symbols: p.symbols,
+      operations: [
+        {
+          op: p.symbols[0] ? "modify" : "add",
+          kind: "function",
+          name: p.symbols[0] || "runTask",
+          signature: `${p.symbols[0] || "runTask"}()`,
+          summary: cleanPrompt,
+        },
+      ],
+      additions: 18,
+      deletions: 3,
+    })),
   };
+
   state = {
     ...state,
     panelOpen: true,
     mode: "agents",
     selectedAgentId: id,
-    agents: [created, ...state.agents],
+    enlargedSectorPath: null,
+    agents: [...state.agents, created],
   };
   emitChange();
-  return created;
+}
+
+/** Commits & pushes an agent's isolated worktree (and optionally opens its PR). */
+export async function syncAgentWorktreeGit(
+  agentId: string,
+  opts: { createPr: boolean },
+): Promise<string> {
+  const agent = state.agents.find((a) => a.id === agentId);
+  if (!agent) throw new Error("Agent not found");
+
+  const res = await commitAndPushWorktree({
+    worktreePath: agent.worktree,
+    message: agent.prTitle,
+    push: true,
+    createPr: opts.createPr,
+    prTitle: agent.prTitle,
+    prBody: `Prompt:\n> ${agent.prompt}\n\nWorktree: \`${agent.worktree}\``,
+  });
+
+  state = {
+    ...state,
+    agents: state.agents.map((a) =>
+      a.id === agentId
+        ? {
+            ...a,
+            state: opts.createPr || res.prUrl ? "pr_open" : "pushed",
+            lastCommitHash: res.commitHash ?? a.lastCommitHash ?? null,
+            prUrl: res.prUrl ?? a.prUrl ?? null,
+            syncMessage: res.summary,
+            updatedAt: "just now",
+          }
+        : a,
+    ),
+  };
+  emitChange();
+  return res.summary;
 }
 
 /** Computes overlapping file paths modified by 2+ active agents simultaneously. */
@@ -789,7 +833,7 @@ export function computePathConflicts(agents: WorkspaceAgentRun[]): Map<string, W
   return conflicts;
 }
 
-/** Maps any file path to its 2-level tactical sector path (matching buildMap(2) modules). */
+/** Maps any file path to its 2-level folder path on the Project Map. */
 export function sectorForFilePath(filePath: string): string {
   const norm = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
   const idx = norm.lastIndexOf("/");
@@ -799,10 +843,7 @@ export function sectorForFilePath(filePath: string): string {
   return parts.join("/") || ".";
 }
 
-/**
- * Builds a fast lookup of file AND ancestor directory badges so the File Tree,
- * Tactical Map, and Inspector can highlight paths being modified or reviewed.
- */
+/** Builds file and folder badge rollups for the Explorer tree and Graph nodes. */
 export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
   exactFiles: Map<string, PathBadgeInfo>;
   folderRollups: Map<string, PathBadgeInfo>;
@@ -824,17 +865,18 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
 
     for (const agent of ws.agents) {
       for (const mod of agent.paths) {
+        const label = `${agent.shortLabel} · ${agent.name}`;
         const existing = exactFiles.get(mod.path) ?? {
           agentColors: [],
           agentNames: [],
-          callsigns: [],
+          shortLabels: [],
           hasConflict: conflicts.has(mod.path),
           reviewRisk: null,
           isFocused: focusedPaths.has(mod.path),
         };
         if (!existing.agentColors.includes(agent.color)) existing.agentColors.push(agent.color);
-        if (!existing.agentNames.includes(agent.name)) existing.agentNames.push(agent.name);
-        if (!existing.callsigns.includes(agent.callsign)) existing.callsigns.push(agent.callsign);
+        if (!existing.agentNames.includes(label)) existing.agentNames.push(label);
+        if (!existing.shortLabels.includes(agent.shortLabel)) existing.shortLabels.push(agent.shortLabel);
         existing.isFocused = focusedPaths.has(mod.path);
         exactFiles.set(mod.path, existing);
       }
@@ -862,7 +904,7 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
         exactFiles.set(mod.path, {
           agentColors: [color],
           agentNames: [sec.title],
-          callsigns: [sec.callsign],
+          shortLabels: [sec.shortLabel],
           hasConflict: false,
           reviewRisk: nextRisk,
           isFocused: focusedPaths.has(mod.path),
@@ -881,14 +923,14 @@ export function computeWatchedPathIndex(ws: AgentWorkspaceState): {
       const cur = folderRollups.get(dir) ?? {
         agentColors: [],
         agentNames: [],
-        callsigns: [],
+        shortLabels: [],
         hasConflict: false,
         reviewRisk: null,
         isFocused: false,
       };
       for (const c of info.agentColors) if (!cur.agentColors.includes(c)) cur.agentColors.push(c);
       for (const n of info.agentNames) if (!cur.agentNames.includes(n)) cur.agentNames.push(n);
-      for (const cs of info.callsigns) if (!cur.callsigns.includes(cs)) cur.callsigns.push(cs);
+      for (const sl of info.shortLabels) if (!cur.shortLabels.includes(sl)) cur.shortLabels.push(sl);
       if (info.hasConflict) cur.hasConflict = true;
       if (info.isFocused) cur.isFocused = true;
       if (

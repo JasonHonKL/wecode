@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{last_project_file, load_settings, project_db_path, save_settings, AppState, Project, Settings};
+use crate::{last_project_file, load_settings, project_db_path, save_settings, worktree, AppState, Project, Settings};
 
 /// Mirrors `ThreadDetail` in src/types/wire.ts.
 #[derive(Clone, Debug, Serialize)]
@@ -336,4 +336,74 @@ pub fn set_settings(app: AppHandle, settings: Settings) -> Result<Settings, Stri
     let data_dir = state.data_dir.clone();
     save_settings(&data_dir, &settings)?;
     Ok(settings)
+}
+
+#[tauri::command]
+pub async fn list_worktrees(state: State<'_, AppState>) -> Result<Vec<worktree::WorktreeInfo>, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || worktree::list_worktrees(&project.root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn create_agent_worktree(
+    state: State<'_, AppState>,
+    slug: String,
+    branch: String,
+    base_branch: Option<String>,
+) -> Result<worktree::WorktreeInfo, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        worktree::create_agent_worktree(&project.root, &slug, &branch, base_branch.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_worktree_diff(
+    state: State<'_, AppState>,
+    worktree_path: String,
+) -> Result<Vec<worktree::WorktreeChangedFile>, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || worktree::get_worktree_diff(&project.root, &worktree_path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn commit_and_push_worktree(
+    state: State<'_, AppState>,
+    worktree_path: String,
+    message: String,
+    push: bool,
+    create_pr: bool,
+    pr_title: Option<String>,
+    pr_body: Option<String>,
+) -> Result<worktree::WorktreeSyncResult, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        worktree::commit_and_push_worktree(
+            &project.root,
+            &worktree_path,
+            &message,
+            push,
+            create_pr,
+            pr_title.as_deref(),
+            pr_body.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn predict_prompt_paths(
+    state: State<'_, AppState>,
+    prompt: String,
+    limit: Option<usize>,
+) -> Result<Vec<worktree::PredictedPath>, String> {
+    let project = current_project(&state)?;
+    worktree::predict_prompt_paths(&project.db_path, &prompt, limit.unwrap_or(5))
 }

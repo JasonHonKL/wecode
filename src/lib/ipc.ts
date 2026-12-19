@@ -24,6 +24,7 @@ import type {
   NodeDetail,
   NodeRef,
   PathResult,
+  PredictedPath,
   ProjectInfo,
   SearchHit,
   Settings,
@@ -31,6 +32,9 @@ import type {
   TargetKind,
   ThreadDetail,
   ThreadInfo,
+  WorktreeChangedFile,
+  WorktreeInfo,
+  WorktreeSyncResult,
 } from "../types/wire";
 
 /** Opens the native folder picker. Returns null when the user cancels. */
@@ -99,6 +103,26 @@ export const deleteThread = (threadId: string) =>
 
 export const getSettings = () => invoke<Settings>("get_settings", {});
 export const setSettings = (settings: Settings) => invoke<Settings>("set_settings", { settings });
+
+export const listWorktrees = () => invoke<WorktreeInfo[]>("list_worktrees", {});
+
+export const createAgentWorktree = (slug: string, branch: string, baseBranch?: string | null) =>
+  invoke<WorktreeInfo>("create_agent_worktree", { slug, branch, baseBranch: baseBranch ?? null });
+
+export const getWorktreeDiff = (worktreePath: string) =>
+  invoke<WorktreeChangedFile[]>("get_worktree_diff", { worktreePath });
+
+export const commitAndPushWorktree = (opts: {
+  worktreePath: string;
+  message: string;
+  push: boolean;
+  createPr: boolean;
+  prTitle?: string | null;
+  prBody?: string | null;
+}) => invoke<WorktreeSyncResult>("commit_and_push_worktree", { ...opts });
+
+export const predictPromptPaths = (prompt: string, limit = 5) =>
+  invoke<PredictedPath[]>("predict_prompt_paths", { prompt, limit });
 
 export function onIndexProgress(handler: (p: IndexProgress) => void): Promise<UnlistenFn> {
   return listen<IndexProgress>("index:progress", (e) => handler(e.payload));
