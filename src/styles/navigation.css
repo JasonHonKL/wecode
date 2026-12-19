@@ -920,3 +920,87 @@ button.sym-crumb--file:hover .path-text-base {
   margin-left: 0;
   padding: 1px;
 }
+
+/* ==========================================================================
+   Sidebar Explorer — agent badges, watched-path filter & tree tools
+   ========================================================================== */
+
+.sidebar-tree-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 10px 2px;
+}
+
+.sidebar-tree-tools-spacer {
+  flex: 1 1 auto;
+}
+
+.icon-btn--xs {
+  width: 22px;
+  height: 22px;
+}
+
+.icon-btn.is-toggled {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.tree-row {
+  position: relative;
+}
+
+.tree-guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tree-guide-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline-soft);
+  opacity: 0.7;
+}
+
+.tree-row.is-watched-focus {
+  background: rgba(212, 139, 150, 0.06);
+}
+
+.tree-row.is-watched-focus:hover {
+  background: rgba(212, 139, 150, 0.12);
+}
+
+.tree-row.is-conflict {
+  box-shadow: inset 2px 0 0 var(--amber);
+}
+
+.tree-agent-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+.tree-agent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  opacity: 0.72;
+}
+
+.tree-agent-dot.is-focused {
+  width: 7px;
+  height: 7px;
+  opacity: 1;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45);
+}
+
+.tree-conflict-icon {
+  color: var(--amber);
+  flex-shrink: 0;
+}

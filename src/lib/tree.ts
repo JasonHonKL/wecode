@@ -134,6 +134,36 @@ export function compactTreeNodes(nodes: FileTreeNode[], enableCompact = true): C
 }
 
 /**
+ * Collects every directory expand key (plus each folded segment path) in a compact tree.
+ * Used by Expand All and by filter/watch auto-expansion.
+ */
+export function collectAllDirPaths(nodes: CompactTreeNode[]): Set<string> {
+  const set = new Set<string>();
+  const walk = (list: CompactTreeNode[]) => {
+    for (const n of list) {
+      if (!n.isDir) continue;
+      set.add(n.path);
+      for (const seg of n.segments) set.add(seg.path);
+      walk(n.children);
+    }
+  };
+  walk(nodes);
+  return set;
+}
+
+/** Collects ancestor folder paths for a file or folder path so the tree can reveal it. */
+export function ancestorDirPaths(targetPath: string): string[] {
+  const norm = normalizeFolderPath(targetPath);
+  if (norm === ".") return [];
+  const parts = norm.split("/");
+  const out: string[] = [];
+  for (let i = 1; i <= parts.length; i++) {
+    out.push(parts.slice(0, i).join("/"));
+  }
+  return out;
+}
+
+/**
  * Filters a file tree case-insensitively by path or name, keeping only matching files
  * and the directories that contain them. Order is preserved. An empty query returns
  * the original list unchanged.

@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Eye,
   FileCode,
   Folder,
   FolderOpen,
+  FolderTree,
   LoaderCircle,
   PanelLeftClose,
   Search,
@@ -15,11 +20,18 @@ import { searchNodes } from "../lib/ipc";
 import { errMsg, formatNumber, kindLabel } from "../lib/format";
 import { tCount, useI18n } from "../i18n";
 import {
+  collectAllDirPaths,
   compactTreeNodes,
   filterTreeNodes,
   normalizeFolderPath,
   type CompactTreeNode,
 } from "../lib/tree";
+import {
+  computeWatchedPathIndex,
+  setFilterTreeToWatched,
+  useAgentWorkspace,
+  type PathBadgeInfo,
+} from "../lib/agentWorkspace";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useResizablePanel } from "../hooks/useResizablePanel";
 import type { FileTreeNode, GraphStats, NodeKind, NodeRef, SearchHit } from "../types/wire";
@@ -47,6 +59,31 @@ interface TreeRowProps {
   selectedFolder: string | null;
   onSelectFolder: (path: string) => void;
   onOpenFile: (filePath: string) => void;
+  exactFiles: Map<string, PathBadgeInfo>;
+  folderRollups: Map<string, PathBadgeInfo>;
+}
+
+function PathBadges({ badge }: { badge: PathBadgeInfo | undefined }) {
+  const { t } = useI18n();
+  if (!badge || badge.agentColors.length === 0) return null;
+  const names = badge.agentNames.join(", ");
+  const title = badge.hasConflict
+    ? t("Path overlap across agents: {names}", { names })
+    : t("Touched by: {names}", { names });
+  return (
+    <span className="tree-agent-badges" title={title}>
+      {badge.hasConflict ? (
+        <AlertTriangle size={11} className="tree-conflict-icon" aria-label={t("Conflict")} />
+      ) : null}
+      {badge.agentColors.slice(0, 3).map((color, idx) => (
+        <span
+          key={`${color}-${idx}`}
+          className={`tree-agent-dot${badge.isFocused ? " is-focused" : ""}`}
+          style={{ background: color }}
+        />
+      ))}
+    </span>
+  );
 }
 
 function TreeRow({
@@ -57,6 +94,8 @@ function TreeRow({
   selectedFolder,
   onSelectFolder,
   onOpenFile,
+  exactFiles,
+  folderRollups,
 }: TreeRowProps) {
   const { t } = useI18n();
   const isDir = node.isDir;
@@ -65,13 +104,22 @@ function TreeRow({
     isDir && selectedFolder !== null && selectedFolder === normalizeFolderPath(segPath);
   const rowSelected = isDir && node.segments.some((seg) => segSelected(seg.path));
   const chainLabel = node.segments.map((s) => s.name).join("/");
+  const badge = isDir ? folderRollups.get(node.path) : exactFiles.get(node.path);
+  const isWatchedFocus = Boolean(badge?.isFocused);
 
   return (
     <div className="tree-node">
       <div
-        className={`tree-row${rowSelected ? " is-selected" : ""}`}
+        className={`tree-row${rowSelected ? " is-selected" : ""}${isWatchedFocus ? " is-watched-focus" : ""}${badge?.hasConflict ? " is-conflict" : ""}`}
         style={{ paddingLeft: 6 + depth * 12 }}
       >
+        {depth > 0 ? (
+          <span className="tree-guides" aria-hidden="true">
+            {Array.from({ length: depth }).map((_, idx) => (
+              <span key={idx} className="tree-guide-line" style={{ left: 15 + idx * 12 }} />
+            ))}
+          </span>
+        ) : null}
         {isDir ? (
           <button
             type="button"
@@ -113,7 +161,10 @@ function TreeRow({
                     <button
                       type="button"
                       className={`tree-seg${last ? " is-last" : ""}${segSel ? " is-selected" : ""}`}
-                      onClick={() => onSelectFolder(seg.path)}
+                      onClick={() => {
+                        if (!isOpen) onToggleDir(node.path);
+                        onSelectFolder(seg.path);
+                      }}
                       title={t("Select folder {path} (folder brief)", { path: seg.path })}
                       aria-pressed={segSel}
                     >
@@ -123,6 +174,7 @@ function TreeRow({
                 );
               })}
             </span>
+            <PathBadges badge={badge} />
             {node.nodeCount > 0 ? (
               <span
                 className="tree-count"
@@ -141,6 +193,7 @@ function TreeRow({
           >
             <FileCode size={13} className="tree-icon tree-icon--file" />
             <span className="tree-name">{node.name}</span>
+            <PathBadges badge={badge} />
             {node.nodeCount > 0 ? (
               <span
                 className="tree-count"
@@ -164,6 +217,8 @@ function TreeRow({
               selectedFolder={selectedFolder}
               onSelectFolder={onSelectFolder}
               onOpenFile={onOpenFile}
+              exactFiles={exactFiles}
+              folderRollups={folderRollups}
             />
           ))}
         </div>
@@ -206,13 +261,23 @@ export function Sidebar({
     label: t("Resize sidebar"),
   });
 
-  const [tab, setTab] = useState<"files" | "symbols">("files");
+  const agentWs = useAgentWorkspace();
+  const { exactFiles, folderRollups } = useMemo(
+    () => computeWatchedPathIndex(agentWs),
+    [agentWs],
+  );
 
-  const compactedRoot = useMemo(() => compactTreeNodes(root.children, true), [root.children]);
+  const [tab, setTab] = useState<"files" | "symbols">("files");
+  const [compactFolders, setCompactFolders] = useState(true);
+
+  const compactedRoot = useMemo(
+    () => compactTreeNodes(root.children, compactFolders),
+    [root.children, compactFolders],
+  );
   const [expanded, setExpanded] = useState<Set<string>>(() => {
     const init = new Set<string>();
     if (root.children.length > 0 && root.children.length <= 6) {
-      for (const c of compactedRoot) if (c.isDir) init.add(c.path);
+      for (const c of compactTreeNodes(root.children, true)) if (c.isDir) init.add(c.path);
     }
     return init;
   });
@@ -234,15 +299,45 @@ export function Sidebar({
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   const trimmedFilter = fileFilter.trim();
   const filtering = trimmedFilter.length > 0;
+  const watchedActive = agentWs.filterTreeToWatched && exactFiles.size > 0;
+  const nestedFiltering = filtering || watchedActive;
 
   const compactedChildren = useMemo(() => {
-    if (!filtering) return compactedRoot;
-    return compactTreeNodes(filterTreeNodes(root.children, trimmedFilter), true);
-  }, [filtering, root.children, trimmedFilter, compactedRoot]);
+    if (!nestedFiltering) return compactedRoot;
+    let list = root.children;
+    if (watchedActive) {
+      const keepWatched = (nodes: FileTreeNode[]): FileTreeNode[] => {
+        const out: FileTreeNode[] = [];
+        for (const n of nodes) {
+          if (!n.isDir) {
+            if (exactFiles.get(n.path)?.isFocused) out.push(n);
+          } else {
+            const kids = keepWatched(n.children);
+            if (kids.length > 0) out.push({ ...n, children: kids });
+          }
+        }
+        return out;
+      };
+      list = keepWatched(list);
+    }
+    if (filtering) {
+      list = filterTreeNodes(list, trimmedFilter);
+    }
+    return compactTreeNodes(list, compactFolders);
+  }, [
+    nestedFiltering,
+    compactedRoot,
+    root.children,
+    watchedActive,
+    exactFiles,
+    filtering,
+    trimmedFilter,
+    compactFolders,
+  ]);
 
   const filterExpanded = useMemo(
-    () => (filtering ? collectDirKeys(compactedChildren, filterCollapsed) : null),
-    [filtering, compactedChildren, filterCollapsed],
+    () => (nestedFiltering ? collectDirKeys(compactedChildren, filterCollapsed) : null),
+    [nestedFiltering, compactedChildren, filterCollapsed],
   );
   const visibleExpanded = filterExpanded ?? expanded;
 
@@ -311,7 +406,7 @@ export function Sidebar({
   const selectedFolder = selection?.kind === "folder" ? normalizeFolderPath(selection.path) : null;
 
   const toggleDir = (path: string) => {
-    if (filtering) {
+    if (nestedFiltering) {
       setFilterCollapsed((prev) => {
         const next = new Set(prev);
         if (next.has(path)) next.delete(path);
@@ -326,6 +421,24 @@ export function Sidebar({
       else next.add(path);
       return next;
     });
+  };
+
+  const expandAll = () => {
+    setFilterCollapsed(new Set());
+    setExpanded(collectAllDirPaths(compactedChildren));
+  };
+
+  const collapseAll = () => {
+    setExpanded(new Set());
+    if (nestedFiltering) {
+      setFilterCollapsed(collectDirKeys(compactedChildren));
+    }
+  };
+
+  const resetFilters = () => {
+    setFileFilter("");
+    setFilterCollapsed(new Set());
+    if (agentWs.filterTreeToWatched) setFilterTreeToWatched(false);
   };
 
   const toggleKind = (kind: NodeKind) => {
@@ -415,6 +528,58 @@ export function Sidebar({
               </button>
             ) : null}
           </div>
+          <div className="sidebar-tree-tools" role="toolbar" aria-label={t("Tree display controls")}>
+            <button
+              type="button"
+              className={`icon-btn icon-btn--xs${agentWs.filterTreeToWatched ? " is-toggled" : ""}`}
+              onClick={() => setFilterTreeToWatched(!agentWs.filterTreeToWatched)}
+              title={
+                agentWs.filterTreeToWatched
+                  ? t("Show all paths")
+                  : t("Show only watched agent/PR paths")
+              }
+              aria-label={
+                agentWs.filterTreeToWatched
+                  ? t("Show all paths")
+                  : t("Show only watched agent/PR paths")
+              }
+              aria-pressed={agentWs.filterTreeToWatched}
+            >
+              <Eye size={12} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn icon-btn--xs${compactFolders ? " is-toggled" : ""}`}
+              onClick={() => {
+                setCompactFolders((c) => !c);
+                setFilterCollapsed(new Set());
+              }}
+              title={t("Compact single-child folders")}
+              aria-label={t("Compact single-child folders")}
+              aria-pressed={compactFolders}
+            >
+              <FolderTree size={12} />
+            </button>
+            <span className="sidebar-tree-tools-spacer" />
+            <button
+              type="button"
+              className="icon-btn icon-btn--xs"
+              onClick={expandAll}
+              title={t("Expand all folders")}
+              aria-label={t("Expand all folders")}
+            >
+              <ChevronsUpDown size={12} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn icon-btn--xs"
+              onClick={collapseAll}
+              title={t("Collapse all folders")}
+              aria-label={t("Collapse all folders")}
+            >
+              <ChevronsDownUp size={12} />
+            </button>
+          </div>
           <div className="sidebar-scroll">
             <div className={`tree-row tree-row--root${rootSelected ? " is-selected" : ""}`}>
               <span className="tree-chevron" aria-hidden="true">
@@ -436,6 +601,13 @@ export function Sidebar({
                 <div className="sidebar-state">
                   <LoaderCircle size={13} className="spin" /> {t("Loading file tree…")}
                 </div>
+              ) : watchedActive ? (
+                <div className="sidebar-state">
+                  <span>{t("No paths match current filter.")}</span>{" "}
+                  <button type="button" className="link-btn" onClick={resetFilters}>
+                    {t("Reset")}
+                  </button>
+                </div>
               ) : filtering ? (
                 <div className="sidebar-state">
                   {t("No files match “{query}”.", { query: trimmedFilter })}
@@ -455,6 +627,8 @@ export function Sidebar({
                     selectedFolder={selectedFolder}
                     onSelectFolder={onSelectFolder}
                     onOpenFile={onOpenFile}
+                    exactFiles={exactFiles}
+                    folderRollups={folderRollups}
                   />
                 ))}
               </div>
