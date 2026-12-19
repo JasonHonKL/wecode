@@ -29,8 +29,10 @@ const EXPECTED_EXPORTS = [
   "launchAgentWithWorktree",
   "syncAgentWorktreeGit",
   "computePathConflicts",
+  "getPathConflicts",
   "sectorForFilePath",
   "computeWatchedPathIndex",
+  "getWatchedPathIndex",
 ];
 
 beforeEach(async () => {
@@ -432,5 +434,23 @@ describe("agentWorkspace refactor parity (PR #3)", () => {
     await first;
     expect(ws.getAgentWorkspaceSnapshot().openPrs).toEqual([{ number: 2 }]);
     expect(ws.getAgentWorkspaceSnapshot().openPrsLoading).toBe(false);
+  });
+
+  it("caches watched-path index and conflicts by immutable snapshot identity", () => {
+    const snap = ws.getAgentWorkspaceSnapshot();
+    const idx1 = ws.getWatchedPathIndex(snap);
+    const idx2 = ws.getWatchedPathIndex(snap);
+    expect(idx2).toBe(idx1);
+    expect(idx1.exactFiles.size).toBeGreaterThan(0);
+
+    const conflicts1 = ws.getPathConflicts(snap.agents);
+    expect(ws.getPathConflicts(snap.agents)).toBe(conflicts1);
+
+    // Unrelated state update creates a new snapshot but keeps the same agents array.
+    ws.toggleWatchPanel(false);
+    const next = ws.getAgentWorkspaceSnapshot();
+    expect(next).not.toBe(snap);
+    expect(ws.getWatchedPathIndex(next)).not.toBe(idx1);
+    expect(ws.getPathConflicts(next.agents)).toBe(conflicts1);
   });
 });

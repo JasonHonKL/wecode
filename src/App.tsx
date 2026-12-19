@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, AlertTriangle, ArrowLeft, PanelRightOpen } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertCircle, AlertTriangle, ArrowLeft, LoaderCircle, PanelRightOpen } from "lucide-react";
 import { AgentEventsProvider } from "./hooks/useAgentEvents";
 import { useProject } from "./hooks/useProject";
 import { useMap } from "./hooks/useMap";
@@ -23,17 +23,40 @@ import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { TopBar } from "./components/TopBar";
 import { AgentPlanGraphView } from "./components/views/AgentPlanGraphView";
-import { EntriesView } from "./components/views/EntriesView";
-import { FlowView, type FlowLaunch } from "./components/views/FlowView";
-import { GraphView } from "./components/views/GraphView";
-import { MapView } from "./components/views/MapView";
-import { OverviewView } from "./components/views/OverviewView";
-import { AgentsView } from "./components/views/AgentsView";
-import { PrReviewView } from "./components/views/PrReviewView";
-import { RulesView } from "./components/views/RulesView";
-import { LearnView } from "./components/views/LearnView";
+import type { FlowLaunch } from "./components/views/FlowView";
 import { resetReviewSession } from "./lib/reviewSession";
-import { SymbolView } from "./components/views/SymbolView";
+
+// Non-default views are route-level code splits so first paint does not parse every feature.
+const EntriesView = lazy(() =>
+  import("./components/views/EntriesView").then((m) => ({ default: m.EntriesView })),
+);
+const FlowView = lazy(() =>
+  import("./components/views/FlowView").then((m) => ({ default: m.FlowView })),
+);
+const GraphView = lazy(() =>
+  import("./components/views/GraphView").then((m) => ({ default: m.GraphView })),
+);
+const MapView = lazy(() =>
+  import("./components/views/MapView").then((m) => ({ default: m.MapView })),
+);
+const OverviewView = lazy(() =>
+  import("./components/views/OverviewView").then((m) => ({ default: m.OverviewView })),
+);
+const AgentsView = lazy(() =>
+  import("./components/views/AgentsView").then((m) => ({ default: m.AgentsView })),
+);
+const PrReviewView = lazy(() =>
+  import("./components/views/PrReviewView").then((m) => ({ default: m.PrReviewView })),
+);
+const RulesView = lazy(() =>
+  import("./components/views/RulesView").then((m) => ({ default: m.RulesView })),
+);
+const LearnView = lazy(() =>
+  import("./components/views/LearnView").then((m) => ({ default: m.LearnView })),
+);
+const SymbolView = lazy(() =>
+  import("./components/views/SymbolView").then((m) => ({ default: m.SymbolView })),
+);
 
 const KNOWN_VIEWS: ViewId[] = [
   "graph",
@@ -756,7 +779,17 @@ function AppRoot() {
                 </button>
               </div>
             ) : null}
-            <div className="main-area-content">{mainContent}</div>
+            <div className="main-area-content">
+              <Suspense
+                fallback={
+                  <div className="view-state">
+                    <LoaderCircle size={18} className="spin view-state-icon" aria-hidden="true" />
+                  </div>
+                }
+              >
+                {mainContent}
+              </Suspense>
+            </div>
           </main>
 
           {!focusMode && agentWs.panelOpen ? (
