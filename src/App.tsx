@@ -8,6 +8,7 @@ import { getCachedFileNodeId } from "./lib/caches";
 import { errMsg } from "./lib/format";
 import { fetchNodeDetail, resolveFileNodeId } from "./lib/nodes";
 import { normalizeFolderPath, normalizeTree } from "./lib/tree";
+import { loadLastView, saveLastView } from "./lib/lastLocation";
 import { refreshOpenPrs, toggleWatchPanel, useAgentWorkspace } from "./lib/agentWorkspace";
 import { useI18n } from "./i18n";
 import type { AgentId, Citation, NodeRef } from "./types/wire";
@@ -234,22 +235,40 @@ function AppRoot() {
   }, [project?.root, projectEpoch, reset]);
 
   // Apply the configured default view once per project open, after settings and indexing are ready.
+  // Without an explicit defaultView, resume the last view visited in this project.
   const projectRoot = project?.root ?? null;
   const projectIndexed = Boolean(project?.indexed);
   const appliedDefaultViewKeyRef = useRef<string | null>(null);
+  const restoredViewOnOpenRef = useRef<ViewId | null>(null);
+  const skipViewSaveKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!settingsLoaded || !projectRoot || !projectIndexed) return;
     const key = `${projectRoot}::${projectEpoch}`;
     if (appliedDefaultViewKeyRef.current === key) return;
     appliedDefaultViewKeyRef.current = key;
     const candidate = settings.ui?.defaultView;
-    const view: ViewId =
-      candidate && KNOWN_VIEWS.includes(candidate as ViewId) ? (candidate as ViewId) : "graph";
+    const explicitView: ViewId | null =
+      candidate && KNOWN_VIEWS.includes(candidate as ViewId) ? (candidate as ViewId) : null;
+    const view: ViewId = explicitView ?? loadLastView(projectRoot, KNOWN_VIEWS) ?? "graph";
+    restoredViewOnOpenRef.current = view;
+    skipViewSaveKeyRef.current = key;
     setActiveView(view);
   }, [settingsLoaded, projectRoot, projectIndexed, projectEpoch, settings.ui?.defaultView]);
 
   const workspaceVisible = boot === "ready" && !!project && project.indexed && !showLanding;
   const landingVisible = boot === "ready" && !workspaceVisible;
+
+  // Remember which view the user was last on, per project, so an interruption doesn't lose their place.
+  useEffect(() => {
+    if (!workspaceVisible || !projectRoot) return;
+    const key = `${projectRoot}::${projectEpoch}`;
+    if (appliedDefaultViewKeyRef.current !== key) return;
+    if (skipViewSaveKeyRef.current === key) {
+      skipViewSaveKeyRef.current = null;
+      if (activeView === restoredViewOnOpenRef.current) return;
+    }
+    saveLastView(projectRoot, activeView);
+  }, [activeView, projectRoot, projectEpoch, workspaceVisible]);
 
   // Global ⌘K / Ctrl+K for the search palette.
   useEffect(() => {
@@ -313,6 +332,9 @@ function AppRoot() {
   const openSettings = useCallback(() => setSettingsOpen(true), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const toggleFocus = useCallback(() => setFocusMode((f) => !f), []);
+  const toggleCalmMode = useCallback(() => {
+    void updateSettings({ ui: { calmMode: !settings.ui?.calmMode } });
+  }, [updateSettings, settings.ui?.calmMode]);
   const toggleInspector = useCallback(() => setInspectorCollapsed((c) => !c), []);
   const toggleSidebar = useCallback(() => {
     if (focusMode) {
@@ -716,6 +738,8 @@ function AppRoot() {
           onOpenSettings={openSettings}
           focusMode={focusMode}
           onToggleFocus={toggleFocus}
+          calmMode={calmMode}
+          onToggleCalm={toggleCalmMode}
           indexing={indexing}
           onReindex={() => void startIndex()}
           onOpenAnother={() => void handleOpenAnother()}
@@ -858,6 +882,16 @@ function AppRoot() {
             </button>
           ) : null}
         </div>
+        {focusMode ? (
+          <button
+            type="button"
+            className="focus-exit-hint"
+            onClick={() => setFocusMode(false)}
+            title={t("Exit focus mode")}
+          >
+            {t("Focus mode · Esc to exit")}
+          </button>
+        ) : null}
       </div>
     );
   }

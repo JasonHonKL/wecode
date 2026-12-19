@@ -334,3 +334,28 @@ html[data-calm="true"] .tac-sector:hover,
 html[data-calm="true"] .review-return-pill:hover {
   transform: none;
 }
+
+/* Calm mode also gives small controls a larger, easier-to-hit target. */
+html[data-calm="true"] .icon-btn {
+  width: 34px;
+  height: 34px;
+}
+
+html[data-calm="true"] .icon-btn--sm {
+  width: 30px;
+  height: 30px;
+}
+
+html[data-calm="true"] .icon-btn--xs {
+  width: 30px;
+  height: 30px;
+}
+
+html[data-calm="true"] .tree-row {
+  min-height: 32px;
+}
+
+html[data-calm="true"] .tree-chevron {
+  min-width: 24px;
+  min-height: 24px;
+}

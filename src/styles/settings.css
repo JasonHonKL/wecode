@@ -120,6 +120,30 @@
   max-width: none;
 }
 
+.focus-exit-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 90;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font-size: var(--ui-size-xs);
+  font-weight: 650;
+  box-shadow: var(--shadow-float);
+}
+
+.focus-exit-hint:hover {
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+
 /* ==========================================================================
    Settings modal shell
    ========================================================================== */

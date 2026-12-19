@@ -135,9 +135,19 @@ export function applyUiSettings(ui: UiSettings | undefined): void {
     const el = document.documentElement;
     const size = ui?.textSize === "compact" || ui?.textSize === "large" ? ui.textSize : "comfortable";
     const calmMode = Boolean(ui?.calmMode);
+    let osPrefersReduced = false;
+    try {
+      osPrefersReduced =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch {
+      osPrefersReduced = false;
+    }
+    const reducedMotion = calmMode || (ui?.reduceMotion ?? osPrefersReduced);
     el.setAttribute("data-text-size", size);
     // Calm mode also quiets motion, even if Reduce motion is off separately.
-    el.setAttribute("data-reduce-motion", ui?.reduceMotion || calmMode ? "true" : "false");
+    el.setAttribute("data-reduce-motion", reducedMotion ? "true" : "false");
     el.setAttribute("data-calm", calmMode ? "true" : "false");
     el.dataset.theme = resolved;
     el.dataset.themePref = pref;
