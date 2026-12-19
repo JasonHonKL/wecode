@@ -580,3 +580,177 @@
     padding: 10px;
   }
 }
+
+/* ==========================================================================
+   Instructions-first Rules rework
+   ========================================================================== */
+
+.rules-instructions .rules-section-head {
+  margin-bottom: 10px;
+}
+
+.rules-instructions-list {
+  background: var(--paper-2);
+}
+
+.rules-instruction-row {
+  padding: 12px 13px;
+}
+
+.rules-instruction-text {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.62;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.rules-empty--instructions {
+  padding: 18px 16px;
+  line-height: 1.6;
+}
+
+.rules-form--instruction {
+  padding-bottom: 12px;
+}
+
+.rules-examples {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.rules-examples-label {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.rules-example-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.rules-example-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.rules-example-chip:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--accent-wash);
+  color: var(--ink);
+}
+
+.rules-example-chip:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+
+.rules-example-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Secondary: native <details> holding optional automatic checks. */
+.rules-details {
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--paper-2);
+  overflow: hidden;
+}
+
+.rules-details-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  background: transparent;
+  transition: background var(--speed) var(--ease);
+}
+
+.rules-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.rules-details-summary:hover {
+  background: var(--paper-3);
+}
+
+.rules-details-summary:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+.rules-details-title {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.rules-details-chevron {
+  flex-shrink: 0;
+  color: var(--faint);
+  transition: transform var(--speed) var(--ease);
+}
+
+.rules-details[open] .rules-details-chevron {
+  transform: rotate(180deg);
+}
+
+.rules-details-sub {
+  margin: 0;
+  padding: 0 14px 11px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.rules-details[open] .rules-details-sub {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.rules-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 14px 14px 16px;
+}
+
+.rules-subsection .rules-section-head {
+  margin-bottom: 8px;
+}
+
+.rules-subsection .rules-section-sub {
+  margin-top: 3px;
+}
+
+@media (max-width: 720px) {
+  .rules-details-summary {
+    padding: 11px 12px;
+  }
+
+  .rules-details-body {
+    padding: 12px 10px 14px;
+  }
+}

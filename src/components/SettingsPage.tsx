@@ -63,7 +63,9 @@ const VIEW_OPTIONS: { value: DefaultViewSetting; label: string }[] = [
   { value: "flow", label: "Flow" },
   { value: "entries", label: "Entries" },
   { value: "review", label: "Review changes" },
+  { value: "agents", label: "Agents" },
   { value: "rules", label: "Rules" },
+  { value: "learn", label: "Learn" },
 ];
 
 const LANGUAGE_OPTIONS: { value: LanguageSetting; label: string }[] = [

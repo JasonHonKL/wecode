@@ -6,9 +6,15 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { t } from "../i18n";
 import type {
+  AgentEvent,
   AgentId,
   AgentInfo,
+  AgentRun,
   AnnotationRecord,
+  ManagerChatReply,
+  ManagerChatRequest,
+  ManagerEvent,
+  StartAgentRunRequest,
   AskEvent,
   AskRequest,
   AskResult,
@@ -215,4 +221,27 @@ export function onExplainEvent(handler: (e: ExplainEvent) => void): Promise<Unli
 
 export function onAskEvent(handler: (e: AskEvent) => void): Promise<UnlistenFn> {
   return listen<AskEvent>("ask:event", (e) => handler(e.payload));
+}
+
+// ---------------------------------------------------------------------------
+// Agent team (manager + workers)
+// ---------------------------------------------------------------------------
+
+export const listAgentRuns = () => invoke<AgentRun[]>("list_agent_runs", {});
+export const startAgentRun = (request: StartAgentRunRequest) =>
+  invoke<AgentRun>("start_agent_run", { ...request });
+export const stopAgentRun = (runId: string) => invoke<void>("stop_agent_run", { runId });
+export const getAgentRunLog = (runId: string, maxChars?: number | null) =>
+  invoke<string>("get_agent_run_log", { runId, maxChars: maxChars ?? null });
+export const managerChat = (request: ManagerChatRequest) =>
+  invoke<ManagerChatReply>("manager_chat", { ...request });
+export const cancelManagerChat = (requestId: string) =>
+  invoke<void>("cancel_manager_chat", { requestId });
+
+export function onAgentEvent(handler: (e: AgentEvent) => void): Promise<UnlistenFn> {
+  return listen<AgentEvent>("agent:event", (e) => handler(e.payload));
+}
+
+export function onManagerEvent(handler: (e: ManagerEvent) => void): Promise<UnlistenFn> {
+  return listen<ManagerEvent>("manager:event", (e) => handler(e.payload));
 }

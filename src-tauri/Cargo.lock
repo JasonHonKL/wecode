@@ -4234,6 +4234,7 @@ name = "wecode"
 version = "0.1.0"
 dependencies = [
  "globset",
+ "libc",
  "regex",
  "serde",
  "serde_json",

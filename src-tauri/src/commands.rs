@@ -702,6 +702,113 @@ pub async fn validate_review(
 }
 
 #[tauri::command]
+pub async fn manager_chat(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    message: String,
+    history: Vec<crate::agents::ManagerTurn>,
+    agent: String,
+    model: Option<String>,
+    language: Option<String>,
+) -> Result<crate::agents::ManagerChatReply, String> {
+    let project = current_project(&state)?;
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit = std::sync::Arc::new(move |ev: crate::agents::ManagerEvent| {
+            let _ = app_handle.emit("manager:event", &ev);
+        });
+        crate::agents::manager_chat_core(
+            &project.root,
+            &project.db_path,
+            &request_id,
+            &message,
+            &history,
+            &agent,
+            model.as_deref(),
+            language.as_deref(),
+            emit,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_manager_chat(request_id: String) {
+    wecode_explain::cancel_request(&request_id);
+}
+
+#[tauri::command]
+pub fn list_agent_runs(state: State<'_, AppState>) -> Result<Vec<crate::agents::AgentRun>, String> {
+    let project = current_project(&state)?;
+    Ok(crate::agents::list_agent_runs_core(&project.db_path))
+}
+
+#[tauri::command]
+pub async fn start_agent_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+    prompt: String,
+    slug: Option<String>,
+    branch: Option<String>,
+    worktree_path: Option<String>,
+    agent: String,
+    model: Option<String>,
+    base_branch: Option<String>,
+) -> Result<crate::agents::AgentRun, String> {
+    let project = current_project(&state)?;
+    let data_dir = state.data_dir.clone();
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit = std::sync::Arc::new(move |ev: crate::agents::AgentEvent| {
+            let _ = app_handle.emit("agent:event", &ev);
+        });
+        crate::agents::start_agent_run_core(
+            &project.root,
+            &project.db_path,
+            &data_dir,
+            &title,
+            &prompt,
+            slug.as_deref(),
+            branch.as_deref(),
+            worktree_path.as_deref(),
+            &agent,
+            model.as_deref(),
+            base_branch.as_deref(),
+            emit,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn stop_agent_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    run_id: String,
+) -> Result<(), String> {
+    let project = current_project(&state)?;
+    let app_handle = app.clone();
+    let emit = std::sync::Arc::new(move |ev: crate::agents::AgentEvent| {
+        let _ = app_handle.emit("agent:event", &ev);
+    });
+    crate::agents::stop_agent_run_core(&project.db_path, &run_id, emit)
+}
+
+#[tauri::command]
+pub fn get_agent_run_log(
+    state: State<'_, AppState>,
+    run_id: String,
+    max_chars: Option<u32>,
+) -> Result<String, String> {
+    let data_dir = state.data_dir.clone();
+    crate::agents::get_agent_run_log_core(&data_dir, &run_id, max_chars)
+}
+
+#[tauri::command]
 pub async fn commit_and_push_worktree(
     state: State<'_, AppState>,
     worktree_path: String,

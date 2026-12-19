@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   Info,
   LoaderCircle,
   Pencil,
@@ -24,6 +25,13 @@ import {
 import type { ReviewRule, ReviewRules, RuleKind } from "../../types/wire";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
+
+const INSTRUCTION_EXAMPLES = [
+  "Every new exported function has a test",
+  "Avoid `any`; keep types strict and explain risky changes",
+  "Keep API responses backwards compatible",
+  "Don’t change generated fixtures",
+];
 
 interface RuleFormState {
   mode: "add" | "edit";
@@ -311,6 +319,7 @@ export function RulesView() {
   const builtinRules = (rules ?? []).filter((r) => r.builtin && r.kind !== "agent");
   const customRules = (rules ?? []).filter((r) => !r.builtin && r.kind !== "agent");
   const agentRules = (rules ?? []).filter((r) => r.kind === "agent");
+  const enabledAutomaticCount = [...builtinRules, ...customRules].filter((r) => r.enabled).length;
 
   const patternFormActive = Boolean(form && form.kind !== "agent");
   const agentFormActive = Boolean(form && form.kind === "agent");
@@ -467,26 +476,32 @@ export function RulesView() {
 
   const renderAgentForm = () => {
     if (!form || form.kind !== "agent") return null;
+    const appendExample = (example: string) => {
+      setForm((prev) => {
+        if (!prev) return prev;
+        const current = prev.prompt.trimEnd();
+        const nextPrompt = current ? `${current}\n${example}` : example;
+        return { ...prev, prompt: nextPrompt };
+      });
+    };
     return (
       <div
-        className="rules-form"
+        className="rules-form rules-form--instruction"
         role="group"
-        aria-label={
-          form.mode === "edit" ? t("Edit agent rule") : t("Add agent rule")
-        }
+        aria-label={form.mode === "edit" ? t("Edit instruction") : t("Add instruction")}
       >
         <div className="rules-form-head">
           <div className="section-label">
-            {form.mode === "edit" ? t("Edit agent rule") : t("New agent rule")}
+            {form.mode === "edit" ? t("Edit instruction") : t("New instruction")}
           </div>
         </div>
 
         <label className="rules-field" htmlFor="rules-form-prompt">
-          <span className="rules-field-label">{t("What should the agent check?")}</span>
+          <span className="rules-field-label">{t("Instruction")}</span>
           <textarea
             id="rules-form-prompt"
             className="rules-textarea"
-            rows={3}
+            rows={4}
             value={form.prompt}
             onChange={(e) => patchForm({ prompt: e.target.value })}
             placeholder={t("e.g. Every new exported function has a test, and no breaking API changes without a note")}
@@ -495,20 +510,28 @@ export function RulesView() {
             autoFocus
           />
           <span className="rules-field-help">
-            {t("The first line becomes the rule title; the full text is the prompt sent to your local coding agent during validation.")}
+            {t("Write it in plain language. The first ~80 characters become the title; your agent reads the full text during validation.")}
           </span>
         </label>
 
-        <div className="rules-form-row">
-          <div className="rules-form-enabled">
-            <ToggleSwitch
-              checked={form.enabled}
-              onToggle={() => patchForm({ enabled: !form.enabled })}
-              label={t("Rule enabled")}
-              disabled={savingFormDisabled}
-            />
-            <span className="rules-field-label">{t("Enabled")}</span>
+        <div className="rules-examples" role="group" aria-label={t("Example instructions")}>
+          <span className="rules-examples-label">{t("Try an example")}</span>
+          <div className="rules-example-chips">
+            {INSTRUCTION_EXAMPLES.map((example) => (
+              <button
+                key={example}
+                type="button"
+                className="rules-example-chip"
+                onClick={() => appendExample(example)}
+                disabled={savingFormDisabled}
+              >
+                {t(example)}
+              </button>
+            ))}
           </div>
+        </div>
+
+        <div className="rules-form-row">
           <div className="rules-form-actions">
             <button
               type="button"
@@ -550,9 +573,9 @@ export function RulesView() {
         <header className="rules-header">
           <div className="rules-head-copy">
             <div className="eyebrow">{t("Rules")}</div>
-            <h1 className="rules-title">{t("What must be true before a PR")}</h1>
+            <h1 className="rules-title">{t("Instructions your agents follow")}</h1>
             <p className="rules-sub">
-              {t("Deterministic checks scan added lines and changed paths in seconds. Agent rules ask your local coding agent to judge the change — rules run on the Validate step when creating a PR.")}
+              {t("Tell your agents what good changes look like in plain language. Your agent checks each enabled instruction during Validate in Create PR. Fast local scans are optional.")}
             </p>
           </div>
           <div className="rules-save" role="status" aria-live="polite">
@@ -602,190 +625,45 @@ export function RulesView() {
           <RulesSkeleton />
         ) : rules ? (
           <div className="rules-sections">
-            {/* 1. Built-in checks */}
-            <section className="rules-section" aria-labelledby="rules-builtin-heading">
+            {/* Primary: natural-language agent instructions */}
+            <section
+              className="rules-section rules-instructions"
+              aria-labelledby="rules-instructions-heading"
+            >
               <div className="rules-section-head">
                 <div className="rules-section-copy">
-                  <div className="section-label" id="rules-builtin-heading">
-                    {t("Built-in checks")}
+                  <div className="section-label" id="rules-instructions-heading">
+                    {t("Agent instructions")}
                   </div>
                   <p className="rules-section-sub">
-                    {t("Fast deterministic checks included with WeCode. Disable any you don’t want to run before a PR.")}
-                  </p>
-                </div>
-              </div>
-              {builtinRules.length === 0 ? (
-                <div className="rules-empty">{t("No built-in checks available.")}</div>
-              ) : (
-                <div className="rules-list">
-                  {builtinRules.map((rule) => {
-                    const hint = builtinRuleHint(rule.id);
-                    const detail = ruleDetail(rule);
-                    return (
-                      <div
-                        key={rule.id}
-                        className={`rules-row${rule.enabled ? "" : " is-off"}`}
-                      >
-                        <ToggleSwitch
-                          checked={rule.enabled}
-                          onToggle={() => toggleRule(rule)}
-                          label={t(rule.enabled ? "Disable {name}" : "Enable {name}", {
-                            name: rule.title,
-                          })}
-                        />
-                        <div className="rules-row-main">
-                          <div className="rules-row-title-line">
-                            <span className="rules-row-title">{rule.title}</span>
-                          </div>
-                          {hint ? <p className="rules-row-desc">{hint}</p> : null}
-                          <div className="rules-row-detail">
-                            <span className="rules-kind-tag">{resultKindLabel(rule.kind)}</span>
-                            {detail ? (
-                              <>
-                                <span className="dot-sep" aria-hidden="true">
-                                  ·
-                                </span>
-                                <code className="rules-pattern" title={detail}>
-                                  {detail}
-                                </code>
-                              </>
-                            ) : null}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* 2. Pattern & path rules */}
-            <section className="rules-section" aria-labelledby="rules-custom-heading">
-              <div className="rules-section-head">
-                <div className="rules-section-copy">
-                  <div className="section-label" id="rules-custom-heading">
-                    {t("Pattern & path rules")}
-                  </div>
-                  <p className="rules-section-sub">
-                    {t("Your own deterministic checks on added lines or changed files.")}
+                    {t("Plain-language guidance your local coding agent checks during validation. Toggle one off to skip it.")}
                   </p>
                 </div>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm rules-add-btn"
-                  onClick={openAddRule}
-                  disabled={formSaving}
-                >
-                  <Plus size={13} aria-hidden="true" /> {t("Add rule")}
-                </button>
-              </div>
-
-              {patternFormActive ? renderPatternForm() : null}
-
-              {customRules.length === 0 ? (
-                <div className="rules-empty">
-                  {t("No pattern or path rules yet. Add one to check added lines or changed files before a PR.")}
-                </div>
-              ) : (
-                <div className="rules-list">
-                  {customRules.map((rule) => {
-                    const detail = ruleDetail(rule);
-                    return (
-                      <div
-                        key={rule.id}
-                        className={`rules-row${rule.enabled ? "" : " is-off"}`}
-                      >
-                        <ToggleSwitch
-                          checked={rule.enabled}
-                          onToggle={() => toggleRule(rule)}
-                          label={t(rule.enabled ? "Disable {name}" : "Enable {name}", {
-                            name: rule.title || t("rule"),
-                          })}
-                        />
-                        <div className="rules-row-main">
-                          <div className="rules-row-title-line">
-                            <span className="rules-row-title">
-                              {rule.title || t("Untitled rule")}
-                            </span>
-                          </div>
-                          <div className="rules-row-detail">
-                            <span className="rules-kind-tag">{resultKindLabel(rule.kind)}</span>
-                            <span className="dot-sep" aria-hidden="true">
-                              ·
-                            </span>
-                            <span className="rules-detail-label">
-                              {rule.kind === "no_pattern" ? t("Pattern:") : t("Paths:")}
-                            </span>
-                            <code className="rules-pattern" title={detail}>
-                              {detail || "—"}
-                            </code>
-                          </div>
-                        </div>
-                        <div className="rules-row-actions">
-                          <button
-                            type="button"
-                            className="rules-icon-btn"
-                            onClick={() => openEditRule(rule)}
-                            title={t("Edit {name}", { name: rule.title || t("rule") })}
-                            aria-label={t("Edit {name}", { name: rule.title || t("rule") })}
-                            disabled={formSaving}
-                          >
-                            <Pencil size={13} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            className="rules-icon-btn is-danger"
-                            onClick={() => deleteRule(rule)}
-                            title={t("Delete {name}", { name: rule.title || t("rule") })}
-                            aria-label={t("Delete {name}", { name: rule.title || t("rule") })}
-                            disabled={formSaving}
-                          >
-                            <Trash2 size={13} aria-hidden="true" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* 3. Agent rules */}
-            <section className="rules-section" aria-labelledby="rules-agent-heading">
-              <div className="rules-section-head">
-                <div className="rules-section-copy">
-                  <div className="section-label" id="rules-agent-heading">
-                    {t("Agent rules")}
-                  </div>
-                  <p className="rules-section-sub">
-                    {t("Judged by your local coding agent during validation.")}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm rules-add-btn"
+                  className="btn btn-primary btn-sm rules-add-btn"
                   onClick={openAddAgentRule}
                   disabled={formSaving}
                 >
-                  <Plus size={13} aria-hidden="true" /> {t("Add agent rule")}
+                  <Plus size={13} aria-hidden="true" /> {t("Add instruction")}
                 </button>
               </div>
 
               {agentFormActive ? renderAgentForm() : null}
 
               {agentRules.length === 0 ? (
-                <div className="rules-empty">
-                  {t("No agent rules yet. Add one to have your local coding agent judge the change.")}
+                <div className="rules-empty rules-empty--instructions">
+                  {t("No instructions yet. Add one in plain language and your agent will check it during validation.")}
                 </div>
               ) : (
-                <div className="rules-list">
+                <div className="rules-list rules-instructions-list">
                   {agentRules.map((rule) => {
-                    const text = rule.prompt || rule.title || t("Untitled agent rule");
-                    const label = titleFromPrompt(text, 60) || t("agent rule");
+                    const text = rule.prompt || rule.title || t("Untitled instruction");
+                    const label = titleFromPrompt(text, 60) || t("instruction");
                     return (
                       <div
                         key={rule.id}
-                        className={`rules-row${rule.enabled ? "" : " is-off"}`}
+                        className={`rules-row rules-instruction-row${rule.enabled ? "" : " is-off"}`}
                       >
                         <ToggleSwitch
                           checked={rule.enabled}
@@ -796,10 +674,12 @@ export function RulesView() {
                         />
                         <div className="rules-row-main">
                           <div className="rules-row-title-line">
-                            <span className="rules-row-title rules-row-title--prompt">{text}</span>
+                            <span className="rules-row-title rules-row-title--prompt rules-instruction-text">
+                              {text}
+                            </span>
                           </div>
                           <div className="rules-row-detail">
-                            <span className="rules-kind-tag">{resultKindLabel(rule.kind)}</span>
+                            <span className="rules-kind-tag">{t("Checked by your agent")}</span>
                           </div>
                         </div>
                         {rule.builtin ? null : (
@@ -833,10 +713,183 @@ export function RulesView() {
               )}
             </section>
 
+            {/* Secondary: optional deterministic checks (collapsed by default) */}
+            <details className="rules-details">
+              <summary className="rules-details-summary">
+                <span className="rules-details-title">
+                  {t("Automatic checks (optional) · {enabled} enabled", {
+                    enabled: enabledAutomaticCount,
+                  })}
+                </span>
+                <ChevronDown size={15} className="rules-details-chevron" aria-hidden="true" />
+              </summary>
+              <p className="rules-details-sub">
+                {t("Fast local scans of added lines and changed paths — they don’t call an agent.")}
+              </p>
+
+              <div className="rules-details-body">
+                <section
+                  className="rules-section rules-subsection"
+                  aria-labelledby="rules-builtin-heading"
+                >
+                  <div className="rules-section-head">
+                    <div className="rules-section-copy">
+                      <div className="section-label" id="rules-builtin-heading">
+                        {t("Built-in checks")}
+                      </div>
+                      <p className="rules-section-sub">
+                        {t("Fast deterministic checks included with WeCode. Disable any you don’t want to run before a PR.")}
+                      </p>
+                    </div>
+                  </div>
+                  {builtinRules.length === 0 ? (
+                    <div className="rules-empty">{t("No built-in checks available.")}</div>
+                  ) : (
+                    <div className="rules-list">
+                      {builtinRules.map((rule) => {
+                        const hint = builtinRuleHint(rule.id);
+                        const detail = ruleDetail(rule);
+                        return (
+                          <div
+                            key={rule.id}
+                            className={`rules-row${rule.enabled ? "" : " is-off"}`}
+                          >
+                            <ToggleSwitch
+                              checked={rule.enabled}
+                              onToggle={() => toggleRule(rule)}
+                              label={t(rule.enabled ? "Disable {name}" : "Enable {name}", {
+                                name: rule.title,
+                              })}
+                            />
+                            <div className="rules-row-main">
+                              <div className="rules-row-title-line">
+                                <span className="rules-row-title">{rule.title}</span>
+                              </div>
+                              {hint ? <p className="rules-row-desc">{hint}</p> : null}
+                              <div className="rules-row-detail">
+                                <span className="rules-kind-tag">
+                                  {resultKindLabel(rule.kind)}
+                                </span>
+                                {detail ? (
+                                  <>
+                                    <span className="dot-sep" aria-hidden="true">
+                                      ·
+                                    </span>
+                                    <code className="rules-pattern" title={detail}>
+                                      {detail}
+                                    </code>
+                                  </>
+                                ) : null}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                <section
+                  className="rules-section rules-subsection"
+                  aria-labelledby="rules-custom-heading"
+                >
+                  <div className="rules-section-head">
+                    <div className="rules-section-copy">
+                      <div className="section-label" id="rules-custom-heading">
+                        {t("Pattern & path rules")}
+                      </div>
+                      <p className="rules-section-sub">
+                        {t("Your own deterministic checks on added lines or changed files.")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm rules-add-btn"
+                      onClick={openAddRule}
+                      disabled={formSaving}
+                    >
+                      <Plus size={13} aria-hidden="true" /> {t("Add rule")}
+                    </button>
+                  </div>
+
+                  {patternFormActive ? renderPatternForm() : null}
+
+                  {customRules.length === 0 ? (
+                    <div className="rules-empty">
+                      {t("No pattern or path rules yet. Add one to check added lines or changed files before a PR.")}
+                    </div>
+                  ) : (
+                    <div className="rules-list">
+                      {customRules.map((rule) => {
+                        const detail = ruleDetail(rule);
+                        return (
+                          <div
+                            key={rule.id}
+                            className={`rules-row${rule.enabled ? "" : " is-off"}`}
+                          >
+                            <ToggleSwitch
+                              checked={rule.enabled}
+                              onToggle={() => toggleRule(rule)}
+                              label={t(rule.enabled ? "Disable {name}" : "Enable {name}", {
+                                name: rule.title || t("rule"),
+                              })}
+                            />
+                            <div className="rules-row-main">
+                              <div className="rules-row-title-line">
+                                <span className="rules-row-title">
+                                  {rule.title || t("Untitled rule")}
+                                </span>
+                              </div>
+                              <div className="rules-row-detail">
+                                <span className="rules-kind-tag">
+                                  {resultKindLabel(rule.kind)}
+                                </span>
+                                <span className="dot-sep" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="rules-detail-label">
+                                  {rule.kind === "no_pattern" ? t("Pattern:") : t("Paths:")}
+                                </span>
+                                <code className="rules-pattern" title={detail}>
+                                  {detail || "—"}
+                                </code>
+                              </div>
+                            </div>
+                            <div className="rules-row-actions">
+                              <button
+                                type="button"
+                                className="rules-icon-btn"
+                                onClick={() => openEditRule(rule)}
+                                title={t("Edit {name}", { name: rule.title || t("rule") })}
+                                aria-label={t("Edit {name}", { name: rule.title || t("rule") })}
+                                disabled={formSaving}
+                              >
+                                <Pencil size={13} aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                className="rules-icon-btn is-danger"
+                                onClick={() => deleteRule(rule)}
+                                title={t("Delete {name}", { name: rule.title || t("rule") })}
+                                aria-label={t("Delete {name}", { name: rule.title || t("rule") })}
+                                disabled={formSaving}
+                              >
+                                <Trash2 size={13} aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </div>
+            </details>
+
             <div className="rules-footnote">
               <Info size={13} aria-hidden="true" />
               <span>
-                {t("Rules apply to every PR you create in this project. They’re stored with this project’s workspace data.")}
+                {t("The Validate step in Create PR asks your agent to check each instruction and reports pass / needs attention.")}
               </span>
             </div>
           </div>

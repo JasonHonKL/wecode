@@ -17,14 +17,8 @@ import {
 } from "lucide-react";
 import { getModelForAgent, getUiLanguage, useAppSettings } from "../../lib/appSettings";
 import { t, tCount, useI18n } from "../../i18n";
-import { errMsg, genRequestId } from "../../lib/format";
-import {
-  cancelExplain,
-  explainChange,
-  getChangeAnnotation,
-  getReviewOverview,
-  listWorktrees,
-} from "../../lib/ipc";
+import { errMsg } from "../../lib/format";
+import { getReviewOverview, listWorktrees } from "../../lib/ipc";
 import {
   countChangeKinds,
   fileReviewId,
@@ -42,6 +36,23 @@ import {
   symbolReviewId,
 } from "../../lib/prReview";
 import { layoutAllChanges, layoutFocusGraph, sortSymbolChanges } from "../../lib/reviewLayout";
+import {
+  cacheReviewOverview,
+  cancelReviewBatch,
+  dismissReviewBatch,
+  getCachedReviewOverview,
+  getReviewScroll,
+  getReviewSessionSnapshot,
+  invalidateReviewOverviewCache,
+  recordReviewAnnotation,
+  rememberReviewFocus,
+  rememberReviewGraphMode,
+  rememberReviewScroll,
+  rememberReviewWorktree,
+  runReviewBatch,
+  useReviewSession,
+  type ReviewBatchState as BatchState,
+} from "../../lib/reviewSession";
 import type {
   AgentId,
   AgentInfo,
@@ -61,6 +72,8 @@ import { ReviewPrPurpose } from "../review/ReviewPrPurpose";
 /** Legible floor for automatic Focus-node fit (keeps the focused change centered + readable). */
 const REVIEW_FOCUS_FIT_SCALE = 0.75;
 
+const EMPTY_EXPLAINED_IDS = new Set<string>();
+
 interface PrReviewViewProps {
   refreshTick: number;
   agents: AgentInfo[];
@@ -73,23 +86,10 @@ interface PrReviewViewProps {
   onOpenInGraph: (id: string) => void;
   /** Switches to the Rules tab (used by the Create PR wizard when no rules are enabled). */
   onOpenRules: () => void;
-}
-
-interface BatchFailed {
-  symbolId: string;
-  name: string;
-}
-
-interface BatchState {
-  status: "running" | "done";
-  total: number;
-  processed: number;
-  explained: number;
-  skipped: number;
-  failed: BatchFailed[];
-  currentName: string | null;
-  currentSymbolId: string | null;
-  cancelled: boolean;
+  /** Optional handoff from Agents: preselect this worktree path once loaded. */
+  initialWorktreePath?: string | null;
+  /** Increments on every handoff so repeated jumps re-apply the selection. */
+  initialWorktreeNonce?: number;
 }
 
 function batchSummaryText(state: BatchState): string {
@@ -139,6 +139,8 @@ export function PrReviewView({
   onOpenSymbol,
   onOpenInGraph,
   onOpenRules,
+  initialWorktreePath = null,
+  initialWorktreeNonce = 0,
 }: PrReviewViewProps) {
   const { t, lang } = useI18n();
   useAppSettings();
@@ -149,7 +151,16 @@ export function PrReviewView({
   const [worktrees, setWorktrees] = useState<WorktreeInfo[] | null>(null);
   const [worktreesLoading, setWorktreesLoading] = useState(true);
   const [worktreesError, setWorktreesError] = useState<string | null>(null);
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(() => {
+    const stored = getReviewSessionSnapshot().worktreePath;
+    const handoff = initialWorktreePath?.trim() || "";
+    if (handoff && (initialWorktreeNonce ?? 0) > 0 && stored !== handoff) return null;
+    return stored;
+  });
+  const [missingWorktreePath, setMissingWorktreePath] = useState<string | null>(null);
+  const missingWorktreePathRef = useRef<string | null>(null);
+  const appliedInitialNonceRef = useRef<number | null>(null);
+  const worktreePickerRef = useRef<HTMLElement | null>(null);
 
   /* -------------------------------- overview ------------------------------- */
 
@@ -165,8 +176,12 @@ export function PrReviewView({
   /* ------------------------------ review state ----------------------------- */
 
   const [reviewed, setReviewed] = useState<Set<string>>(new Set());
-  const [focusSel, setFocusSel] = useState<{ path: string; id: string } | null>(null);
-  const [graphMode, setGraphMode] = useState<"focus" | "all">("focus");
+  const [focusSel, setFocusSel] = useState<{ path: string; id: string } | null>(
+    () => getReviewSessionSnapshot().focus,
+  );
+  const [graphMode, setGraphMode] = useState<"focus" | "all">(
+    () => getReviewSessionSnapshot().graphMode,
+  );
   const [graphExpanded, setGraphExpanded] = useState(false);
   const [createPrOpen, setCreatePrOpen] = useState(false);
   const [detailFlash, setDetailFlash] = useState(0);
@@ -180,18 +195,15 @@ export function PrReviewView({
 
   /* --------------------------- explanations (batch) ------------------------ */
 
-  const [explainedIds, setExplainedIds] = useState<Set<string>>(new Set());
-  const [liveAnnotation, setLiveAnnotation] = useState<{
-    symbolId: string;
-    record: AnnotationRecord;
-    tick: number;
-  } | null>(null);
-  const annotationTickRef = useRef(0);
-  const [batch, setBatch] = useState<BatchState | null>(null);
-  const batchCancelRef = useRef(false);
-  const batchRunSeqRef = useRef(0);
-  const activeBatchRequestRef = useRef<string | null>(null);
+  const session = useReviewSession();
+  const explainedIds =
+    session.explainedWorktreePath === selectedPath ? session.explainedIds : EMPTY_EXPLAINED_IDS;
+  const batch = session.batch && session.batch.worktreePath === selectedPath ? session.batch : null;
+  const liveAnnotation = session.lastAnnotation;
 
+  const reviewViewRef = useRef<HTMLDivElement | null>(null);
+  const restoredScrollRef = useRef(false);
+  const prevSelectedPathRef = useRef<string | null>(selectedPath);
   const detailAnchorRef = useRef<HTMLDivElement | null>(null);
   const otherRowRefs = useRef<Map<string, HTMLLIElement>>(new Map());
   const reload = useCallback(() => setNonce((n) => n + 1), []);
@@ -217,10 +229,47 @@ export function PrReviewView({
       .then((list) => {
         if (!alive) return;
         const next = Array.isArray(list) ? list : [];
+        const linked = next.filter((w) => !w.isMain);
         setWorktrees(next);
         setWorktreesLoading(false);
+
+        const wantedPath = initialWorktreePath?.trim() || "";
+        const wantedNonce = initialWorktreeNonce ?? 0;
+        if (wantedPath && wantedNonce > 0 && appliedInitialNonceRef.current !== wantedNonce) {
+          appliedInitialNonceRef.current = wantedNonce;
+          const match = linked.find((w) => w.path === wantedPath || w.relativePath === wantedPath);
+          if (match) {
+            missingWorktreePathRef.current = null;
+            setMissingWorktreePath(null);
+            setSelectedPath(match.path);
+          } else {
+            missingWorktreePathRef.current = wantedPath;
+            setMissingWorktreePath(wantedPath);
+            setSelectedPath(null);
+          }
+          return;
+        }
+
+        // Keep the calm "worktree not found" notice until the worktree appears, the user
+        // changes worktree, or a new handoff arrives.
+        if (missingWorktreePathRef.current) {
+          const missingPath = missingWorktreePathRef.current;
+          const recovered = linked.find(
+            (w) => w.path === missingPath || w.relativePath === missingPath,
+          );
+          if (recovered) {
+            missingWorktreePathRef.current = null;
+            setMissingWorktreePath(null);
+            setSelectedPath(recovered.path);
+            return;
+          }
+          setSelectedPath((prev) =>
+            prev && linked.some((w) => w.path === prev) ? prev : null,
+          );
+          return;
+        }
+
         setSelectedPath((prev) => {
-          const linked = next.filter((w) => !w.isMain);
           if (prev && linked.some((w) => w.path === prev)) return prev;
           if (linked.length === 1) return linked[0].path;
           return null;
@@ -234,7 +283,7 @@ export function PrReviewView({
     return () => {
       alive = false;
     };
-  }, [refreshTick, nonce]);
+  }, [refreshTick, nonce, initialWorktreePath, initialWorktreeNonce]);
 
   /* ------------------------------ load overview ---------------------------- */
 
@@ -246,12 +295,17 @@ export function PrReviewView({
       return;
     }
     let alive = true;
+    // Show the cached overview immediately when returning to a worktree; refresh quietly after.
+    const cached = getCachedReviewOverview(selectedPath);
+    if (cached) setOverview({ path: selectedPath, payload: cached });
     setOverviewLoading(true);
     setOverviewError(null);
     getReviewOverview(selectedPath)
       .then((payload) => {
         if (!alive) return;
-        setOverview({ path: selectedPath, payload: normalizeOverview(payload) });
+        const normalized = normalizeOverview(payload);
+        cacheReviewOverview(selectedPath, normalized);
+        setOverview({ path: selectedPath, payload: normalized });
         setOverviewRev((n) => n + 1);
         setOverviewLoading(false);
       })
@@ -266,9 +320,17 @@ export function PrReviewView({
     };
   }, [selectedPath, refreshTick, nonce]);
 
-  // Reset per-worktree view state whenever the worktree changes.
+  // Reset per-worktree view state only when the worktree actually changes (not on restored mounts).
   useEffect(() => {
+    if (prevSelectedPathRef.current === selectedPath) return;
+    prevSelectedPathRef.current = selectedPath;
+    rememberReviewWorktree(selectedPath);
+    setFocusSel(null);
+    rememberReviewFocus(null);
     setGraphMode("focus");
+    rememberReviewGraphMode("focus");
+    restoredScrollRef.current = false;
+    if (reviewViewRef.current) reviewViewRef.current.scrollTop = 0;
     setGraphExpanded(false);
     setCreatePrOpen(false);
     setPreview(null);
@@ -277,22 +339,24 @@ export function PrReviewView({
     setScrollRequest(null);
   }, [selectedPath]);
 
-  // Cancel any in-flight batch explanation when the worktree/overview changes or on unmount.
   useEffect(() => {
-    return () => {
-      batchRunSeqRef.current += 1;
-      batchCancelRef.current = true;
-      const id = activeBatchRequestRef.current;
-      activeBatchRequestRef.current = null;
-      if (id) void cancelExplain(id).catch(() => {});
-    };
-  }, [selectedPath, overviewRev]);
+    rememberReviewFocus(focusSel);
+  }, [focusSel]);
 
   useEffect(() => {
-    setBatch(null);
-    setExplainedIds(new Set());
-    setLiveAnnotation(null);
-  }, [selectedPath, overviewRev]);
+    rememberReviewGraphMode(graphMode);
+  }, [graphMode]);
+
+  // Restore the scroll position once the worktree content is present again.
+  useEffect(() => {
+    if (restoredScrollRef.current) return;
+    if (!selectedPath) return;
+    if (!currentOverview && !overviewError) return;
+    const el = reviewViewRef.current;
+    if (!el) return;
+    el.scrollTop = getReviewScroll(selectedPath);
+    restoredScrollRef.current = true;
+  }, [selectedPath, currentOverview, overviewError]);
 
   /* ------------------------------ derived data ----------------------------- */
 
@@ -396,22 +460,28 @@ export function PrReviewView({
 
   const handleAnnotationKnown = useCallback((symbolId: string, record: AnnotationRecord) => {
     if (!record) return;
-    if (record.fresh) {
-      setExplainedIds((prev) => {
-        if (prev.has(symbolId)) return prev;
-        const next = new Set(prev);
-        next.add(symbolId);
-        return next;
-      });
-    }
-    annotationTickRef.current += 1;
-    setLiveAnnotation({ symbolId, record, tick: annotationTickRef.current });
+    recordReviewAnnotation(symbolId, record);
   }, []);
 
   const handleSelectWorktree = (path: string) => {
     if (path === selectedPath) return;
+    missingWorktreePathRef.current = null;
+    setMissingWorktreePath(null);
     setOverviewError(null);
     setSelectedPath(path);
+  };
+
+  const focusWorktreePicker = () => {
+    missingWorktreePathRef.current = null;
+    setMissingWorktreePath(null);
+    const el = worktreePickerRef.current;
+    if (!el) return;
+    const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth";
+    el.scrollIntoView({ block: "start", behavior });
+    const current =
+      el.querySelector<HTMLElement>(".review-worktree.is-selected") ??
+      el.querySelector<HTMLElement>(".review-worktree");
+    current?.focus({ preventScroll: true });
   };
 
   const setFocusId = useCallback(
@@ -488,122 +558,22 @@ export function PrReviewView({
   /* --------------------------- batch explain-all --------------------------- */
 
   const cancelExplanationBatch = () => {
-    batchCancelRef.current = true;
-    batchRunSeqRef.current += 1;
-    const id = activeBatchRequestRef.current;
-    activeBatchRequestRef.current = null;
-    if (id) void cancelExplain(id).catch(() => {});
-    setBatch((prev) =>
-      prev && prev.status === "running"
-        ? { ...prev, status: "done", cancelled: true, currentName: null, currentSymbolId: null }
-        : prev,
-    );
+    cancelReviewBatch();
   };
 
-  const runExplanationBatch = async (targetIds?: string[]) => {
+  const runExplanationBatch = (targetIds?: string[]) => {
     if (!selectedAgent || !selectedWorktree || !currentOverview) return;
     if (batch?.status === "running") return;
     const targets = targetIds
       ? orderedSymbols.filter((s) => targetIds.includes(s.node.id))
       : orderedSymbols;
     if (targets.length === 0) return;
-
-    const seq = ++batchRunSeqRef.current;
-    batchCancelRef.current = false;
-    activeBatchRequestRef.current = null;
-    const wtPath = selectedWorktree.path;
-    const agent = selectedAgent;
-    const modelArg = model ?? null;
-    const langArg = getUiLanguage();
-
-    let processed = 0;
-    let explained = 0;
-    let skipped = 0;
-    const failures: BatchFailed[] = [];
-
-    setBatch({
-      status: "running",
-      total: targets.length,
-      processed: 0,
-      explained: 0,
-      skipped: 0,
-      failed: [],
-      currentName: targets[0]?.node.name ?? null,
-      currentSymbolId: targets[0]?.node.id ?? null,
-      cancelled: false,
-    });
-
-    for (const sym of targets) {
-      if (seq !== batchRunSeqRef.current || batchCancelRef.current) break;
-      const symbolId = sym.node.id;
-      let needExplain = true;
-      try {
-        const cached = await getChangeAnnotation(wtPath, symbolId, langArg);
-        if (seq !== batchRunSeqRef.current || batchCancelRef.current) break;
-        if (cached && cached.fresh) {
-          skipped += 1;
-          needExplain = false;
-          handleAnnotationKnown(symbolId, cached);
-        }
-      } catch {
-        // Cache lookup failed — fall through and generate a fresh explanation.
-      }
-      if (needExplain) {
-        if (seq !== batchRunSeqRef.current || batchCancelRef.current) break;
-        const requestId = genRequestId();
-        activeBatchRequestRef.current = requestId;
-        setBatch((prev) =>
-          prev && prev.status === "running"
-            ? { ...prev, currentName: sym.node.name, currentSymbolId: symbolId }
-            : prev,
-        );
-        try {
-          const rec = await explainChange({
-            requestId,
-            worktreePath: wtPath,
-            symbolId,
-            agent,
-            model: modelArg,
-            language: langArg,
-            force: false,
-          });
-          if (seq !== batchRunSeqRef.current || batchCancelRef.current) break;
-          explained += 1;
-          handleAnnotationKnown(symbolId, rec);
-        } catch {
-          if (seq !== batchRunSeqRef.current || batchCancelRef.current) break;
-          failures.push({ symbolId, name: sym.node.name });
-        } finally {
-          activeBatchRequestRef.current = null;
-        }
-      }
-      processed += 1;
-      setBatch((prev) =>
-        prev && prev.status === "running"
-          ? {
-              ...prev,
-              processed,
-              explained,
-              skipped,
-              failed: [...failures],
-            }
-          : prev,
-      );
-    }
-
-    if (seq !== batchRunSeqRef.current) return;
-    const cancelled = batchCancelRef.current;
-    activeBatchRequestRef.current = null;
-    setBatch({
-      status: "done",
-      total: targets.length,
-      processed,
-      explained,
-      skipped,
-      failed: [...failures],
-      currentName: null,
-      currentSymbolId: null,
-      cancelled,
+    void runReviewBatch({
+      worktreePath: selectedWorktree.path,
+      targets: targets.map((s) => ({ id: s.node.id, name: s.node.name })),
+      agent: selectedAgent,
+      model: model ?? null,
+      language: getUiLanguage(),
     });
   };
 
@@ -649,7 +619,13 @@ export function PrReviewView({
       : null;
 
   return (
-    <div className="review-view">
+    <div
+      className="review-view"
+      ref={reviewViewRef}
+      onScroll={(e) => {
+        if (selectedPath) rememberReviewScroll(selectedPath, e.currentTarget.scrollTop);
+      }}
+    >
       <div className="review-inner">
         <header className="review-header">
           <div className="eyebrow">{t("Review changes")}</div>
@@ -659,7 +635,11 @@ export function PrReviewView({
           </p>
         </header>
 
-        <section className="review-section" aria-labelledby="review-worktrees-heading">
+        <section
+          className="review-section"
+          aria-labelledby="review-worktrees-heading"
+          ref={worktreePickerRef}
+        >
           <div className="review-section-head">
             <div className="review-section-copy">
               <div className="section-label" id="review-worktrees-heading">
@@ -775,6 +755,34 @@ export function PrReviewView({
           ) : null}
         </section>
 
+        {!selectedWorktree &&
+        missingWorktreePath &&
+        worktrees !== null &&
+        !worktreesLoading &&
+        !worktreesError ? (
+          <div className="review-empty review-missing-worktree" role="status">
+            <div className="review-empty-icon" aria-hidden="true">
+              <GitPullRequest size={20} />
+            </div>
+            <div className="review-empty-title">{t("That worktree isn’t available to review")}</div>
+            <p className="review-empty-text">
+              {t(
+                "We couldn’t find this worktree under .worktrees/. It may have been removed, or it might still be starting up:",
+              )}{" "}
+              <code>{missingWorktreePath}</code>
+            </p>
+            <div className="review-missing-actions">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={reload} disabled={busy}>
+                <RefreshCw size={13} className={busy ? "spin" : ""} aria-hidden="true" />{" "}
+                {t("Refresh")}
+              </button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={focusWorktreePicker}>
+                {t("Change worktree")}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {selectedWorktree ? (
           overviewError ? (
             <div className="banner banner--error review-banner review-overview-error" role="alert">
@@ -814,6 +822,14 @@ export function PrReviewView({
                     {tCount(fileCount, "{n} file", "{n} files")} ·{" "}
                     {tCount(symbolCount, "{n} symbol", "{n} symbols")}
                   </span>
+                  <button
+                    type="button"
+                    className="link-btn review-change-worktree"
+                    onClick={focusWorktreePicker}
+                    title={t("Pick a different worktree")}
+                  >
+                    {t("Change worktree")}
+                  </button>
                   {orderedSymbols.length > 0 ? (
                     <span
                       className="review-change-counts"
@@ -1022,7 +1038,7 @@ export function PrReviewView({
                       <button
                         type="button"
                         className="icon-btn icon-btn--sm review-batch-dismiss"
-                        onClick={() => setBatch(null)}
+                        onClick={() => dismissReviewBatch()}
                         title={t("Dismiss")}
                         aria-label={t("Dismiss explanation summary")}
                       >
@@ -1322,6 +1338,8 @@ export function PrReviewView({
             }}
             onDone={() => {
               setCreatePrOpen(false);
+              invalidateReviewOverviewCache(selectedWorktree.path);
+              setOverview(null);
               reload();
             }}
           />

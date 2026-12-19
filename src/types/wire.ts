@@ -293,7 +293,9 @@ export type DefaultViewSetting =
   | "flow"
   | "entries"
   | "review"
-  | "rules";
+  | "agents"
+  | "rules"
+  | "learn";
 export type ThemeSetting = "dark" | "light" | "system";
 export type LanguageSetting = "en" | "zh";
 
@@ -581,4 +583,85 @@ export interface BriefCoverage {
   explained: number;
   /** Unexplained symbols, in explain order (functions first, then by file/line). */
   candidates: BriefCandidate[];
+}
+
+// ---------------------------------------------------------------------------
+// Agent team: manager chat + worker agents (each in its own git worktree)
+// ---------------------------------------------------------------------------
+
+export type AgentRunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+/** One worker agent run, persisted per project. */
+export interface AgentRun {
+  id: string;
+  title: string;
+  prompt: string;
+  agent: string;
+  model?: string | null;
+  worktreePath: string;
+  branch: string;
+  slug: string;
+  status: AgentRunStatus;
+  createdAt: number;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  exitCode?: number | null;
+  error?: string | null;
+}
+
+export interface StartAgentRunRequest {
+  title: string;
+  prompt: string;
+  slug?: string | null;
+  branch?: string | null;
+  /** Reuse an existing owned worktree instead of creating one from slug/branch. */
+  worktreePath?: string | null;
+  agent: AgentId | string;
+  model?: string | null;
+  baseBranch?: string | null;
+}
+
+export type AgentEventType = "status" | "chunk" | "done" | "error";
+
+export interface AgentEvent {
+  runId: string;
+  type: AgentEventType;
+  delta?: string | null;
+  message?: string | null;
+  run?: AgentRun | null;
+}
+
+/** A task suggested by the manager agent that the user can spawn as a worker run. */
+export interface ManagerTask {
+  title: string;
+  prompt: string;
+  slug?: string | null;
+  agent?: AgentId | string | null;
+}
+
+export interface ManagerTurn {
+  role: "user" | "manager";
+  content: string;
+}
+
+export interface ManagerChatRequest {
+  requestId: string;
+  message: string;
+  history?: ManagerTurn[];
+  agent: AgentId | string;
+  model?: string | null;
+  language?: LanguageSetting | null;
+}
+
+export interface ManagerChatReply {
+  reply: string;
+  tasks: ManagerTask[];
+}
+
+export interface ManagerEvent {
+  requestId: string;
+  type: AgentEventType;
+  delta?: string | null;
+  message?: string | null;
+  reply?: ManagerChatReply | null;
 }

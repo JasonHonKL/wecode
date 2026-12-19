@@ -135,7 +135,7 @@ fn check_ref_format_branch(dir: &Path, branch: &str) -> bool {
 /// Canonicalize `worktree_arg` and require it to be strictly inside `<root>/.worktrees/`.
 /// Refuses the main worktree, `.worktrees` itself, path traversal, missing `.worktrees`, and
 /// symlink escapes (anything whose canonical path leaves the owned directory).
-fn resolve_owned_worktree(project_root: &Path, worktree_arg: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_owned_worktree(project_root: &Path, worktree_arg: &str) -> Result<PathBuf, String> {
     let arg = worktree_arg.trim();
     if arg.is_empty() {
         return Err("Worktree path is empty".to_string());
@@ -177,7 +177,7 @@ fn resolve_owned_worktree(project_root: &Path, worktree_arg: &str) -> Result<Pat
 // Slug / branch sanitization
 // ---------------------------------------------------------------------------
 
-fn sanitize_slug(raw: &str) -> String {
+pub(crate) fn sanitize_slug(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut prev_dash = false;
     for ch in raw.chars() {
@@ -199,7 +199,7 @@ fn sanitize_slug(raw: &str) -> String {
     }
 }
 
-fn sanitize_branch(dir: &Path, raw: &str, fallback_slug: &str) -> String {
+pub(crate) fn sanitize_branch(dir: &Path, raw: &str, fallback_slug: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
         if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '/' | '.') {

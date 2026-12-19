@@ -7,8 +7,10 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import { matchesAnyGlob } from "../lib/rules";
 import type {
+  AgentEvent,
   AgentId,
   AgentInfo,
+  AgentRun,
   AnnotationRecord,
   AskEvent,
   AskResult,
@@ -30,6 +32,9 @@ import type {
   ImpactResult,
   IndexProgress,
   IndexSummary,
+  ManagerChatReply,
+  ManagerEvent,
+  ManagerTask,
   MapPayload,
   ModuleLink,
   ModuleNode,
@@ -859,6 +864,12 @@ export function installMockBackend(): void {
   };
   const emitAsk = (e: AskEvent) => {
     void emit("ask:event", e);
+  };
+  const emitAgent = (e: AgentEvent) => {
+    void emit("agent:event", e);
+  };
+  const emitManager = (e: ManagerEvent) => {
+    void emit("manager:event", e);
   };
 
   const contentHashFor = (targetKind: TargetKind, targetId: string, rev = revision): string => {
@@ -1910,6 +1921,58 @@ export function installMockBackend(): void {
     files: WorktreeChangedFile[] | null;
   }
 
+  // Agent runs (Manager-spawned or manual) + their worktrees/logs. Persisted to
+  // localStorage so old records survive a dev reload like the real backend store.
+  const AGENT_RUNS_KEY = "wecode.mock.agentRuns";
+  const loadStoredAgentRuns = (): { runs: AgentRun[]; logs: Record<string, string> } => {
+    try {
+      const raw = window.localStorage.getItem(AGENT_RUNS_KEY);
+      if (!raw) return { runs: [], logs: {} };
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return { runs: [], logs: {} };
+      const obj = parsed as { runs?: unknown; logs?: unknown };
+      const runs = Array.isArray(obj.runs)
+        ? obj.runs.filter(
+            (r): r is AgentRun =>
+              Boolean(r && typeof r === "object" && typeof (r as AgentRun).id === "string"),
+          )
+        : [];
+      const logs =
+        obj.logs && typeof obj.logs === "object"
+          ? (obj.logs as Record<string, string>)
+          : {};
+      return { runs, logs };
+    } catch {
+      return { runs: [], logs: {} };
+    }
+  };
+  const storedAgentState = loadStoredAgentRuns();
+  const agentRuns: AgentRun[] = storedAgentState.runs.map((run) => {
+    if (run.status !== "running" && run.status !== "queued") return run;
+    return {
+      ...run,
+      status: "cancelled",
+      finishedAt: run.finishedAt ?? Date.now(),
+      error: run.error ?? "Stopped when the window reloaded",
+    };
+  });
+  const agentRunLogs = new Map<string, string>();
+  for (const [id, text] of Object.entries(storedAgentState.logs)) {
+    if (typeof text === "string") agentRunLogs.set(id, text);
+  }
+  for (const run of agentRuns) if (!agentRunLogs.has(run.id)) agentRunLogs.set(run.id, "");
+  const stoppedRunIds = new Set<string>();
+  const persistAgentRuns = (): void => {
+    try {
+      const logs: Record<string, string> = {};
+      for (const [id, text] of agentRunLogs) logs[id] = text;
+      window.localStorage.setItem(AGENT_RUNS_KEY, JSON.stringify({ runs: agentRuns, logs }));
+    } catch {
+      // localStorage can be unavailable — keep the in-memory store.
+    }
+  };
+  if (storedAgentState.runs.length > 0) persistAgentRuns();
+
   const MOCK_WORKTREES: MockWorktreeSpec[] = [
     {
       relativePath: ".worktrees/agent-pr-paths",
@@ -1968,11 +2031,53 @@ export function installMockBackend(): void {
       isMain: false,
       dirtyFiles: spec.dirtyFiles,
     }));
-    return [main, ...linked, ...createdWorktrees];
+    const extra: WorktreeInfo[] = createdWorktrees.map((w) => ({ ...w }));
+    for (const run of agentRuns) {
+      if (!run.worktreePath) continue;
+      if (extra.some((w) => w.path === run.worktreePath)) continue;
+      if (linked.some((w) => w.path === run.worktreePath)) continue;
+      const relativePath = run.worktreePath.startsWith(`${root}/`)
+        ? run.worktreePath.slice(root.length + 1)
+        : `.worktrees/${run.slug}`;
+      extra.push({
+        path: run.worktreePath,
+        relativePath,
+        branch: run.branch,
+        head: hashId(`${run.id}:${run.worktreePath}`).slice(0, 7),
+        isMain: false,
+        dirtyFiles: run.status === "succeeded" || run.status === "failed" ? 2 : 0,
+      });
+    }
+    return [main, ...linked, ...extra];
+  };
+
+  const agentRunSpecFor = (info: WorktreeInfo): MockWorktreeSpec | undefined => {
+    const run = agentRuns.find((r) => r.worktreePath === info.path);
+    if (!run) return undefined;
+    const hay = `${run.title} ${run.prompt}`.toLowerCase();
+    const files: WorktreeChangedFile[] = [
+      { path: "src/lib/search.ts", status: "modified", additions: 18, deletions: 4 },
+    ];
+    if (/doc|flow|readme|guide/.test(hay)) {
+      files.push({ path: "docs/flow.md", status: "added", additions: 36, deletions: 0 });
+    } else if (/test/.test(hay)) {
+      files.push({ path: "src/lib/search.test.ts", status: "added", additions: 42, deletions: 0 });
+    } else {
+      files.push({ path: "src/ui/Inspector.tsx", status: "modified", additions: 12, deletions: 3 });
+    }
+    return {
+      relativePath: info.relativePath,
+      branch: info.branch,
+      head: info.head,
+      dirtyFiles: files.length,
+      base: "main",
+      files,
+    };
   };
 
   const worktreeSpecFor = (info: WorktreeInfo): MockWorktreeSpec | undefined =>
-    MOCK_WORKTREES.find((spec) => spec.relativePath === info.relativePath);
+    MOCK_WORKTREES.find((spec) => spec.relativePath === info.relativePath) ??
+    agentRunSpecFor(info);
 
   const predictPaths = (prompt: string, limit: number): PredictedPath[] => {
     const q = prompt.toLowerCase();
@@ -2239,7 +2344,23 @@ export function installMockBackend(): void {
           ? FIX_FLOW_OVERVIEW
           : null;
     if (!template) {
-      return { base: baseArg || spec.base, files, symbols: [], neighbors: [], edges: [] };
+      // Fallback for ad-hoc / agent-run worktrees: reuse symbols for changed files when known.
+      const fileSet = new Set(files.map((f) => f.path));
+      const symbols = AGENT_PR_OVERVIEW.symbols.filter((sym) => fileSet.has(sym.node.filePath));
+      const keptIds = new Set(symbols.map((sym) => sym.node.id));
+      const neighbors = AGENT_PR_OVERVIEW.neighbors.filter(
+        (n) => keptIds.has(n.id) || fileSet.has(n.filePath),
+      );
+      const edges = AGENT_PR_OVERVIEW.edges.filter(
+        (e) => keptIds.has(e.source) && keptIds.has(e.target),
+      );
+      return {
+        base: baseArg || spec.base,
+        files,
+        symbols: [...symbols],
+        neighbors: [...neighbors],
+        edges: [...edges],
+      };
     }
     return {
       base: baseArg || spec.base,
@@ -2898,6 +3019,16 @@ export function useCamera(initial: CameraState): CameraState {
       prompt: "Every new exported function has a test",
       builtin: false,
     },
+    {
+      id: "rule-agent-types",
+      title: "Avoid `any`; keep types strict and explain risky changes",
+      kind: "agent",
+      enabled: true,
+      pattern: null,
+      paths: null,
+      prompt: "Avoid `any`; keep types strict and explain risky changes",
+      builtin: false,
+    },
   ];
 
   const cloneRule = (rule: ReviewRule): ReviewRule => ({
@@ -3009,6 +3140,23 @@ export function useCamera(initial: CameraState): CameraState {
           ...base,
           status: "pass",
           message: "The agent found tests covering the new behavior.",
+          hits: [],
+        };
+      }
+      if (rule.id === "rule-agent-types" || /types?|\bany\b/i.test(prompt)) {
+        if (info.relativePath.includes("fix-flow-camera")) {
+          return {
+            ...base,
+            status: "warn",
+            message:
+              "AgentRunner.spawnCli output is typed as string; confirm the new template output is never undefined and document the change.",
+            hits: [],
+          };
+        }
+        return {
+          ...base,
+          status: "pass",
+          message: "No new `any` types found; the changed symbols keep explicit types.",
           hits: [],
         };
       }
@@ -3318,6 +3466,88 @@ export function useCamera(initial: CameraState): CameraState {
     prOverviewAnnotations.set(key, record);
     emitExplain({ requestId, type: "done", record });
     return record;
+  };
+
+  /* ------------------------- agent team (manager/runs) --------------------- */
+
+  const slugifyForRun = (input: string, fallback: string): string => {
+    const out = input
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return out || fallback;
+  };
+
+  const appendRunLog = (runId: string, text: string): void => {
+    agentRunLogs.set(runId, (agentRunLogs.get(runId) ?? "") + text);
+    persistAgentRuns();
+  };
+
+  const simulateAgentRun = async (run: AgentRun): Promise<void> => {
+    await sleep(120);
+    if (stoppedRunIds.has(run.id)) return;
+    run.status = "running";
+    run.startedAt = Date.now();
+    persistAgentRuns();
+    emitAgent({ runId: run.id, type: "status", message: "Starting agent", run: { ...run } });
+
+    const shouldFail = /fail/i.test(run.title);
+    const chunks = [
+      `$ ${run.agent} --workdir ${run.worktreePath}\n`,
+      `Prompt: ${run.prompt.slice(0, 120)}${run.prompt.length > 120 ? "…" : ""}\n`,
+      `Reading ${run.worktreePath}\n`,
+      "Scanning changed files and tests\n",
+      shouldFail ? "Running tests…\n" : "Writing changes…\n",
+      shouldFail ? "Tests failed: 1 assertion in searchSymbols test\n" : "Updating src/lib/search.ts\n",
+      shouldFail ? "Exiting with code 1\n" : "Done — changes ready to review\n",
+    ];
+    for (const chunk of chunks) {
+      if (stoppedRunIds.has(run.id)) return;
+      appendRunLog(run.id, chunk);
+      emitAgent({ runId: run.id, type: "chunk", delta: chunk, run: { ...run } });
+      await sleep(260);
+    }
+    if (stoppedRunIds.has(run.id)) return;
+    run.finishedAt = Date.now();
+    run.exitCode = shouldFail ? 1 : 0;
+    run.status = shouldFail ? "failed" : "succeeded";
+    run.error = shouldFail
+      ? "Agent exited with code 1: 1 test failed in src/lib/search.test.ts"
+      : null;
+    persistAgentRuns();
+    emitAgent({
+      runId: run.id,
+      type: shouldFail ? "error" : "done",
+      message: run.error ?? "Done",
+      run: { ...run },
+    });
+  };
+
+  let managerErrorUsed = false;
+
+  const managerReplyFor = (message: string, agent: string): ManagerChatReply => {
+    const tasks: ManagerTask[] = [
+      {
+        title: "Add tests for searchSymbols",
+        prompt:
+          "Add focused tests for searchSymbols covering prefix matches, ranking weights, and empty queries. Keep the existing behavior unchanged.",
+        slug: "tests-search-symbols",
+        agent,
+      },
+      {
+        title: "Document the flow view",
+        prompt:
+          "Document how the Flow view is launched from Entries and Symbol, what the viewport controls do, and how to read a call path.",
+        slug: "docs-flow-view",
+        agent,
+      },
+    ];
+    const cleaned = message.replace(/\s+/g, " ").trim();
+    const subject = cleaned
+      ? `“${cleaned.length > 80 ? `${cleaned.slice(0, 77)}…` : cleaned}”`
+      : "this";
+    const reply = `I’d split ${subject} into two small, reviewable tasks:\n\n1. **Add tests for searchSymbols** — cover matching, ranking, and empty queries.\n2. **Document the flow view** — explain how callers move through the flow graph.\n\nSpawn either task or both — each runs in its own worktree.`;
+    return { reply, tasks };
   };
 
   /* ------------------------------ IPC router ------------------------------- */
@@ -3691,6 +3921,154 @@ export function useCamera(initial: CameraState): CameraState {
             prUrl,
             summary,
           } satisfies WorktreeSyncResult;
+        }
+        case "list_agent_runs":
+          return agentRuns.map((r) => ({ ...r })) satisfies AgentRun[];
+        case "start_agent_run": {
+          const title = String(args.title ?? "").trim();
+          const prompt = String(args.prompt ?? "").trim();
+          if (!title) throw new Error("Add a title for this agent run.");
+          if (!prompt) throw new Error("Add a prompt for this agent run.");
+          const agent = String(args.agent ?? "claude") as AgentId;
+          const agentInfo = agents.find((a) => a.id === agent);
+          if (!agentInfo || !agentInfo.installed) throw new Error(`${agent} is not installed`);
+          const root =
+            (requireProject().root || DEFAULT_PROJECT_ROOT).replace(/\/+$/, "") ||
+            DEFAULT_PROJECT_ROOT;
+          const reusePath =
+            typeof args.worktreePath === "string" && args.worktreePath.trim()
+              ? args.worktreePath.trim()
+              : null;
+          let slug = slugifyForRun(String(args.slug ?? ""), slugifyForRun(title, "agent-run"));
+          let worktreePath: string;
+          if (reusePath) {
+            worktreePath = reusePath;
+          } else {
+            const baseSlug = slug;
+            let attempt = 1;
+            worktreePath = `${root}/.worktrees/${slug}`;
+            while (
+              agentRuns.some((r) => r.worktreePath === worktreePath) ||
+              createdWorktrees.some((w) => w.path === worktreePath) ||
+              MOCK_WORKTREES.some((spec) => `.worktrees/${slug}` === spec.relativePath)
+            ) {
+              attempt += 1;
+              slug = `${baseSlug}-${attempt}`;
+              worktreePath = `${root}/.worktrees/${slug}`;
+            }
+          }
+          const branch =
+            typeof args.branch === "string" && args.branch.trim()
+              ? args.branch.trim()
+              : `feat/${slug}`;
+          const createdAt = Date.now();
+          const id = `run-${hashId(`${title}:${createdAt}:${agentRuns.length}`)}`;
+          const modelArg =
+            typeof args.model === "string" && args.model.trim()
+              ? args.model.trim()
+              : MODELS[agent] ?? null;
+          const run: AgentRun = {
+            id,
+            title,
+            prompt,
+            agent,
+            model: modelArg,
+            worktreePath,
+            branch,
+            slug,
+            status: "queued",
+            createdAt,
+            startedAt: null,
+            finishedAt: null,
+            exitCode: null,
+            error: null,
+          };
+          agentRuns.push(run);
+          agentRunLogs.set(run.id, "");
+          persistAgentRuns();
+          void simulateAgentRun(run);
+          return { ...run } satisfies AgentRun;
+        }
+        case "stop_agent_run": {
+          const runId = String(args.runId ?? "");
+          const run = agentRuns.find((r) => r.id === runId);
+          if (!run) throw new Error(`Agent run not found: ${runId}`);
+          if (run.status === "running" || run.status === "queued") {
+            stoppedRunIds.add(runId);
+            run.status = "cancelled";
+            run.finishedAt = Date.now();
+            run.error = "Stopped by user";
+            const line = "\n[stopped by user]\n";
+            agentRunLogs.set(runId, (agentRunLogs.get(runId) ?? "") + line);
+            persistAgentRuns();
+            emitAgent({ runId, type: "chunk", delta: line, run: { ...run } });
+            emitAgent({ runId, type: "done", message: "Stopped by user", run: { ...run } });
+          }
+          return null;
+        }
+        case "get_agent_run_log": {
+          const runId = String(args.runId ?? "");
+          if (!agentRuns.some((r) => r.id === runId)) {
+            throw new Error(`Agent run not found: ${runId}`);
+          }
+          const raw = agentRunLogs.get(runId) ?? "";
+          const maxChars = Number(args.maxChars ?? 0);
+          if (Number.isFinite(maxChars) && maxChars > 0 && raw.length > maxChars) {
+            return raw.slice(raw.length - Math.floor(maxChars));
+          }
+          return raw;
+        }
+        case "manager_chat": {
+          const requestId = String(args.requestId ?? "");
+          if (!requestId) throw new Error("Missing requestId");
+          const message = String(args.message ?? "").trim();
+          if (!message) throw new Error("Message is empty.");
+          const agent = String(args.agent ?? "claude") as AgentId;
+          const agentInfo = agents.find((a) => a.id === agent);
+          if (!agentInfo || !agentInfo.installed) {
+            emitManager({ requestId, type: "error", message: `${agent} is not installed` });
+            throw new Error(`${agent} is not installed`);
+          }
+          emitManager({ requestId, type: "status", message: `Asking ${agentInfo.name}…` });
+          // One-shot simulated failure for exercising the error/Retry path.
+          if (!managerErrorUsed && /trigger error|\[error\]/i.test(message)) {
+            managerErrorUsed = true;
+            await sleep(220);
+            if (cancelled.has(requestId)) {
+              cancelled.delete(requestId);
+              emitManager({ requestId, type: "error", message: "Cancelled by user" });
+              throw new Error("Cancelled by user");
+            }
+            const failure = "The manager could not reach the coding agent.";
+            emitManager({ requestId, type: "error", message: failure });
+            throw new Error(failure);
+          }
+          const reply = managerReplyFor(message, agent);
+          const chunkCount = 5;
+          for (let i = 0; i < chunkCount; i++) {
+            if (cancelled.has(requestId)) {
+              cancelled.delete(requestId);
+              emitManager({ requestId, type: "error", message: "Cancelled by user" });
+              throw new Error("Cancelled by user");
+            }
+            const start = Math.floor((i * reply.reply.length) / chunkCount);
+            const end = Math.floor(((i + 1) * reply.reply.length) / chunkCount);
+            const slice = reply.reply.slice(start, end);
+            if (slice) emitManager({ requestId, type: "chunk", delta: slice });
+            await sleep(130);
+          }
+          if (cancelled.has(requestId)) {
+            cancelled.delete(requestId);
+            emitManager({ requestId, type: "error", message: "Cancelled by user" });
+            throw new Error("Cancelled by user");
+          }
+          emitManager({ requestId, type: "done", reply });
+          return reply satisfies ManagerChatReply;
+        }
+        case "cancel_manager_chat": {
+          const requestId = String(args.requestId ?? "");
+          if (requestId) cancelled.add(requestId);
+          return null;
         }
         case "predict_prompt_paths":
           return predictPaths(String(args.prompt ?? ""), Number(args.limit ?? 5));

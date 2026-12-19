@@ -4,6 +4,7 @@ import {
   Code2,
   FolderOpen,
   GitPullRequest,
+  GraduationCap,
   House,
   LogIn,
   Map as MapIcon,
@@ -18,6 +19,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Users,
   Waypoints,
 } from "lucide-react";
 import { getModelForAgent, useAppSettings } from "../lib/appSettings";
@@ -34,7 +36,9 @@ const VIEW_TABS: { id: ViewId; label: string; Icon: typeof Waypoints }[] = [
   { id: "flow", label: "Flow", Icon: Route },
   { id: "entries", label: "Entries", Icon: LogIn },
   { id: "review", label: "Review", Icon: GitPullRequest },
+  { id: "agents", label: "Agents", Icon: Users },
   { id: "rules", label: "Rules", Icon: ShieldCheck },
+  { id: "learn", label: "Learn", Icon: GraduationCap },
 ];
 
 interface TopBarProps {
@@ -197,6 +201,8 @@ export function TopBar({
             type="button"
             role="tab"
             aria-selected={view === id}
+            aria-label={t(label)}
+            title={t(label)}
             className={`view-tab${view === id ? " is-active" : ""}`}
             onClick={() => onViewChange(id)}
           >

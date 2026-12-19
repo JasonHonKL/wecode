@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, AlertTriangle, PanelRightOpen } from "lucide-react";
+import { AlertCircle, AlertTriangle, ArrowLeft, PanelRightOpen } from "lucide-react";
 import { AgentEventsProvider } from "./hooks/useAgentEvents";
 import { useProject } from "./hooks/useProject";
 import { useMap } from "./hooks/useMap";
@@ -25,11 +25,24 @@ import { FlowView, type FlowLaunch } from "./components/views/FlowView";
 import { GraphView } from "./components/views/GraphView";
 import { MapView } from "./components/views/MapView";
 import { OverviewView } from "./components/views/OverviewView";
+import { AgentsView } from "./components/views/AgentsView";
 import { PrReviewView } from "./components/views/PrReviewView";
 import { RulesView } from "./components/views/RulesView";
+import { LearnView } from "./components/views/LearnView";
+import { resetReviewSession } from "./lib/reviewSession";
 import { SymbolView } from "./components/views/SymbolView";
 
-const KNOWN_VIEWS: ViewId[] = ["graph", "symbol", "map", "flow", "entries", "review", "rules"];
+const KNOWN_VIEWS: ViewId[] = [
+  "graph",
+  "symbol",
+  "map",
+  "flow",
+  "entries",
+  "review",
+  "agents",
+  "rules",
+  "learn",
+];
 const INSPECTOR_COLLAPSED_KEY = "wecode.inspectorCollapsed";
 
 function readInspectorCollapsed(): boolean {
@@ -92,6 +105,14 @@ function AppRoot() {
 
   const { selection, select, close, back, forward, reset, canBack, canForward } = useSelectionHistory();
   const [activeView, setActiveView] = useState<ViewId>("graph");
+  // One-shot handoff from Agents → Review (preselected worktree, keyed by nonce).
+  const [reviewWorktree, setReviewWorktree] = useState<{ path: string; nonce: number } | null>(
+    null,
+  );
+  const reviewWorktreeSeqRef = useRef(0);
+  // Marker set when leaving Review via a symbol/graph link; shows "Back to Review" while away.
+  const [reviewReturn, setReviewReturn] = useState<{ nonce: number } | null>(null);
+  const reviewReturnSeqRef = useRef(0);
   // One-shot intent from Entries → "Entry paths"; cleared on normal tab navigation.
   const [flowLaunch, setFlowLaunch] = useState<FlowLaunch | null>(null);
   const flowLaunchSeqRef = useRef(0);
@@ -163,6 +184,9 @@ function AppRoot() {
     prevEpochRef.current = projectEpoch;
     reset();
     setActiveView("graph");
+    setReviewWorktree(null);
+    setReviewReturn(null);
+    resetReviewSession();
     setPaletteOpen(false);
   }, [project?.root, projectEpoch, reset]);
 
@@ -218,8 +242,25 @@ function AppRoot() {
 
   const handleViewChange = useCallback((view: ViewId) => {
     setFlowLaunch(null);
+    // A normal top-bar click on Review clears any stale Agents handoff and return marker.
+    if (view === "review") {
+      setReviewWorktree(null);
+      setReviewReturn(null);
+    }
     setActiveView(view);
   }, []);
+
+  const openReviewForWorktree = useCallback((worktreePath: string) => {
+    reviewWorktreeSeqRef.current += 1;
+    setReviewWorktree({ path: worktreePath, nonce: reviewWorktreeSeqRef.current });
+    setReviewReturn(null);
+    setActiveView("review");
+  }, []);
+
+  // Reindexing invalidates any Review return marker.
+  useEffect(() => {
+    if (indexing) setReviewReturn(null);
+  }, [indexing]);
 
   // Leaving Flow consumes any pending launch intent.
   useEffect(() => {
@@ -285,6 +326,33 @@ function AppRoot() {
     },
     [selectNode],
   );
+
+  // Leaving Review through a symbol/graph link remembers a one-click way back.
+  const openSymbolFromReview = useCallback(
+    (id: string) => {
+      setReviewWorktree(null);
+      reviewReturnSeqRef.current += 1;
+      setReviewReturn({ nonce: reviewReturnSeqRef.current });
+      openSymbol(id);
+    },
+    [openSymbol],
+  );
+
+  const openInGraphFromReview = useCallback(
+    (id: string) => {
+      setReviewWorktree(null);
+      reviewReturnSeqRef.current += 1;
+      setReviewReturn({ nonce: reviewReturnSeqRef.current });
+      focusInGraph(id);
+    },
+    [focusInGraph],
+  );
+
+  const backToReview = useCallback(() => {
+    setFlowLaunch(null);
+    setReviewReturn(null);
+    setActiveView("review");
+  }, []);
 
   const openFileNode = useCallback(
     async (filePath: string, fileNodeId: string | null) => {
@@ -513,13 +581,39 @@ function AppRoot() {
           agentsLoading={agentsLoading}
           agentsError={agentsError}
           selectedAgent={selectedAgent}
-          onOpenSymbol={openSymbol}
-          onOpenInGraph={focusInGraph}
+          onOpenSymbol={openSymbolFromReview}
+          onOpenInGraph={openInGraphFromReview}
           onOpenRules={() => setActiveView("rules")}
+          initialWorktreePath={reviewWorktree?.path ?? null}
+          initialWorktreeNonce={reviewWorktree?.nonce ?? 0}
         />
       );
-    } else {
+    } else if (activeView === "agents") {
+      mainContent = (
+        <AgentsView
+          refreshTick={refreshTick}
+          projectRoot={project.root}
+          agents={agents}
+          agentsLoading={agentsLoading}
+          agentsError={agentsError}
+          selectedAgent={selectedAgent}
+          onChooseAgent={(id) => void handleChooseAgent(id)}
+          onOpenReview={openReviewForWorktree}
+        />
+      );
+    } else if (activeView === "rules") {
       mainContent = <RulesView />;
+    } else {
+      mainContent = (
+        <LearnView
+          projectName={project.name}
+          projectRoot={project.root}
+          refreshTick={refreshTick}
+          anyAgent={installedAgents.length > 0}
+          onOpenView={handleViewChange}
+          onOpenNode={openSymbol}
+        />
+      );
     }
 
     workspace = (
@@ -595,7 +689,23 @@ function AppRoot() {
             />
           ) : null}
 
-          <main className="main-area">{mainContent}</main>
+          <main className="main-area">
+            {activeView !== "review" && reviewReturn ? (
+              <div className="review-return-bar">
+                <button
+                  type="button"
+                  className="review-return-pill"
+                  onClick={backToReview}
+                  aria-label={t("Back to Review")}
+                  title={t("Return to Review with your worktree and focused change")}
+                >
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  <span>{t("Back to Review")}</span>
+                </button>
+              </div>
+            ) : null}
+            <div className="main-area-content">{mainContent}</div>
+          </main>
 
           {!focusMode && selection && !inspectorCollapsed ? (
             <Inspector

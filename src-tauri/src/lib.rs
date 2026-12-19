@@ -1,3 +1,4 @@
+pub mod agents;
 mod commands;
 pub mod rules;
 pub mod worktree;
@@ -254,6 +255,12 @@ pub fn run() {
             commands::validate_review,
             commands::commit_and_push_worktree,
             commands::predict_prompt_paths,
+            commands::list_agent_runs,
+            commands::start_agent_run,
+            commands::stop_agent_run,
+            commands::get_agent_run_log,
+            commands::manager_chat,
+            commands::cancel_manager_chat,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

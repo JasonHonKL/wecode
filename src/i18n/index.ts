@@ -6,13 +6,15 @@ import { useCallback, useSyncExternalStore } from "react";
 import { getUiLanguage, subscribeSettings } from "../lib/appSettings";
 import type { LanguageSetting } from "../types/wire";
 import { zh } from "./zh";
+import { zhAgents } from "./zh.agents";
+import { zhLearn } from "./zh.learn";
 
 export type UiLanguage = LanguageSetting;
 export type TranslateVars = Record<string, string | number>;
 
 const DICTIONARIES: Record<UiLanguage, Record<string, string>> = {
   en: {},
-  zh,
+  zh: { ...zh, ...zhAgents, ...zhLearn },
 };
 
 export function interpolate(template: string, vars?: TranslateVars): string {
