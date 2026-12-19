@@ -35,6 +35,17 @@ describe("appSettings calm mode (ADHD-friendly)", () => {
     expect(attrs.get("data-reduce-motion")).toBe("false");
   });
 
+  it("honors OS prefers-reduced-motion until the user overrides it", () => {
+    const { attrs } = stubDocument();
+    vi.stubGlobal("window", {
+      matchMedia: () => ({ matches: true }),
+    });
+    applyUiSettings({});
+    expect(attrs.get("data-reduce-motion")).toBe("true");
+    applyUiSettings({ reduceMotion: false });
+    expect(attrs.get("data-reduce-motion")).toBe("false");
+  });
+
   it("merges calmMode into ui settings without dropping other preferences", () => {
     const merged = mergeSettings(
       { ui: { textSize: "large", reduceMotion: false, theme: "light" } },

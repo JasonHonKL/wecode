@@ -979,4 +979,8 @@ export const zh: Record<string, string> = {
   "Calm mode (ADHD-friendly)": "平静模式（ADHD 友好）",
   "Quieter surfaces, less motion, fewer panels on open, and always-visible tab names.": "更安静的界面、更少动态效果、打开项目时减少面板，并始终显示标签名称。",
   "calm mode": "平静模式",
+  "Calm mode": "平静模式",
+  "Calm mode — quieter UI": "平静模式——更安静的界面",
+  "Turn off calm mode": "关闭平静模式",
+  "Focus mode · Esc to exit": "专注模式 · 按 Esc 或点击退出",
 };

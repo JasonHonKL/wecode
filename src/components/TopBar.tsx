@@ -20,6 +20,7 @@ import {
   Settings,
   ShieldCheck,
   Users,
+  Waves,
   Waypoints,
 } from "lucide-react";
 import { getModelForAgent, useAppSettings } from "../lib/appSettings";
@@ -54,6 +55,8 @@ interface TopBarProps {
   onOpenSettings: () => void;
   focusMode: boolean;
   onToggleFocus: () => void;
+  calmMode: boolean;
+  onToggleCalm: () => void;
   indexing: boolean;
   onReindex: () => void;
   onOpenAnother: () => void;
@@ -78,6 +81,8 @@ export function TopBar({
   onOpenSettings,
   focusMode,
   onToggleFocus,
+  calmMode,
+  onToggleCalm,
   indexing,
   onReindex,
   onOpenAnother,
@@ -272,6 +277,17 @@ export function TopBar({
           disabled={focusMode || !hasSelection}
         >
           {inspectorCollapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
+        </button>
+
+        <button
+          type="button"
+          className={`icon-btn settings-topbar-btn${calmMode ? " is-active" : ""}`}
+          onClick={onToggleCalm}
+          title={calmMode ? t("Turn off calm mode") : t("Calm mode — quieter UI")}
+          aria-label={calmMode ? t("Turn off calm mode") : t("Calm mode — quieter UI")}
+          aria-pressed={calmMode}
+        >
+          <Waves size={15} />
         </button>
 
         <button
