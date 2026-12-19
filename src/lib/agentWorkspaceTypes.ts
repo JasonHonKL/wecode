@@ -1,5 +1,6 @@
 // Shared UI-facing data model for the multi-agent workspace (types only; no runtime imports).
 
+import type { OpenPullRequest } from "../types/wire";
 
 export type ChangeStatus = "added" | "modified" | "deleted";
 export type SymbolOpType = "add" | "modify" | "delete";
@@ -104,4 +105,8 @@ export interface AgentWorkspaceState {
   agents: WorkspaceAgentRun[];
   prReview: PrReviewSession;
   filterTreeToWatched: boolean;
+  /** Live open GitHub pull requests for the current project. */
+  openPrs: OpenPullRequest[];
+  openPrsLoading: boolean;
+  openPrsError: string | null;
 }

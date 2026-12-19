@@ -3,10 +3,12 @@ import type { AgentWorkspaceState, WorkspaceAgentRun } from "../agentWorkspaceTy
 
 const createAgentWorktree = vi.fn();
 const commitAndPushWorktree = vi.fn();
+const listOpenPrs = vi.fn();
 
 vi.mock("../ipc", () => ({
   createAgentWorktree,
   commitAndPushWorktree,
+  listOpenPrs,
 }));
 
 type Module = typeof import("../agentWorkspace");
@@ -298,6 +300,9 @@ describe("agentWorkspace refactor parity (PR #3)", () => {
       agents: [a, b, c],
       prReview: { id: "pr", number: 1, title: "t", author: "x", baseBranch: "main", headBranch: "b", summary: "", sections: [] },
       filterTreeToWatched: false,
+      openPrs: [],
+      openPrsLoading: false,
+      openPrsError: null,
     };
     const idx = ws.computeWatchedPathIndex(state);
     expect([...idx.exactFiles.keys()].sort()).toEqual([
@@ -364,6 +369,9 @@ describe("agentWorkspace refactor parity (PR #3)", () => {
         ],
       },
       filterTreeToWatched: false,
+      openPrs: [],
+      openPrsLoading: false,
+      openPrsError: null,
     };
     const idx = ws.computeWatchedPathIndex(state);
     const badge = idx.exactFiles.get("src/a.ts")!;
@@ -372,5 +380,57 @@ describe("agentWorkspace refactor parity (PR #3)", () => {
     expect(badge.hasConflict).toBe(false);
     expect(idx.folderRollups.get("src")?.reviewRisk).toBe("high");
     expect(idx.folderRollups.get("src")?.isFocused).toBe(true);
+  });
+
+  it("loads live GitHub PRs and exposes loading/error state", async () => {
+    const pr = {
+      number: 5,
+      title: "feat(pr-review): live PRs",
+      headBranch: "fix/github-pr-list",
+      baseBranch: "main",
+      author: "JasonHonKL",
+      url: "https://github.com/JasonHonKL/wecode/pull/5",
+      isDraft: false,
+      updatedAt: "2026-12-19T08:27:10Z",
+      reviewDecision: null,
+      mergeStateStatus: "CLEAN",
+      worktreePath: "/repo/.worktrees/refactor",
+      files: [{ path: "src-tauri/src/worktree.rs", additions: 213, deletions: 0 }],
+    };
+    let resolveList!: (value: unknown) => void;
+    listOpenPrs.mockImplementation(() => new Promise((resolve) => { resolveList = resolve; }));
+    const pending = ws.refreshOpenPrs();
+    expect(ws.getAgentWorkspaceSnapshot().openPrsLoading).toBe(true);
+    expect(ws.getAgentWorkspaceSnapshot().openPrsError).toBeNull();
+    resolveList([pr]);
+    await pending;
+    expect(ws.getAgentWorkspaceSnapshot()).toMatchObject({
+      openPrs: [pr],
+      openPrsLoading: false,
+      openPrsError: null,
+    });
+
+    listOpenPrs.mockRejectedValueOnce("gh pr list failed: HTTP 401: Bad credentials");
+    await ws.refreshOpenPrs();
+    expect(ws.getAgentWorkspaceSnapshot().openPrsLoading).toBe(false);
+    expect(ws.getAgentWorkspaceSnapshot().openPrsError).toBe(
+      "gh pr list failed: HTTP 401: Bad credentials",
+    );
+  });
+
+  it("drops stale refreshOpenPrs responses (request seq guard)", async () => {
+    let resolveFirst!: (value: unknown[]) => void;
+    let resolveSecond!: (value: unknown[]) => void;
+    listOpenPrs
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+    const first = ws.refreshOpenPrs();
+    const second = ws.refreshOpenPrs();
+    resolveSecond([{ number: 2 }]);
+    await second;
+    resolveFirst([{ number: 1 }]);
+    await first;
+    expect(ws.getAgentWorkspaceSnapshot().openPrs).toEqual([{ number: 2 }]);
+    expect(ws.getAgentWorkspaceSnapshot().openPrsLoading).toBe(false);
   });
 });

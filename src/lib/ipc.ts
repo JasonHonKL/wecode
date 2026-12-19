@@ -35,6 +35,7 @@ import type {
   LanguageSetting,
   NodeDetail,
   NodeRef,
+  OpenPullRequest,
   PathResult,
   PredictedPath,
   ProjectInfo,
@@ -210,6 +211,9 @@ export const getChangeAnnotation = (
 /** Read a file from a review worktree (for viewing added/modified files that aren't in the main index). */
 export const getReviewFile = (worktreePath: string, filePath: string) =>
   invoke<ReviewFileSource>("get_review_file", { worktreePath, filePath });
+
+/** Open GitHub pull requests for the current project repository (via the local `gh` CLI). */
+export const listOpenPrs = () => invoke<OpenPullRequest[]>("list_open_prs", {});
 
 export function onIndexProgress(handler: (p: IndexProgress) => void): Promise<UnlistenFn> {
   return listen<IndexProgress>("index:progress", (e) => handler(e.payload));

@@ -8,7 +8,7 @@ import { getCachedFileNodeId } from "./lib/caches";
 import { errMsg } from "./lib/format";
 import { fetchNodeDetail, resolveFileNodeId } from "./lib/nodes";
 import { normalizeFolderPath, normalizeTree } from "./lib/tree";
-import { toggleWatchPanel, useAgentWorkspace } from "./lib/agentWorkspace";
+import { refreshOpenPrs, toggleWatchPanel, useAgentWorkspace } from "./lib/agentWorkspace";
 import { useI18n } from "./i18n";
 import type { AgentId, Citation, NodeRef } from "./types/wire";
 import type { ToastItem, ToastKind, ViewId } from "./types/ui";
@@ -178,6 +178,12 @@ function AppRoot() {
     () => normalizeTree(tree, project?.name ?? "project"),
     [tree, project?.name],
   );
+
+  // Load open GitHub pull requests whenever a project is opened or switched.
+  useEffect(() => {
+    if (!project?.root) return;
+    void refreshOpenPrs();
+  }, [project?.root, projectEpoch]);
 
   // Reset navigation state when the open project changes.
   const prevRootRef = useRef<string | null>(null);

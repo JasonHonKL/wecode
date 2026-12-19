@@ -429,6 +429,30 @@ export interface PredictedPath {
   confidence: "high" | "medium";
 }
 
+/** One changed file in a GitHub pull request (`gh pr list --json files`). */
+export interface PullRequestFile {
+  path: string;
+  additions: number;
+  deletions: number;
+}
+
+/** An open GitHub pull request, enriched with any matching local worktree checkout. */
+export interface OpenPullRequest {
+  number: number;
+  title: string;
+  headBranch: string;
+  baseBranch: string;
+  author: string;
+  url: string;
+  isDraft: boolean;
+  updatedAt: string;
+  reviewDecision: string | null;
+  mergeStateStatus: string | null;
+  /** Matching local linked-worktree path when this PR branch is checked out. */
+  worktreePath: string | null;
+  files: PullRequestFile[];
+}
+
 /** Changes on a worktree branch relative to its base branch (committed + uncommitted). */
 export interface ReviewDiffPayload {
   /** Base ref/commit the diff was computed against (e.g. "main" or merge-base hash). */

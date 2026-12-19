@@ -255,6 +255,7 @@ pub fn run() {
             commands::validate_review,
             commands::commit_and_push_worktree,
             commands::predict_prompt_paths,
+            commands::list_open_prs,
             commands::list_agent_runs,
             commands::start_agent_run,
             commands::stop_agent_run,
