@@ -59,6 +59,8 @@ const VIEW_OPTIONS: { value: DefaultViewSetting; label: string }[] = [
   { value: "map", label: "Map" },
   { value: "flow", label: "Flow" },
   { value: "entries", label: "Entries" },
+  { value: "review", label: "Review changes" },
+  { value: "rules", label: "Rules" },
 ];
 
 export interface SettingsPageProps {

@@ -13,7 +13,12 @@ import {
 } from "lucide-react";
 import { searchNodes } from "../lib/ipc";
 import { errMsg, formatNumber, kindLabel } from "../lib/format";
-import { normalizeFolderPath } from "../lib/tree";
+import {
+  compactTreeNodes,
+  filterTreeNodes,
+  normalizeFolderPath,
+  type CompactTreeNode,
+} from "../lib/tree";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useResizablePanel } from "../hooks/useResizablePanel";
 import type { FileTreeNode, GraphStats, NodeKind, NodeRef, SearchHit } from "../types/wire";
@@ -34,7 +39,7 @@ interface SidebarProps {
 }
 
 interface TreeRowProps {
-  node: FileTreeNode;
+  node: CompactTreeNode;
   depth: number;
   expanded: Set<string>;
   onToggleDir: (path: string) => void;
@@ -54,17 +59,23 @@ function TreeRow({
 }: TreeRowProps) {
   const isDir = node.isDir;
   const isOpen = isDir && expanded.has(node.path);
-  const selected = isDir && selectedFolder !== null && selectedFolder === normalizeFolderPath(node.path);
+  const segSelected = (segPath: string) =>
+    isDir && selectedFolder !== null && selectedFolder === normalizeFolderPath(segPath);
+  const rowSelected = isDir && node.segments.some((seg) => segSelected(seg.path));
+  const chainLabel = node.segments.map((s) => s.name).join("/");
 
   return (
     <div className="tree-node">
-      <div className={`tree-row${selected ? " is-selected" : ""}`} style={{ paddingLeft: 6 + depth * 12 }}>
+      <div
+        className={`tree-row${rowSelected ? " is-selected" : ""}`}
+        style={{ paddingLeft: 6 + depth * 12 }}
+      >
         {isDir ? (
           <button
             type="button"
             className="tree-chevron"
             onClick={() => onToggleDir(node.path)}
-            aria-label={isOpen ? `Collapse ${node.name}` : `Expand ${node.name}`}
+            aria-label={isOpen ? `Collapse ${chainLabel}` : `Expand ${chainLabel}`}
             aria-expanded={isOpen}
           >
             {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -72,28 +83,66 @@ function TreeRow({
         ) : (
           <span className="tree-chevron tree-chevron--spacer" aria-hidden="true" />
         )}
-        <button
-          type="button"
-          className={`tree-label${isDir ? " is-dir" : " is-file"}`}
-          onClick={() => (isDir ? onSelectFolder(node.path) : onOpenFile(node.path))}
-          title={node.path === "." ? "Project root" : node.path}
-        >
-          {isDir ? (
-            isOpen ? (
-              <FolderOpen size={14} className="tree-icon tree-icon--dir" />
+        {isDir ? (
+          <div className="tree-label tree-label--dir tree-label--chain" title={node.path}>
+            {isOpen ? (
+              <FolderOpen size={14} className="tree-icon tree-icon--dir" aria-hidden="true" />
             ) : (
-              <Folder size={14} className="tree-icon tree-icon--dir" />
-            )
-          ) : (
-            <FileCode size={13} className="tree-icon tree-icon--file" />
-          )}
-          <span className="tree-name">{node.name}</span>
-          {node.nodeCount > 0 ? (
-            <span className="tree-count" title={`${node.nodeCount} indexed symbols`}>
-              {node.nodeCount}
+              <Folder size={14} className="tree-icon tree-icon--dir" aria-hidden="true" />
+            )}
+            <span className="tree-segments">
+              {node.segments.map((seg, idx) => {
+                const last = idx === node.segments.length - 1;
+                const segSel = segSelected(seg.path);
+                return (
+                  <span
+                    key={`${seg.path}|${idx}`}
+                    className="tree-seg-wrap"
+                    style={{
+                      // Earlier segments give way first so the deepest folder stays readable.
+                      flexShrink: last ? 0 : 1 / Math.pow(1000, idx),
+                    }}
+                  >
+                    {idx > 0 ? (
+                      <span className="tree-seg-sep" aria-hidden="true">
+                        /
+                      </span>
+                    ) : null}
+                    <button
+                      type="button"
+                      className={`tree-seg${last ? " is-last" : ""}${segSel ? " is-selected" : ""}`}
+                      onClick={() => onSelectFolder(seg.path)}
+                      title={`Select folder ${seg.path} (folder brief)`}
+                      aria-pressed={segSel}
+                    >
+                      {seg.name}
+                    </button>
+                  </span>
+                );
+              })}
             </span>
-          ) : null}
-        </button>
+            {node.nodeCount > 0 ? (
+              <span className="tree-count" title={`${node.nodeCount} indexed symbols`}>
+                {node.nodeCount}
+              </span>
+            ) : null}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="tree-label is-file"
+            onClick={() => onOpenFile(node.path)}
+            title={node.path}
+          >
+            <FileCode size={13} className="tree-icon tree-icon--file" />
+            <span className="tree-name">{node.name}</span>
+            {node.nodeCount > 0 ? (
+              <span className="tree-count" title={`${node.nodeCount} indexed symbols`}>
+                {node.nodeCount}
+              </span>
+            ) : null}
+          </button>
+        )}
       </div>
       {isOpen && node.children.length > 0 ? (
         <div className="tree-children">
@@ -113,6 +162,20 @@ function TreeRow({
       ) : null}
     </div>
   );
+}
+
+/** Collects the expand keys (deepest paths) of every directory row in a compact tree. */
+function collectDirKeys(nodes: CompactTreeNode[], skip?: Set<string>): Set<string> {
+  const out = new Set<string>();
+  const walk = (list: CompactTreeNode[]) => {
+    for (const n of list) {
+      if (!n.isDir) continue;
+      if (!skip || !skip.has(n.path)) out.add(n.path);
+      walk(n.children);
+    }
+  };
+  walk(nodes);
+  return out;
 }
 
 export function Sidebar({
@@ -135,13 +198,44 @@ export function Sidebar({
   });
 
   const [tab, setTab] = useState<"files" | "symbols">("files");
+
+  const compactedRoot = useMemo(() => compactTreeNodes(root.children, true), [root.children]);
   const [expanded, setExpanded] = useState<Set<string>>(() => {
     const init = new Set<string>();
-    if (root.children.length <= 6) {
-      for (const c of root.children) if (c.isDir) init.add(c.path);
+    if (root.children.length > 0 && root.children.length <= 6) {
+      for (const c of compactedRoot) if (c.isDir) init.add(c.path);
     }
     return init;
   });
+  const expandedInitRef = useRef(root.children.length > 0);
+
+  // When the tree arrives asynchronously after mount, apply the same calm default
+  // (expand top-level folders when there are only a few of them) once.
+  useEffect(() => {
+    if (expandedInitRef.current) return;
+    if (compactedRoot.length === 0) return;
+    expandedInitRef.current = true;
+    if (root.children.length <= 6) {
+      setExpanded(new Set(compactedRoot.filter((c) => c.isDir).map((c) => c.path)));
+    }
+  }, [compactedRoot, root.children.length]);
+
+  const [fileFilter, setFileFilter] = useState("");
+  const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(new Set());
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
+  const trimmedFilter = fileFilter.trim();
+  const filtering = trimmedFilter.length > 0;
+
+  const compactedChildren = useMemo(() => {
+    if (!filtering) return compactedRoot;
+    return compactTreeNodes(filterTreeNodes(root.children, trimmedFilter), true);
+  }, [filtering, root.children, trimmedFilter, compactedRoot]);
+
+  const filterExpanded = useMemo(
+    () => (filtering ? collectDirKeys(compactedChildren, filterCollapsed) : null),
+    [filtering, compactedChildren, filterCollapsed],
+  );
+  const visibleExpanded = filterExpanded ?? expanded;
 
   const [query, setQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<Set<NodeKind>>(new Set());
@@ -208,6 +302,15 @@ export function Sidebar({
   const selectedFolder = selection?.kind === "folder" ? normalizeFolderPath(selection.path) : null;
 
   const toggleDir = (path: string) => {
+    if (filtering) {
+      setFilterCollapsed((prev) => {
+        const next = new Set(prev);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
+        return next;
+      });
+      return;
+    }
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
@@ -265,6 +368,44 @@ export function Sidebar({
 
       {tab === "files" ? (
         <>
+          <div className="sidebar-filter">
+            <Search size={13} className="sidebar-filter-icon" aria-hidden="true" />
+            <input
+              ref={filterInputRef}
+              className="sidebar-filter-input"
+              placeholder="Filter files…"
+              value={fileFilter}
+              onChange={(e) => {
+                setFileFilter(e.target.value);
+                setFilterCollapsed(new Set());
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && fileFilter) {
+                  e.preventDefault();
+                  setFileFilter("");
+                  setFilterCollapsed(new Set());
+                }
+              }}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="Filter files"
+            />
+            {fileFilter ? (
+              <button
+                type="button"
+                className="sidebar-filter-clear"
+                onClick={() => {
+                  setFileFilter("");
+                  setFilterCollapsed(new Set());
+                  filterInputRef.current?.focus();
+                }}
+                aria-label="Clear file filter"
+                title="Clear filter"
+              >
+                <X size={12} />
+              </button>
+            ) : null}
+          </div>
           <div className="sidebar-scroll">
             <div className={`tree-row tree-row--root${rootSelected ? " is-selected" : ""}`}>
               <span className="tree-chevron" aria-hidden="true">
@@ -281,22 +422,24 @@ export function Sidebar({
                 {root.nodeCount > 0 ? <span className="tree-count">{root.nodeCount}</span> : null}
               </button>
             </div>
-            {root.children.length === 0 ? (
-              loading ? (
+            {compactedChildren.length === 0 ? (
+              loading && root.children.length === 0 ? (
                 <div className="sidebar-state">
                   <LoaderCircle size={13} className="spin" /> Loading file tree…
                 </div>
+              ) : filtering ? (
+                <div className="sidebar-state">No files match “{trimmedFilter}”.</div>
               ) : (
                 <div className="sidebar-state">No indexed files yet.</div>
               )
             ) : (
               <div className="tree-children">
-                {root.children.map((child) => (
+                {compactedChildren.map((child) => (
                   <TreeRow
                     key={`${child.path}|${child.name}`}
                     node={child}
                     depth={0}
-                    expanded={expanded}
+                    expanded={visibleExpanded}
                     onToggleDir={toggleDir}
                     selectedFolder={selectedFolder}
                     onSelectFolder={onSelectFolder}

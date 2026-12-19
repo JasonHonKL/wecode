@@ -766,3 +766,157 @@ button.sym-crumb--file:hover .path-text-base {
 .inspector-rail:hover .inspector-rail-label {
   color: var(--ink);
 }
+
+/* ==========================================================================
+   Sidebar Explorer — file filter + compact directory chains
+   ========================================================================== */
+
+.sidebar-filter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 10px 10px 2px;
+}
+
+.sidebar-filter-icon {
+  position: absolute;
+  left: 9px;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+.sidebar-filter-input {
+  width: 100%;
+  height: var(--control-h-sm);
+  padding: 0 28px 0 28px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius);
+  background: var(--paper-inset);
+  color: var(--ink);
+  font-size: var(--ui-size-sm);
+}
+
+.sidebar-filter-input::placeholder {
+  color: var(--faint);
+}
+
+.sidebar-filter-input:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-dim);
+}
+
+.sidebar-filter-input:focus-visible {
+  outline: none;
+}
+
+.sidebar-filter-clear {
+  position: absolute;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--faint);
+}
+
+.sidebar-filter-clear:hover {
+  color: var(--ink);
+  background: var(--paper-4);
+}
+
+.tree-label--chain {
+  gap: 3px;
+  padding-left: 2px;
+  padding-right: 1px;
+  overflow: hidden;
+}
+
+.tree-label--chain .tree-icon {
+  margin-right: 1px;
+}
+
+.tree-segments {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tree-seg-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.tree-seg-wrap:last-child {
+  max-width: 72%;
+}
+
+.tree-seg-sep {
+  flex-shrink: 0;
+  padding: 0;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  opacity: 0.8;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tree-seg {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--ui-size-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background var(--speed) var(--ease),
+    box-shadow var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.tree-seg.is-last {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+.tree-seg:hover {
+  background: var(--paper-4);
+  color: var(--ink);
+}
+
+.tree-seg:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -1px;
+}
+
+.tree-seg.is-selected {
+  background: var(--accent-dim);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.tree-label--chain .tree-count {
+  margin-left: 0;
+  padding: 1px;
+}

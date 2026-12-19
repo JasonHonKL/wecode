@@ -3,11 +3,15 @@ import {
   AlertTriangle,
   ArrowRight,
   ArrowUpRight,
+  Check,
   Code2,
+  LoaderCircle,
   Map as MapIcon,
   RefreshCw,
   Route,
   Search,
+  Sparkles,
+  Square,
   Waypoints,
 } from "lucide-react";
 import {
@@ -21,7 +25,8 @@ import {
   shortenPath,
 } from "../../lib/format";
 import { dependentsLabel, entryFileMeta } from "../../lib/entries";
-import { getEntryPoints } from "../../lib/ipc";
+import { getBriefCoverage, getEntryPoints } from "../../lib/ipc";
+import { useBatchExplain } from "../../lib/batchExplain";
 import { EDGE_COLORS, edgeLabel, kindTone } from "../../lib/kindMeta";
 import type {
   EntryPointFile,
@@ -75,6 +80,29 @@ export function OverviewView({
   const [entryError, setEntryError] = useState<string | null>(null);
   const [entryNonce, setEntryNonce] = useState(0);
   const entrySeqRef = useRef(0);
+
+  const batch = useBatchExplain();
+  const [coverage, setCoverage] = useState<{ total: number; explained: number } | null>(null);
+  const [coverageUnavailable, setCoverageUnavailable] = useState(false);
+  const coverageSeqRef = useRef(0);
+
+  // Refresh coverage on mount, after reindex, and as the batch makes progress.
+  useEffect(() => {
+    const seq = ++coverageSeqRef.current;
+    getBriefCoverage(1)
+      .then((cov) => {
+        if (coverageSeqRef.current !== seq) return;
+        setCoverage({
+          total: Number.isFinite(cov?.total) ? cov.total : 0,
+          explained: Number.isFinite(cov?.explained) ? cov.explained : 0,
+        });
+        setCoverageUnavailable(false);
+      })
+      .catch(() => {
+        if (coverageSeqRef.current !== seq) return;
+        setCoverageUnavailable(true);
+      });
+  }, [refreshTick, batch.explained, batch.total, batch.phase]);
 
   useEffect(() => {
     const seq = ++entrySeqRef.current;
@@ -146,6 +174,16 @@ export function OverviewView({
   }, [stats]);
 
   const shortcut = isMac ? "⌘K" : "Ctrl K";
+
+  const batchRunning = batch.phase === "running";
+  const usingBatchCounts = batch.phase !== "idle" && batch.total > 0;
+  const explainTotal = usingBatchCounts ? batch.total : (coverage?.total ?? 0);
+  const explainExplained = usingBatchCounts ? batch.explained : (coverage?.explained ?? 0);
+  const explainRemaining = Math.max(0, explainTotal - explainExplained);
+  const explainPct =
+    explainTotal > 0 ? Math.min(100, Math.round((explainExplained / explainTotal) * 100)) : 0;
+  const allExplained = explainTotal > 0 && explainExplained >= explainTotal;
+  const showExplainCard = !coverageUnavailable && coverage !== null;
 
   return (
     <div className="overview">
@@ -274,6 +312,118 @@ export function OverviewView({
           </section>
 
           <div className="ov-side">
+            {showExplainCard ? (
+              <section className="ov-card ov-explain-card" aria-label="Explanations">
+                <div className="ov-card-head">
+                  <div>
+                    <div className="section-label">Explanations</div>
+                    <div className="ov-card-sub">
+                      Cached briefs for functions, methods, classes &amp; interfaces
+                    </div>
+                  </div>
+                  <span className="ov-card-count" title="Explained / explainable symbols">
+                    {formatNumber(explainExplained)} / {formatNumber(explainTotal)}
+                  </span>
+                </div>
+                <div className="ov-explain-body">
+                  <div
+                    className="ov-explain-bar"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.max(explainTotal, 1)}
+                    aria-valuenow={Math.min(explainExplained, Math.max(explainTotal, 1))}
+                    aria-label="Explanation coverage"
+                  >
+                    <span
+                      className={`ov-explain-bar-fill${allExplained ? " is-complete" : ""}`}
+                      style={{ width: `${allExplained ? 100 : explainPct}%` }}
+                    />
+                  </div>
+
+                  {batchRunning ? (
+                    <div className="ov-explain-status" role="status" aria-live="polite">
+                      <LoaderCircle size={13} className="spin ov-explain-spin" aria-hidden="true" />
+                      <span className="ov-explain-status-text" title={batch.currentName ?? undefined}>
+                        Explaining {formatNumber(explainExplained)} of {formatNumber(explainTotal)}
+                        {batch.currentName ? ` — ${batch.currentName}` : ""}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={batch.cancelBatchExplain}
+                      >
+                        <Square size={10} aria-hidden="true" /> Stop
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {batch.phase === "error" && batch.error ? (
+                        <div className="ov-explain-error" role="alert">
+                          <AlertTriangle size={13} aria-hidden="true" />
+                          <span className="ov-explain-error-text">{batch.error}</span>
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={batch.dismissBatchError}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {batch.failures.length > 0 ? (
+                        <div className="ov-explain-failures">
+                          <span>{formatNumber(batch.failures.length)} failed</span>
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => void batch.retryFailedExplain()}
+                          >
+                            Retry failed
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {!anyAgent ? (
+                        <>
+                          <p className="ov-explain-note">
+                            Install Claude Code, Codex, or opencode to generate explanations.
+                          </p>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm ov-explain-btn"
+                            disabled
+                          >
+                            <Sparkles size={13} aria-hidden="true" /> Explain all functions
+                          </button>
+                        </>
+                      ) : allExplained ? (
+                        <div className="ov-explain-done">
+                          <Check size={13} aria-hidden="true" /> All {formatNumber(explainTotal)}{" "}
+                          functions explained
+                        </div>
+                      ) : explainTotal === 0 ? (
+                        <p className="ov-explain-note">No explainable functions found yet.</p>
+                      ) : batch.phase === "error" && batch.error ? null : (
+                        <div className="ov-explain-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm ov-explain-btn"
+                            onClick={() => void batch.startBatchExplain()}
+                          >
+                            <Sparkles size={13} aria-hidden="true" />
+                            {explainRemaining === explainTotal
+                              ? "Explain all functions"
+                              : `Explain ${formatNumber(explainRemaining)} remaining`}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </section>
+            ) : null}
+
             <section className="ov-card">
               <div className="ov-card-head">
                 <div>

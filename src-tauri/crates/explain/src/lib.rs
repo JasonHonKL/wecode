@@ -15,7 +15,9 @@ pub mod util;
 // Public API pinned by docs/CONTRACTS.md ("Crate `wecode-explain`").
 pub use agents::{cancel_request, detect_agents, list_agent_models};
 pub use brief_service::{
-    ask_question, ask_question_with_model, delete_thread, explain_target, explain_target_with_model,
-    get_annotation, get_thread, list_threads,
+    ask_question, ask_question_localized, ask_question_with_model, brief_coverage, delete_thread,
+    explain_change, explain_change_set, explain_target, explain_target_localized,
+    explain_target_with_model, get_annotation, get_annotation_localized, get_change_annotation,
+    get_change_set_annotation, get_thread, list_threads, run_agent_rule_check,
 };
 pub use model::*;

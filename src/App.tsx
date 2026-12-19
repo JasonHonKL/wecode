@@ -20,13 +20,15 @@ import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { TopBar } from "./components/TopBar";
 import { EntriesView } from "./components/views/EntriesView";
-import { FlowView } from "./components/views/FlowView";
+import { FlowView, type FlowLaunch } from "./components/views/FlowView";
 import { GraphView } from "./components/views/GraphView";
 import { MapView } from "./components/views/MapView";
 import { OverviewView } from "./components/views/OverviewView";
+import { PrReviewView } from "./components/views/PrReviewView";
+import { RulesView } from "./components/views/RulesView";
 import { SymbolView } from "./components/views/SymbolView";
 
-const KNOWN_VIEWS: ViewId[] = ["graph", "symbol", "map", "flow", "entries"];
+const KNOWN_VIEWS: ViewId[] = ["graph", "symbol", "map", "flow", "entries", "review", "rules"];
 const INSPECTOR_COLLAPSED_KEY = "wecode.inspectorCollapsed";
 
 function readInspectorCollapsed(): boolean {
@@ -88,6 +90,9 @@ function AppRoot() {
 
   const { selection, select, close, back, forward, reset, canBack, canForward } = useSelectionHistory();
   const [activeView, setActiveView] = useState<ViewId>("graph");
+  // One-shot intent from Entries → "Entry paths"; cleared on normal tab navigation.
+  const [flowLaunch, setFlowLaunch] = useState<FlowLaunch | null>(null);
+  const flowLaunchSeqRef = useRef(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [inspectorCollapsed, setInspectorCollapsed] = useState<boolean>(readInspectorCollapsed);
@@ -209,6 +214,16 @@ function AppRoot() {
     return () => window.removeEventListener("keydown", onKey);
   }, [focusMode, settingsOpen, paletteOpen]);
 
+  const handleViewChange = useCallback((view: ViewId) => {
+    setFlowLaunch(null);
+    setActiveView(view);
+  }, []);
+
+  // Leaving Flow consumes any pending launch intent.
+  useEffect(() => {
+    if (activeView !== "flow") setFlowLaunch(null);
+  }, [activeView]);
+
   const openSettings = useCallback(() => setSettingsOpen(true), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   const toggleFocus = useCallback(() => setFocusMode((f) => !f), []);
@@ -262,6 +277,8 @@ function AppRoot() {
   );
   const traceEntryPaths = useCallback(
     (id: string) => {
+      flowLaunchSeqRef.current += 1;
+      setFlowLaunch({ mode: "entries", nonce: flowLaunchSeqRef.current });
       selectNode(id, { view: "flow" });
     },
     [selectNode],
@@ -463,9 +480,11 @@ function AppRoot() {
           selection={selection}
           onSelectNode={selectNodeStay}
           refreshTick={refreshTick}
+          launch={flowLaunch}
+          sessionKey={project.root}
         />
       );
-    } else {
+    } else if (activeView === "entries") {
       mainContent = (
         <EntriesView
           refreshTick={refreshTick}
@@ -476,6 +495,21 @@ function AppRoot() {
           indexing={indexing}
         />
       );
+    } else if (activeView === "review") {
+      mainContent = (
+        <PrReviewView
+          refreshTick={refreshTick}
+          agents={agents}
+          agentsLoading={agentsLoading}
+          agentsError={agentsError}
+          selectedAgent={selectedAgent}
+          onOpenSymbol={openSymbol}
+          onOpenInGraph={focusInGraph}
+          onOpenRules={() => setActiveView("rules")}
+        />
+      );
+    } else {
+      mainContent = <RulesView />;
     }
 
     workspace = (
@@ -488,7 +522,7 @@ function AppRoot() {
           projectName={project.name}
           projectRoot={project.root}
           view={activeView}
-          onViewChange={setActiveView}
+          onViewChange={handleViewChange}
           onOpenPalette={openPalette}
           agents={agents}
           agentsLoading={agentsLoading}

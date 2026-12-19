@@ -574,6 +574,62 @@ pub fn build_node_context(conn: &Connection, root: &Path, node_id: &str) -> Resu
 }
 
 // ---------------------------------------------------------------------------
+// Auxiliary node context (symbol the user is currently viewing)
+// ---------------------------------------------------------------------------
+
+const AUX_NODE_MAX_LINES: usize = 80;
+const AUX_NODE_MAX_CHARS: usize = 6_000;
+
+/// Compact context for another node the user is looking at while asking a follow-up
+/// question: `<name> (<kind>, <file>:<line>)`, its signature, and a source excerpt capped at
+/// ~80 lines / 6000 characters. Returns `None` when the node does not exist.
+pub fn build_other_node_context(conn: &Connection, root: &Path, node_id: &str) -> Option<String> {
+    let node = get_node_row(conn, node_id)?;
+    let mut out = String::new();
+    out.push_str(&format!(
+        "{} ({}, {}:{})\n",
+        node.name, node.kind, node.file_path, node.start_line
+    ));
+    if let Some(sig) = node
+        .signature
+        .as_deref()
+        .map(one_line)
+        .filter(|s| !s.is_empty())
+    {
+        out.push_str(&format!("Signature: {}\n", truncate_chars(&sig, 400)));
+    }
+    let end_line = node.end_line.max(node.start_line);
+    match read_file_lines(root, &node.file_path) {
+        Some(lines) => {
+            let start = node.start_line.max(1) as usize;
+            if start > lines.len() {
+                out.push_str("Source: (the node's line range is outside the indexed file)\n");
+            } else {
+                let end = (end_line as usize).max(start).min(lines.len());
+                let total = end - start + 1;
+                let take = total.min(AUX_NODE_MAX_LINES);
+                let mut body = lines[start - 1..start - 1 + take].join("\n");
+                if total > take {
+                    body.push_str(&format!("\n… ({} more lines omitted)", total - take));
+                }
+                if body.chars().count() > AUX_NODE_MAX_CHARS {
+                    body = truncate_chars(&body, AUX_NODE_MAX_CHARS);
+                }
+                out.push_str(&format!(
+                    "Source ({}:{}-{}):\n{}\n",
+                    node.file_path,
+                    start,
+                    end,
+                    code_fence(&body)
+                ));
+            }
+        }
+        None => out.push_str("Source: (source file is not readable under the project root)\n"),
+    }
+    Some(out)
+}
+
+// ---------------------------------------------------------------------------
 // Folder context
 // ---------------------------------------------------------------------------
 
@@ -978,6 +1034,43 @@ mod tests {
         assert!(!t.contains("`math.ts` — src/math.ts:1"), "{t}");
         // incoming references grouped separately
         assert!(t.contains("Other incoming references"), "{t}");
+    }
+
+    #[test]
+    fn other_node_context_includes_sig_and_source_capped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("proj");
+        let db = tmp.path().join("db.sqlite");
+        setup_graph(&root, &db, None);
+        let conn = open_db(&db).unwrap();
+
+        let ctx = build_other_node_context(&conn, &root, "fn:add").unwrap();
+        assert!(ctx.contains("add (function, src/math.ts:3)"), "{ctx}");
+        assert!(ctx.contains("Signature: export function add(a: number, b: number): number"), "{ctx}");
+        assert!(ctx.contains("return helper(a) + b;"), "{ctx}");
+        assert!(!ctx.contains("unused"), "only the symbol's own source is included: {ctx}");
+
+        // Missing nodes are ignored silently.
+        assert!(build_other_node_context(&conn, &root, "does-not-exist").is_none());
+
+        // Long nodes are capped at 80 lines and 6000 chars.
+        let long_src = (1..=200).map(|i| format!("const line_{i} = {i};")).collect::<Vec<_>>().join("\n");
+        std::fs::write(root.join("src/big.ts"), &long_src).unwrap();
+        conn.execute(
+            "INSERT INTO nodes VALUES ('fn:big','function','big','big','src/big.ts','typescript',1,200,1,1,'export function big()','Big.','export',1,0,1)",
+            [],
+        )
+        .unwrap();
+        let big = build_other_node_context(&conn, &root, "fn:big").unwrap();
+        assert!(big.contains("big (function, src/big.ts:1)"), "{big}");
+        assert!(big.contains("more lines omitted"), "{big}");
+        assert!(!big.contains("line_81"), "excerpt should stop at 80 lines: {big}");
+        assert!(big.contains("line_80"), "{big}");
+        // 6000-char cap (plus the small header/fence overhead).
+        let excerpt_start = big.find("```").unwrap();
+        assert!(big.len() < 7_000, "context too large: {} bytes", big.len());
+        assert!(big.chars().count() < 6_500);
+        let _ = excerpt_start;
     }
 
     #[test]

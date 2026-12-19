@@ -286,8 +286,16 @@ export interface AskResult {
 }
 
 export type TextSizeSetting = "compact" | "comfortable" | "large";
-export type DefaultViewSetting = "graph" | "symbol" | "map" | "flow" | "entries";
+export type DefaultViewSetting =
+  | "graph"
+  | "symbol"
+  | "map"
+  | "flow"
+  | "entries"
+  | "review"
+  | "rules";
 export type ThemeSetting = "dark" | "light" | "system";
+export type LanguageSetting = "en" | "zh";
 
 export interface UiSettings {
   /** Base UI text size preset. */
@@ -298,6 +306,8 @@ export interface UiSettings {
   defaultView?: DefaultViewSetting;
   /** Color theme: dark (default), light, or follow the OS. */
   theme?: ThemeSetting;
+  /** UI + explanation language: English (default) or Simplified Chinese. */
+  language?: LanguageSetting;
 }
 
 export interface Settings {
@@ -314,6 +324,8 @@ export interface ExplainRequest {
   agent: AgentId;
   /** Model override passed to the CLI (`--model`); omit/empty = CLI default. */
   model?: string | null;
+  /** Output language for the generated brief ("en" | "zh"); stored in the cache key. */
+  language?: LanguageSetting | null;
   force?: boolean;
 }
 
@@ -326,6 +338,10 @@ export interface AskRequest {
   agent: AgentId;
   /** Model override passed to the CLI (`--model`); omit/empty = CLI default. */
   model?: string | null;
+  /** Output language for the answer ("en" | "zh"). */
+  language?: LanguageSetting | null;
+  /** The symbol the user is currently viewing (may differ from the thread target after clicking another node). */
+  contextNodeId?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -373,4 +389,196 @@ export interface CallFlowPayload {
   edges: EdgeInfo[];
   /** True when deeper calls or additional symbols were cut off by the depth/node limit. */
   truncated: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Worktrees & PR review
+// ---------------------------------------------------------------------------
+
+export interface WorktreeInfo {
+  path: string;
+  relativePath: string;
+  branch: string;
+  head: string;
+  isMain: boolean;
+  dirtyFiles: number;
+}
+
+export interface WorktreeChangedFile {
+  path: string;
+  status: "added" | "modified" | "deleted";
+  additions: number;
+  deletions: number;
+}
+
+export interface WorktreeSyncResult {
+  committed: boolean;
+  commitHash?: string | null;
+  pushed: boolean;
+  branch: string;
+  prUrl?: string | null;
+  summary: string;
+}
+
+export interface PredictedPath {
+  path: string;
+  reason: string;
+  symbols: string[];
+  confidence: "high" | "medium";
+}
+
+/** Changes on a worktree branch relative to its base branch (committed + uncommitted). */
+export interface ReviewDiffPayload {
+  /** Base ref/commit the diff was computed against (e.g. "main" or merge-base hash). */
+  base: string;
+  files: WorktreeChangedFile[];
+}
+
+// ---------------------------------------------------------------------------
+// Symbol-level review (graph diff between base checkout and a worktree)
+// ---------------------------------------------------------------------------
+
+export interface DiffLine {
+  kind: "ctx" | "add" | "del";
+  text: string;
+  oldLine?: number | null;
+  newLine?: number | null;
+}
+
+export type SymbolChangeKind = "added" | "modified" | "deleted";
+
+/** One changed symbol (function/class/…), diffed between base index and worktree index. */
+export interface SymbolChange {
+  /** Head version when it exists, otherwise the deleted base version. */
+  node: NodeRef;
+  change: SymbolChangeKind;
+  additions: number;
+  deletions: number;
+  /** Condensed diff of the symbol's source (context lines + added/deleted lines). */
+  diff: DiffLine[];
+}
+
+/** Everything the Review view needs for one worktree: files, changed symbols and their local graph. */
+export interface ReviewOverviewPayload {
+  base: string;
+  files: WorktreeChangedFile[];
+  symbols: SymbolChange[];
+  /** Direct callers/callees/references around the changed symbols (context nodes, not changed). */
+  neighbors: NodeRef[];
+  /** Edges among changed symbols and their neighbors (union of base + head graphs). */
+  edges: EdgeInfo[];
+}
+
+export interface ExplainChangeRequest {
+  requestId: string;
+  worktreePath: string;
+  symbolId: string;
+  agent: AgentId;
+  model?: string | null;
+  language?: LanguageSetting | null;
+  force?: boolean;
+}
+
+/** Read-only source of a file inside a review worktree (so added/untracked files can be opened too). */
+export interface ReviewFileSource {
+  path: string;
+  content: string;
+  language: string;
+}
+
+// ---------------------------------------------------------------------------
+// Review rules & pre-PR validation
+// ---------------------------------------------------------------------------
+
+export type RuleKind = "no_pattern" | "forbid_path" | "require_path" | "agent";
+
+/** A rule checked against a worktree before a PR is created. */
+export interface ReviewRule {
+  id: string;
+  title: string;
+  kind: RuleKind;
+  enabled: boolean;
+  /** Rust regex (for "no_pattern"): matched against added lines of the diff. */
+  pattern?: string | null;
+  /** Glob patterns (for "forbid_path" / "require_path"), e.g. "src/**". */
+  paths?: string[] | null;
+  /** Instruction for the local agent (for "agent" rules). */
+  prompt?: string | null;
+  /** True for the built-in presets. */
+  builtin?: boolean;
+}
+
+export interface ReviewRules {
+  rules: ReviewRule[];
+}
+
+export interface RuleHit {
+  file: string;
+  line: number;
+  text: string;
+}
+
+export interface RuleResult {
+  id: string;
+  title: string;
+  kind: RuleKind;
+  status: "pass" | "fail" | "warn" | "skipped";
+  message: string;
+  hits: RuleHit[];
+}
+
+/** Outcome of running the enabled rules against one worktree. */
+export interface ReviewValidation {
+  worktreePath: string;
+  base: string;
+  head: string;
+  passed: boolean;
+  runAt: number;
+  results: RuleResult[];
+}
+
+export interface ValidateReviewRequest {
+  requestId: string;
+  worktreePath: string;
+  baseBranch?: string | null;
+  agent: AgentId;
+  model?: string | null;
+  language?: LanguageSetting | null;
+}
+
+/** One-click explanation of the whole PR / change set (overall purpose, main changes, risks). */
+export interface ExplainPrOverviewRequest {
+  requestId: string;
+  worktreePath: string;
+  baseBranch?: string | null;
+  agent: AgentId;
+  model?: string | null;
+  language?: LanguageSetting | null;
+  force?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Batch codebase explanations ("Explain all functions")
+// ---------------------------------------------------------------------------
+
+/** A symbol that still needs a brief, used by the one-click batch explain job. */
+export interface BriefCandidate {
+  id: string;
+  kind: NodeKind;
+  name: string;
+  qualifiedName: string;
+  filePath: string;
+  startLine: number;
+  endLine: number;
+  signature?: string | null;
+  isExported: boolean;
+}
+
+export interface BriefCoverage {
+  /** Explainable symbols (function / method / class / interface) in the graph. */
+  total: number;
+  /** Symbols that already have at least one stored brief. */
+  explained: number;
+  /** Unexplained symbols, in explain order (functions first, then by file/line). */
+  candidates: BriefCandidate[];
 }

@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Code2,
   FolderOpen,
+  GitPullRequest,
   House,
   LogIn,
   Map as MapIcon,
@@ -16,6 +17,7 @@ import {
   Route,
   Search,
   Settings,
+  ShieldCheck,
   Waypoints,
 } from "lucide-react";
 import { getModelForAgent, useAppSettings } from "../lib/appSettings";
@@ -30,6 +32,8 @@ const VIEW_TABS: { id: ViewId; label: string; Icon: typeof Waypoints }[] = [
   { id: "map", label: "Map", Icon: MapIcon },
   { id: "flow", label: "Flow", Icon: Route },
   { id: "entries", label: "Entries", Icon: LogIn },
+  { id: "review", label: "Review", Icon: GitPullRequest },
+  { id: "rules", label: "Rules", Icon: ShieldCheck },
 ];
 
 interface TopBarProps {

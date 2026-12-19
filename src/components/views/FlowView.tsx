@@ -5,7 +5,6 @@ import {
   ArrowLeftRight,
   ArrowRight,
   CornerDownRight,
-  Info,
   LoaderCircle,
   LogIn,
   Route,
@@ -27,13 +26,38 @@ import type { Selection } from "../../types/ui";
 import { EntryPathStrip } from "../EntryStrip";
 import { KindGlyph } from "../KindGlyph";
 import { CallFlowGraph } from "../flow/CallFlowGraph";
+import { FlowPathBar } from "../flow/FlowPathBar";
 import { FlowStartPicker } from "../flow/FlowStartPicker";
+import { FlowViewport, MIN_ALL_FIT_SCALE, MIN_FOCUS_FIT_SCALE } from "../flow/FlowViewport";
+import { layoutCallFlow } from "../flow/flowLayout";
+import {
+  computeFlowPaths,
+  deriveFlowFocus,
+  flowPathBounds,
+  focusKeyOf,
+  pathContainingNode,
+  pathWithPrefix,
+  prefixToNode,
+  resolveFocusOrder,
+  type FlowBounds,
+  type FlowFocus,
+} from "../flow/flowPaths";
 import { SymbolField } from "../flow/SymbolField";
+
+/** One-shot launch intent from App (e.g. Entries → "Entry paths"). */
+export interface FlowLaunch {
+  mode: "entries";
+  nonce: number;
+}
 
 interface FlowViewProps {
   selection: Selection | null;
   onSelectNode: (id: string) => void;
   refreshTick?: number;
+  /** Intent handed over by App; consumed once per nonce. */
+  launch?: FlowLaunch | null;
+  /** Project key; changing it starts a fresh Flow session. */
+  sessionKey?: string;
 }
 
 type FlowMode = "start" | "entries" | "path";
@@ -85,6 +109,31 @@ interface StartState {
   history: NodeRef[];
 }
 
+interface FlowSessionState {
+  key: string;
+  mode: FlowMode;
+  start: StartState;
+  depth: FlowDepthOption;
+}
+
+const EMPTY_START: StartState = { current: null, history: [] };
+
+// Module-level session so switching tabs and returning to Flow restores the
+// last mode, start node, reroot history and depth (first visit: start picker).
+let flowSession: FlowSessionState = {
+  key: "",
+  mode: "start",
+  start: EMPTY_START,
+  depth: 3,
+};
+
+function ensureFlowSession(key: string): FlowSessionState {
+  if (flowSession.key !== key) {
+    flowSession = { key, mode: "start", start: EMPTY_START, depth: 3 };
+  }
+  return flowSession;
+}
+
 function FlowRunSkeleton({ startName }: { startName: string }) {
   return (
     <div className="flow-loading flow-loading--graph" role="status">
@@ -97,8 +146,7 @@ function FlowRunSkeleton({ startName }: { startName: string }) {
             {(col === 0 ? [0] : [0, 1]).map((row) => (
               <div className="flow-skeleton-card flow-graph-skel-card" key={row}>
                 <span className="skel skel-line" style={{ width: "58%" }} />
-                <span className="skel skel-line" style={{ width: "36%" }} />
-                <span className="skel skel-line" style={{ width: "74%" }} />
+                <span className="skel skel-line" style={{ width: "40%" }} />
               </div>
             ))}
           </div>
@@ -140,7 +188,94 @@ function StartFlowResult({
   const isLeaf = nodeCount <= 1 || callCount === 0;
   const prev = history.length > 0 ? history[history.length - 1] : null;
   const payloadDepth = Number.isFinite(payload.depth) ? payload.depth : depth;
-  const shallowerDepth = depth > 2 ? Math.max(2, depth - 1) : null;
+
+  const layout = useMemo(() => layoutCallFlow(payload), [payload]);
+  const pathSet = useMemo(() => computeFlowPaths(layout), [layout]);
+  const paths = pathSet.paths;
+  const nameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of layout.nodes) map.set(item.node.id, item.node.name);
+    return map;
+  }, [layout]);
+  const nodeName = useCallback((id: string) => nameById.get(id) ?? "symbol", [nameById]);
+
+  // One path at a time by default; "all" opens every card and label.
+  const [focus, setFocusState] = useState<FlowFocus>({ kind: "path", index: 0 });
+  const lastFocusedRef = useRef<Exclude<FlowFocus, { kind: "all" }>>({ kind: "path", index: 0 });
+  const setFocus = useCallback((next: FlowFocus) => {
+    if (next.kind !== "all") lastFocusedRef.current = next;
+    setFocusState(next);
+  }, []);
+
+  // New payload / depth / start → back to Path 1 of the new graph.
+  useEffect(() => {
+    const initial: FlowFocus = { kind: "path", index: 0 };
+    lastFocusedRef.current = initial;
+    setFocusState(initial);
+  }, [layout]);
+
+  const focusState = useMemo(() => deriveFlowFocus(focus, paths), [focus, paths]);
+  const focusKey = useMemo(() => focusKeyOf(focus, paths), [focus, paths]);
+  const wholeBounds = useMemo<FlowBounds>(
+    () => ({ x: 0, y: 0, w: layout.width, h: layout.height }),
+    [layout],
+  );
+  const focusBounds = useMemo(
+    () =>
+      focusState.active ? flowPathBounds(layout, focusState.order, focusState.edges) : null,
+    [focusState, layout],
+  );
+  const fitTarget = focusState.active && focusBounds ? focusBounds : wholeBounds;
+  const fitTargetKey = focusState.active ? focusKey : "all";
+  const fitMinScale = focusState.active ? MIN_FOCUS_FIT_SCALE : MIN_ALL_FIT_SCALE;
+  const fitKey = `${payload.root.id}|${payload.depth}|${layout.width}x${layout.height}|${layout.nodes.length}|${layout.edges.length}`;
+
+  const handleSetAll = useCallback((all: boolean) => {
+    if (all) setFocusState({ kind: "all" });
+    else setFocusState(lastFocusedRef.current);
+  }, []);
+
+  // Clicking a card selects it and lights up the first full path that contains it
+  // (keeping the current path when the card is already on it).
+  const handleSelectNode = useCallback(
+    (id: string) => {
+      onSelectNode(id);
+      const currentOrder = focus.kind === "all" ? null : resolveFocusOrder(focus, paths);
+      if (currentOrder?.includes(id)) return;
+      const idx = pathContainingNode(paths, id);
+      if (idx >= 0) setFocus({ kind: "path", index: idx });
+      else setFocus({ kind: "prefix", path: [id], fromIndex: 0 });
+    },
+    [focus, paths, onSelectNode, setFocus],
+  );
+
+  // Clicking a breadcrumb chip selects that node and focuses its root → node prefix.
+  const handlePickNode = useCallback(
+    (id: string) => {
+      onSelectNode(id);
+      const order = resolveFocusOrder(focus, paths);
+      const at = order.indexOf(id);
+      const fromIndex =
+        focus.kind === "path"
+          ? focus.index
+          : focus.kind === "prefix"
+            ? (focus.fromIndex ?? pathWithPrefix(paths, focus.path))
+            : pathWithPrefix(paths, order);
+      if (at >= 0) {
+        setFocus({
+          kind: "prefix",
+          path: order.slice(0, at + 1),
+          fromIndex: fromIndex >= 0 ? fromIndex : undefined,
+        });
+        return;
+      }
+      const idx = pathContainingNode(paths, id);
+      if (idx >= 0) {
+        setFocus({ kind: "prefix", path: prefixToNode(paths[idx], id), fromIndex: idx });
+      }
+    },
+    [focus, paths, onSelectNode, setFocus],
+  );
 
   return (
     <div className="flow-result flow-result--start">
@@ -159,22 +294,24 @@ function StartFlowResult({
               </button>
             ) : null}
           </div>
-          <h3 className="flow-run-title">
-            <span className="flow-run-title-name">{start.name}</span>
-          </h3>
-          <div className="flow-run-meta">
-            <KindGlyph kind={start.kind} size="xs" />
-            <span>{kindLabel(start.kind)}</span>
-            <span className="dot-sep" aria-hidden="true">
-              ·
+          <div className="flow-run-title-line">
+            <h3 className="flow-run-title">
+              <span className="flow-run-title-name">{start.name}</span>
+            </h3>
+            <span className="flow-run-meta">
+              <KindGlyph kind={start.kind} size="xs" />
+              <span>{kindLabel(start.kind)}</span>
+              <span className="dot-sep" aria-hidden="true">
+                ·
+              </span>
+              <span>
+                {shortenPath(start.filePath, 34)}:{start.startLine}
+              </span>
             </span>
-            <span>
-              {shortenPath(start.filePath, 34)}:{start.startLine}
+            <span className="flow-run-stats">
+              {nodeCount} symbol{nodeCount === 1 ? "" : "s"} · {callCount} call
+              {callCount === 1 ? "" : "s"} · depth {payloadDepth}
             </span>
-          </div>
-          <div className="flow-run-stats">
-            {nodeCount} symbol{nodeCount === 1 ? "" : "s"} · {callCount} call
-            {callCount === 1 ? "" : "s"} · depth {payloadDepth}
           </div>
         </div>
 
@@ -209,26 +346,16 @@ function StartFlowResult({
         </div>
       </div>
 
-      {!isLeaf ? (
-        <div className="flow-howto">
-          <Info size={12} aria-hidden="true" />
-          <span>
-            Read left to right: each card is a function or file, and arrows show what it calls.
-            Click a card to select it, or use “Start here” on a card to follow the flow from there.
-          </span>
-        </div>
-      ) : null}
-
-      {payload.truncated && !isLeaf ? (
-        <div className="flow-trunc-note" role="note">
-          <Info size={13} aria-hidden="true" />
-          <span>
-            Showing the first {nodeCount} symbols — deeper calls or more branches exist.{" "}
-            {shallowerDepth
-              ? `Try depth ${shallowerDepth}, or start from a function inside.`
-              : "Start from a function inside to see more."}
-          </span>
-        </div>
+      {!isLeaf && paths.length > 0 ? (
+        <FlowPathBar
+          paths={paths}
+          truncatedCount={pathSet.truncatedCount}
+          focus={focus}
+          nodeName={nodeName}
+          onFocusChange={setFocus}
+          onSetAll={handleSetAll}
+          onPickNode={handlePickNode}
+        />
       ) : null}
 
       {isLeaf ? (
@@ -254,29 +381,49 @@ function StartFlowResult({
           </div>
         </div>
       ) : (
-        <div
-          className="flow-graph-viewport"
-          tabIndex={0}
-          role="region"
-          aria-label={`Call flow diagram from ${start.name}`}
-        >
-          <CallFlowGraph
-            payload={payload}
-            selection={selection}
-            onSelectNode={onSelectNode}
-            onStartHere={onReroot}
-          />
-        </div>
+        <>
+          <div className="flow-canvas-wrap">
+            <FlowViewport
+              contentWidth={layout.width}
+              contentHeight={layout.height}
+              fitKey={fitKey}
+              fitTarget={fitTarget}
+              fitTargetKey={fitTargetKey}
+              fitMinScale={fitMinScale}
+              ariaLabel={`Call flow diagram from ${start.name}`}
+            >
+              <CallFlowGraph
+                layout={layout}
+                focus={focusState}
+                selection={selection}
+                onSelectNode={handleSelectNode}
+                onStartHere={onReroot}
+              />
+            </FlowViewport>
+          </div>
+          <p className="flow-canvas-hint">
+            Drag to pan · scroll to zoom · click a card to inspect
+            {payload.truncated
+              ? ` · More calls exist beyond depth ${payloadDepth} — raise depth or start from a card.`
+              : ""}
+          </p>
+        </>
       )}
     </div>
   );
 }
 
 /** Call flows: from a starting point, upstream entries → target, or a path between two symbols. */
-export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewProps) {
-  const [mode, setMode] = useState<FlowMode>(() =>
-    selection?.kind === "node" ? "entries" : "start",
-  );
+export function FlowView({
+  selection,
+  onSelectNode,
+  refreshTick = 0,
+  launch = null,
+  sessionKey = "",
+}: FlowViewProps) {
+  const session = ensureFlowSession(sessionKey);
+  const launchOnMount = launch?.mode === "entries";
+  const [mode, setMode] = useState<FlowMode>(() => (launchOnMount ? "entries" : session.mode));
   const [selectedRef, setSelectedRef] = useState<NodeRef | null>(() => initialFrom(selection));
   const [from, setFrom] = useState<NodeRef | null>(() => initialFrom(selection));
   const [to, setTo] = useState<NodeRef | null>(null);
@@ -297,11 +444,11 @@ export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewP
   const [epNonce, setEpNonce] = useState(0);
   const epSeqRef = useRef(0);
 
-  // From the start mode state.
-  const [startState, setStartState] = useState<StartState>({ current: null, history: [] });
+  // From the start mode state (restored from the module-level session).
+  const [startState, setStartState] = useState<StartState>(() => session.start);
   const start = startState.current;
   const startHistory = startState.history;
-  const [flowDepth, setFlowDepth] = useState<FlowDepthOption>(3);
+  const [flowDepth, setFlowDepth] = useState<FlowDepthOption>(() => session.depth);
   const [flow, setFlow] = useState<CallFlowPayload | null>(null);
   const [flowError, setFlowError] = useState<string | null>(null);
   const [flowNonce, setFlowNonce] = useState(0);
@@ -315,6 +462,34 @@ export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewP
   const scrollViewTop = useCallback(() => {
     viewRef.current?.scrollTo({ top: 0 });
   }, []);
+
+  // Keep the module-level session in sync so tab switches restore the flow.
+  // Only explicit mode choices are saved: a one-shot launch intent (Entries →
+  // "Entry paths") switches this visit to entries mode without overwriting the
+  // session's mode, so the Flow tab still returns to the saved session.
+  useEffect(() => {
+    flowSession.start = startState;
+  }, [startState]);
+  useEffect(() => {
+    flowSession.depth = flowDepth;
+  }, [flowDepth]);
+  const chooseMode = useCallback((next: FlowMode) => {
+    flowSession.mode = next;
+    setMode(next);
+  }, []);
+
+  // One-shot launch intent (Entries → "Entry paths"): switch to entries mode
+  // with the selected target. Normal Flow-tab navigation never sets this.
+  const launchNonceRef = useRef<number | null>(launchOnMount ? (launch?.nonce ?? null) : null);
+  useEffect(() => {
+    if (!launch || launch.mode !== "entries") return;
+    if (launchNonceRef.current === launch.nonce) return;
+    launchNonceRef.current = launch.nonce;
+    entryTouchedRef.current = false;
+    setMode("entries");
+    setEntryTarget(selectedRef);
+    scrollViewTop();
+  }, [launch, selectedRef, scrollViewTop]);
 
   // Track the currently selected node (for the "Use selected" shortcut + prefill).
   useEffect(() => {
@@ -535,7 +710,7 @@ export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewP
     if (!start) return;
     entryTouchedRef.current = true;
     setEntryTarget(start);
-    setMode("entries");
+    chooseMode("entries");
   };
 
   const retryEntryPoints = () => setPtsNonce((n) => n + 1);
@@ -565,32 +740,47 @@ export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewP
   const edgeItems = useMemo(() => result?.edges ?? [], [result]);
   const entryBusy = epLoading || (!!entryTarget && !epLoaded && !epError);
   const modeCopy = FLOW_MODES.find((m) => m.id === mode) ?? FLOW_MODES[0];
+  // The result state gets a compact top row (eyebrow + mode switch) so the
+  // canvas keeps the vertical space; the big intro heading stays on the picker.
+  const compactHead = mode === "start" && !!start;
+  const modeSwitch = (
+    <div className="seg flow-mode-seg" role="group" aria-label="Flow mode">
+      {FLOW_MODES.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          className={`seg-btn${mode === m.id ? " is-active" : ""}`}
+          aria-pressed={mode === m.id}
+          onClick={() => chooseMode(m.id)}
+        >
+          {m.label}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div className="flow-view" ref={viewRef}>
-      <div className="flow-inner">
-        <div className="flow-header">
-          <div className="eyebrow">{modeCopy.eyebrow}</div>
-          <h2 className="flow-title">{modeCopy.title}</h2>
-          <p className="flow-sub">{modeCopy.sub}</p>
-        </div>
-
-        <div className="flow-mode-bar">
-          <div className="seg flow-mode-seg" role="group" aria-label="Flow mode">
-            {FLOW_MODES.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                className={`seg-btn${mode === m.id ? " is-active" : ""}`}
-                aria-pressed={mode === m.id}
-                onClick={() => setMode(m.id)}
-              >
-                {m.label}
-              </button>
-            ))}
+      <div className={`flow-inner${compactHead ? " flow-inner--result" : ""}`}>
+        {compactHead ? (
+          <div className="flow-compact-head">
+            <span className="eyebrow">{modeCopy.eyebrow}</span>
+            {modeSwitch}
           </div>
-          <span className="flow-mode-hint">{modeCopy.hint}</span>
-        </div>
+        ) : (
+          <>
+            <div className="flow-header">
+              <div className="eyebrow">{modeCopy.eyebrow}</div>
+              <h2 className="flow-title">{modeCopy.title}</h2>
+              <p className="flow-sub">{modeCopy.sub}</p>
+            </div>
+
+            <div className="flow-mode-bar">
+              {modeSwitch}
+              <span className="flow-mode-hint">{modeCopy.hint}</span>
+            </div>
+          </>
+        )}
 
         {mode === "start" ? (
           start ? (

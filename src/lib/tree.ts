@@ -78,6 +78,91 @@ export function findFolderNode(root: FileTreeNode, folderPath: string): FileTree
   return null;
 }
 
+export interface CompactTreeSegment {
+  name: string;
+  /** Normalized folder path (or file path for file nodes) the segment selects. */
+  path: string;
+}
+
+export interface CompactTreeNode {
+  /** Deepest path of the (possibly folded) chain — also the expand/collapse key. */
+  path: string;
+  /** Deepest segment name. */
+  name: string;
+  isDir: boolean;
+  /** One entry for plain files/folders; several for folded single-child directory chains. */
+  segments: CompactTreeSegment[];
+  children: CompactTreeNode[];
+  nodeCount: number;
+}
+
+function compactOne(node: FileTreeNode, enableCompact: boolean): CompactTreeNode {
+  const isDir = !!node.isDir;
+  const firstPath = isDir ? normalizeFolderPath(node.path) : cleanPath(node.path) || node.name;
+  const segments: CompactTreeSegment[] = [{ name: node.name, path: firstPath }];
+
+  let current = node;
+  if (enableCompact && isDir) {
+    // Fold chains of directories that each contain exactly one directory child.
+    while (current.children.length === 1 && current.children[0].isDir) {
+      const next = current.children[0];
+      segments.push({ name: next.name, path: normalizeFolderPath(next.path) });
+      current = next;
+    }
+  }
+
+  const deepest = segments[segments.length - 1];
+  const children = current.children.map((child) => compactOne(child, enableCompact));
+  return {
+    path: current.isDir ? normalizeFolderPath(current.path) : cleanPath(current.path) || deepest.name,
+    name: current.name || deepest.name,
+    isDir: !!current.isDir,
+    segments,
+    children,
+    nodeCount: Number.isFinite(node.nodeCount) ? node.nodeCount : 0,
+  };
+}
+
+/**
+ * Builds the sidebar's compact tree: single-child directory chains collapse into
+ * one row with individually clickable segments (e.g. `src/features/checkout/billing`).
+ * The top-level entries passed in are never folded into their parent — only their
+ * descendants are folded.
+ */
+export function compactTreeNodes(nodes: FileTreeNode[], enableCompact = true): CompactTreeNode[] {
+  return (nodes ?? []).map((n) => compactOne(n, enableCompact));
+}
+
+/**
+ * Filters a file tree case-insensitively by path or name, keeping only matching files
+ * and the directories that contain them. Order is preserved. An empty query returns
+ * the original list unchanged.
+ */
+export function filterTreeNodes(nodes: FileTreeNode[], query: string): FileTreeNode[] {
+  const q = (query ?? "").trim().toLowerCase();
+  if (!q) return nodes ?? [];
+  const walk = (n: FileTreeNode): FileTreeNode | null => {
+    if (!n.isDir) {
+      const name = (n.name ?? "").toLowerCase();
+      const path = (n.path ?? "").toLowerCase();
+      return name.includes(q) || path.includes(q) ? n : null;
+    }
+    const children: FileTreeNode[] = [];
+    for (const child of n.children ?? []) {
+      const kept = walk(child);
+      if (kept) children.push(kept);
+    }
+    if (children.length === 0) return null;
+    return { ...n, children };
+  };
+  const out: FileTreeNode[] = [];
+  for (const n of nodes ?? []) {
+    const kept = walk(n);
+    if (kept) out.push(kept);
+  }
+  return out;
+}
+
 export interface FolderCounts {
   files: number;
   nodes: number;

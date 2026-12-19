@@ -196,6 +196,139 @@
   line-height: 1.55;
 }
 
+/* ---------- Overview: Explanations card ---------- */
+
+.ov-explain-card .ov-card-head {
+  margin-bottom: 8px;
+}
+
+.ov-explain-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ov-explain-bar {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--press);
+  overflow: hidden;
+}
+
+.ov-explain-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  opacity: 0.82;
+  transition: width 220ms var(--ease);
+}
+
+.ov-explain-bar-fill.is-complete {
+  background: var(--green);
+  opacity: 0.88;
+}
+
+.ov-explain-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.ov-explain-spin {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.ov-explain-status-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ui-size-sm);
+  line-height: 1.45;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-explain-status-text strong {
+  font-family: var(--font-mono);
+  font-size: var(--code-size-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.ov-explain-status .btn {
+  flex-shrink: 0;
+}
+
+.ov-explain-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.ov-explain-btn {
+  align-self: flex-start;
+}
+
+.ov-explain-note {
+  font-size: var(--ui-size-xs);
+  line-height: 1.5;
+  color: var(--faint);
+  max-width: var(--read-max);
+  overflow-wrap: anywhere;
+}
+
+.ov-explain-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--ui-size-sm);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.ov-explain-done svg {
+  flex-shrink: 0;
+  color: var(--green);
+}
+
+.ov-explain-failures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: var(--ui-size-xs);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ov-explain-error {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: var(--ui-size-xs);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ov-explain-error > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--amber);
+}
+
+.ov-explain-error-text {
+  flex: 1;
+  min-width: 140px;
+  overflow-wrap: anywhere;
+}
+
 .ov-skel-list {
   display: flex;
   flex-direction: column;
