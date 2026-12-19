@@ -8,8 +8,10 @@ import { getCachedFileNodeId } from "./lib/caches";
 import { errMsg } from "./lib/format";
 import { fetchNodeDetail, resolveFileNodeId } from "./lib/nodes";
 import { normalizeFolderPath, normalizeTree } from "./lib/tree";
+import { toggleWatchPanel, useAgentWorkspace } from "./lib/agentWorkspace";
 import type { AgentId, Citation, NodeRef } from "./types/wire";
 import type { ToastItem, ToastKind, ViewId } from "./types/ui";
+import { AgentWatchPanel } from "./components/AgentWatchPanel";
 import { BootErrorScreen, BootSplash, Landing } from "./components/Landing";
 import { IndexProgressStrip, IndexSummaryBanner } from "./components/IndexStatus";
 import { Inspector } from "./components/Inspector";
@@ -71,6 +73,7 @@ function AppRoot() {
   const mapState = useMap(mapKey);
 
   const { selection, select, close, back, forward, reset, canBack, canForward } = useSelectionHistory();
+  const agentWs = useAgentWorkspace();
   const [activeView, setActiveView] = useState<ViewId>("graph");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -209,6 +212,26 @@ function AppRoot() {
         return;
       }
       selectNode(id, { view: "symbol" });
+    },
+    [selectNode, pushToast],
+  );
+
+  const focusFileInGraph = useCallback(
+    async (filePath: string) => {
+      let id = getCachedFileNodeId(filePath) ?? null;
+      if (!id) {
+        try {
+          id = await resolveFileNodeId(filePath);
+        } catch (e) {
+          pushToast("error", `Couldn’t locate file node for graph: ${errMsg(e)}`);
+          return;
+        }
+      }
+      if (!id) {
+        pushToast("info", `No file node found for ${filePath}.`);
+        return;
+      }
+      selectNode(id, { view: "graph" });
     },
     [selectNode, pushToast],
   );
@@ -469,7 +492,23 @@ function AppRoot() {
 
           <main className="main-area">{mainContent}</main>
 
-          {selection ? (
+          {agentWs.panelOpen ? (
+            <AgentWatchPanel
+              hasSelection={Boolean(selection)}
+              onSwitchToInspector={() => toggleWatchPanel(false)}
+              onOpenFile={(filePath) => {
+                void openFileNode(filePath, null);
+              }}
+              onFocusFileInGraph={(filePath) => {
+                void focusFileInGraph(filePath);
+              }}
+              onSelectFolder={(folderPath) => {
+                selectFolder(folderPath, { view: "map" });
+              }}
+            />
+          ) : null}
+
+          {selection && !agentWs.panelOpen ? (
             <Inspector
               key={`inspector:${refreshTick}`}
               selection={selection}

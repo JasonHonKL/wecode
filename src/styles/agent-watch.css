@@ -1,0 +1,830 @@
+/* ==========================================================================
+   Multi-Agent PR Path Coordinator, PR Review Path Watcher & Compact File Tree
+   ========================================================================== */
+
+/* ---------- TopBar Agents & PR toggle ---------- */
+
+.topbar-watch-btn {
+  position: relative;
+  background: var(--paper-3);
+  border-color: var(--hairline);
+  color: var(--ink-2);
+}
+
+.topbar-watch-btn:hover {
+  background: var(--paper-4);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.topbar-watch-btn.is-active {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.topbar-watch-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  color: var(--muted);
+}
+
+.topbar-watch-btn.is-active .topbar-watch-badge {
+  color: var(--accent-strong);
+  border-color: var(--accent-line);
+}
+
+.topbar-conflict-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 2px rgba(207, 167, 108, 0.22);
+}
+
+/* ---------- Compact & Optimized Nested File Tree ---------- */
+
+.tree-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 8px 6px;
+  border-bottom: 1px solid var(--hairline-soft);
+  background: var(--paper-2);
+}
+
+.tree-filter-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.tree-filter-icon {
+  position: absolute;
+  left: 7px;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+.tree-filter-input {
+  width: 100%;
+  height: 25px;
+  padding: 0 22px 0 24px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--paper-inset);
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.tree-filter-input::placeholder {
+  color: var(--faint);
+}
+
+.tree-filter-input:focus {
+  border-color: var(--accent-line);
+}
+
+.tree-filter-clear {
+  position: absolute;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  border-radius: 2px;
+  padding: 0;
+}
+
+.tree-filter-clear:hover {
+  color: var(--ink);
+  background: var(--paper-3);
+}
+
+.tree-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.icon-btn--xs {
+  width: 22px;
+  height: 22px;
+}
+
+.icon-btn.is-toggled {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.tree-row {
+  position: relative;
+}
+
+.tree-guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tree-guide-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline-soft);
+  opacity: 0.7;
+}
+
+.tree-row.is-watched-focus {
+  background: rgba(212, 139, 150, 0.06);
+}
+
+.tree-row.is-watched-focus:hover {
+  background: rgba(212, 139, 150, 0.12);
+}
+
+.tree-row.is-conflict {
+  box-shadow: inset 2px 0 0 var(--amber);
+}
+
+.tree-label--compact {
+  overflow: hidden;
+}
+
+.tree-compact-segments {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.tree-seg-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.tree-seg-slash {
+  color: var(--faint);
+  margin: 0 1px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.tree-seg-btn {
+  border: none;
+  background: transparent;
+  padding: 1px 2px;
+  border-radius: 2px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-seg-btn:hover {
+  background: var(--paper-4);
+  color: var(--ink);
+}
+
+.tree-seg-btn.is-seg-selected {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.tree-agent-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+.tree-agent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  opacity: 0.72;
+}
+
+.tree-agent-dot.is-focused {
+  width: 7px;
+  height: 7px;
+  opacity: 1;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45);
+}
+
+.tree-conflict-icon {
+  color: var(--amber);
+  flex-shrink: 0;
+}
+
+/* ---------- Graph node agent indicators ---------- */
+
+.sg-agent-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 3px;
+  flex-shrink: 0;
+}
+
+.sg-agent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+/* ---------- Right-side Agent & PR Path Coordinator Panel ---------- */
+
+.aw-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aw-topbar-icon {
+  color: var(--accent);
+}
+
+.aw-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.insp-switch-watch {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+.aw-tab-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  color: var(--muted);
+}
+
+.aw-scroll {
+  padding-top: 12px;
+}
+
+.aw-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 11px;
+}
+
+.aw-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.aw-conflict-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 11px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(207, 167, 108, 0.35);
+  background: var(--amber-dim);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.aw-conflict-icon {
+  color: var(--amber);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.aw-conflict-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.aw-conflict-body strong {
+  color: var(--amber);
+}
+
+.aw-conflict-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+  margin-top: 2px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(207, 167, 108, 0.35);
+  background: var(--paper-inset);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.aw-conflict-chip:hover {
+  border-color: var(--amber);
+}
+
+.aw-create-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  margin-bottom: 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--paper-inset);
+}
+
+.aw-form-row {
+  display: flex;
+  flex-direction: column;
+}
+
+.aw-form-split {
+  display: grid;
+  grid-template-columns: 118px 1fr;
+  gap: 6px;
+}
+
+.aw-select {
+  height: 32px;
+  width: 100%;
+}
+
+.aw-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+.aw-agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aw-agent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+  text-align: left;
+  transition:
+    border-color var(--speed) var(--ease),
+    background var(--speed) var(--ease);
+}
+
+.aw-agent-card:hover {
+  background: var(--paper-4);
+  border-color: var(--hairline-strong);
+}
+
+.aw-agent-card.is-selected {
+  background: var(--paper-inset);
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 1px var(--accent-dim);
+}
+
+.aw-agent-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aw-agent-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.aw-agent-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  font-size: 12.5px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-agent-pr {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-agent-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.aw-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--teal);
+}
+
+.aw-detail {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.aw-detail-head {
+  margin-bottom: 11px;
+}
+
+.aw-detail-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.aw-detail-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.aw-worktree-tag {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  color: var(--muted);
+}
+
+.aw-mission {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.aw-paths-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.aw-paths-hint {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.aw-path-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aw-path-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline-soft);
+  background: var(--paper-inset);
+}
+
+.aw-path-card.is-conflict {
+  border-color: rgba(207, 167, 108, 0.45);
+}
+
+.aw-path-card.is-reviewed {
+  opacity: 0.72;
+}
+
+.aw-path-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aw-path-link {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  text-align: left;
+  font-size: 11.5px;
+}
+
+.aw-path-link:hover {
+  background: var(--paper-3);
+}
+
+.aw-status-icon {
+  flex-shrink: 0;
+}
+
+.aw-status-icon.is-added {
+  color: var(--green);
+}
+
+.aw-status-icon.is-modified {
+  color: var(--teal);
+}
+
+.aw-status-icon.is-deleted {
+  color: var(--red);
+}
+
+.aw-diff-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.aw-diff-stat .is-add {
+  color: var(--green);
+}
+
+.aw-diff-stat .is-del {
+  color: var(--red);
+}
+
+.aw-path-purpose {
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--ink-2);
+}
+
+.aw-path-overlap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 3px;
+  background: var(--amber-dim);
+  color: var(--amber);
+  font-size: 11px;
+}
+
+.aw-path-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.aw-sym-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.aw-sym-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: var(--paper-3);
+  border: 1px solid var(--hairline-soft);
+  color: var(--purple);
+}
+
+.aw-path-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.aw-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 21px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.aw-mini-btn:hover {
+  background: var(--paper-4);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+/* ---------- PR Review Mode ---------- */
+
+.aw-pr-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  margin-bottom: 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+}
+
+.aw-pr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.aw-pr-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.aw-pr-summary {
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--muted);
+}
+
+.aw-pr-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.aw-pr-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.aw-pr-pct {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-2);
+}
+
+.aw-review-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.aw-review-sec {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--paper-3);
+  overflow: hidden;
+}
+
+.aw-review-sec.is-focused {
+  border-color: var(--accent-line);
+}
+
+.aw-review-sec-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-bottom: 1px solid var(--hairline-soft);
+  background: transparent;
+  text-align: left;
+}
+
+.aw-review-sec-head:hover {
+  background: var(--paper-4);
+}
+
+.aw-review-sec-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.aw-review-sec-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.aw-review-sec-rationale {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.aw-review-sec-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.aw-review-paths {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+
+.aw-check-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  flex-shrink: 0;
+}
+
+.aw-check-btn:hover {
+  color: var(--ink);
+}
+
+.aw-check-btn .is-checked {
+  color: var(--green);
+}
+
+.aw-review-note {
+  padding: 5px 7px;
+  border-radius: 3px;
+  border-left: 2px solid var(--accent-line);
+  background: var(--paper-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.aw-review-note strong {
+  color: var(--ink-2);
+}

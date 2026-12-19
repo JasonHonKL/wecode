@@ -8,6 +8,7 @@ import "./styles/views.css";
 import "./styles/navigation.css";
 import "./styles/entries.css";
 import "./styles/settings.css";
+import "./styles/agent-watch.css";
 import App from "./App";
 
 /**
