@@ -976,4 +976,7 @@ export const zh: Record<string, string> = {
   "Touched by: {names}": "修改者：{names}",
   "Path overlap across agents: {names}": "多个 Agent 同时修改：{names}",
   "Conflict": "冲突",
+  "Calm mode (ADHD-friendly)": "平静模式（ADHD 友好）",
+  "Quieter surfaces, less motion, fewer panels on open, and always-visible tab names.": "更安静的界面、更少动态效果、打开项目时减少面板，并始终显示标签名称。",
+  "calm mode": "平静模式",
 };
