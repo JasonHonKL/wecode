@@ -8,6 +8,7 @@ import {
   Copy,
   Crosshair,
   FileCode,
+  GitPullRequest,
   Map as MapIcon,
   MessageSquareText,
   PanelRightClose,
@@ -20,6 +21,7 @@ import { normalizeFolderPath, summarizeFolder } from "../lib/tree";
 import { findContainingParent } from "../lib/nodes";
 import { useNodeDetail } from "../hooks/useNodeDetail";
 import { useResizablePanel } from "../hooks/useResizablePanel";
+import { toggleWatchPanel, useAgentWorkspace } from "../lib/agentWorkspace";
 import type {
   AgentId,
   AgentInfo,
@@ -499,6 +501,7 @@ export function Inspector({
   const targetId = selection.kind === "node" ? selection.id : selection.path;
   const targetKey = `${targetKind}:${targetId}`;
   const [tab, setTab] = useState<InspectorTab>("explain");
+  const agentWs = useAgentWorkspace();
   const { width, dragging, handleProps } = useResizablePanel({
     storageKey: "wecode.inspectorWidth",
     defaultWidth: 384,
@@ -548,7 +551,19 @@ export function Inspector({
           </button>
         </div>
         <span className="inspector-crumb">{selection.kind === "node" ? "Symbol" : "Folder"}</span>
-        <div className="inspector-topbar-actions">
+        <div className="inspector-topbar-actions aw-topbar-actions">
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm insp-switch-watch"
+            onClick={() => {
+              onClose();
+              toggleWatchPanel(true);
+            }}
+            title="Switch to Multi-Agent PR & Path Coordinator"
+          >
+            <GitPullRequest size={12} />
+            <span>Agents ({agentWs.agents.length})</span>
+          </button>
           {onCollapse ? (
             <button
               type="button"

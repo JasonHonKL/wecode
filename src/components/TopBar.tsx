@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Code2,
   FolderOpen,
+  GitPullRequest,
   House,
   LogIn,
   Map as MapIcon,
@@ -21,6 +22,7 @@ import {
 import { getModelForAgent, useAppSettings } from "../lib/appSettings";
 import { agentDisplayName } from "../lib/format";
 import { usePopover } from "../hooks/usePopover";
+import { computePathConflicts, toggleWatchPanel, useAgentWorkspace } from "../lib/agentWorkspace";
 import type { AgentId, AgentInfo } from "../types/wire";
 import type { ViewId } from "../types/ui";
 
@@ -81,6 +83,8 @@ export function TopBar({
   const project = usePopover<HTMLDivElement>();
   // Subscribe so the model portion of the chip updates as soon as settings change.
   useAppSettings();
+  const agentWs = useAgentWorkspace();
+  const conflictCount = computePathConflicts(agentWs.agents).size;
 
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
@@ -287,6 +291,21 @@ export function TopBar({
         >
           <RefreshCw size={13} className={indexing ? "spin" : ""} />
           <span className="topbar-reindex-label">{indexing ? "Indexing…" : "Reindex"}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`btn btn-sm topbar-watch-btn${agentWs.panelOpen ? " is-active" : ""}`}
+          onClick={() => toggleWatchPanel()}
+          title="Toggle Multi-Agent PR & Review Path Coordinator"
+          aria-pressed={agentWs.panelOpen}
+        >
+          <GitPullRequest size={13} />
+          <span>Agents &amp; PR</span>
+          <span className="topbar-watch-badge">{agentWs.agents.length}</span>
+          {conflictCount > 0 ? (
+            <span className="topbar-conflict-dot" title={`${conflictCount} overlapping path(s)`} />
+          ) : null}
         </button>
       </div>
     </header>

@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Route,
   Search,
+  Sparkles,
   Waypoints,
 } from "lucide-react";
 import {
@@ -49,6 +50,7 @@ interface OverviewViewProps {
   isMac: boolean;
   anyAgent: boolean;
   refreshTick: number;
+  onShowAgentPlanGraph?: () => void;
 }
 
 type OverviewEntryFile = EntryPointFile & { isTest: boolean };
@@ -69,6 +71,7 @@ export function OverviewView({
   isMac,
   anyAgent,
   refreshTick,
+  onShowAgentPlanGraph,
 }: OverviewViewProps) {
   const [entryData, setEntryData] = useState<EntryPointsPayload | null>(null);
   const [entryLoading, setEntryLoading] = useState(true);
@@ -169,7 +172,16 @@ export function OverviewView({
             fits together.
           </p>
           <div className="ov-actions">
-            <button type="button" className="btn btn-primary" onClick={onOpenPalette}>
+            {onShowAgentPlanGraph ? (
+              <button type="button" className="btn btn-primary" onClick={onShowAgentPlanGraph}>
+                <Sparkles size={14} /> View Agent Node Plan Graph
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={onShowAgentPlanGraph ? "btn btn-ghost" : "btn btn-primary"}
+              onClick={onOpenPalette}
+            >
               <Search size={14} /> Search symbols <kbd className="btn-kbd">{shortcut}</kbd>
             </button>
             <button type="button" className="btn btn-quiet" onClick={() => onOpenView("map")}>

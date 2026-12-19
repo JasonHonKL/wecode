@@ -1,0 +1,2031 @@
+/* ==========================================================================
+   Multi-Agent PR Path Coordinator, PR Review Path Watcher & Compact File Tree
+   ========================================================================== */
+
+/* ---------- TopBar flex layout (prevents Search from overlapping View tabs) ---------- */
+
+.topbar {
+  gap: 8px;
+}
+
+.topbar-tabs {
+  margin-left: auto;
+  margin-right: auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.topbar-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.topbar-search {
+  position: static !important;
+  left: auto !important;
+  top: auto !important;
+  transform: none !important;
+  width: clamp(148px, 14vw, 220px);
+  flex-shrink: 0;
+}
+
+@media (max-width: 1260px) {
+  .topbar-search {
+    width: 32px !important;
+    padding: 0 !important;
+    justify-content: center;
+  }
+  .topbar-search-text,
+  .topbar-kbd {
+    display: none !important;
+  }
+  .view-tab {
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 980px) {
+  .view-tab span {
+    display: none;
+  }
+  .view-tab.is-active span {
+    display: inline;
+  }
+  .topbar-watch-btn span:not(.topbar-watch-badge):not(.topbar-conflict-dot) {
+    display: none;
+  }
+}
+
+/* ---------- TopBar Agents & PR toggle ---------- */
+
+.topbar-watch-btn {
+  position: relative;
+  background: var(--paper-3);
+  border-color: var(--hairline);
+  color: var(--ink-2);
+}
+
+.topbar-watch-btn:hover {
+  background: var(--paper-4);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.topbar-watch-btn.is-active {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.topbar-watch-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  color: var(--muted);
+}
+
+.topbar-watch-btn.is-active .topbar-watch-badge {
+  color: var(--accent-strong);
+  border-color: var(--accent-line);
+}
+
+.topbar-conflict-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 2px rgba(207, 167, 108, 0.22);
+}
+
+/* ---------- Compact & Optimized Nested File Tree ---------- */
+
+.tree-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 8px 6px;
+  border-bottom: 1px solid var(--hairline-soft);
+  background: var(--paper-2);
+}
+
+.tree-filter-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.tree-filter-icon {
+  position: absolute;
+  left: 7px;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+.tree-filter-input {
+  width: 100%;
+  height: 25px;
+  padding: 0 22px 0 24px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--paper-inset);
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.tree-filter-input::placeholder {
+  color: var(--faint);
+}
+
+.tree-filter-input:focus {
+  border-color: var(--accent-line);
+}
+
+.tree-filter-clear {
+  position: absolute;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  border-radius: 2px;
+  padding: 0;
+}
+
+.tree-filter-clear:hover {
+  color: var(--ink);
+  background: var(--paper-3);
+}
+
+.tree-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.icon-btn--xs {
+  width: 22px;
+  height: 22px;
+}
+
+.icon-btn.is-toggled {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.tree-row {
+  position: relative;
+}
+
+.tree-guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tree-guide-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline-soft);
+  opacity: 0.7;
+}
+
+.tree-row.is-watched-focus {
+  background: rgba(212, 139, 150, 0.06);
+}
+
+.tree-row.is-watched-focus:hover {
+  background: rgba(212, 139, 150, 0.12);
+}
+
+.tree-row.is-conflict {
+  box-shadow: inset 2px 0 0 var(--amber);
+}
+
+.tree-label--compact {
+  overflow: hidden;
+}
+
+.tree-compact-segments {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.tree-seg-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.tree-seg-slash {
+  color: var(--faint);
+  margin: 0 1px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.tree-seg-btn {
+  border: none;
+  background: transparent;
+  padding: 1px 2px;
+  border-radius: 2px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-seg-btn:hover {
+  background: var(--paper-4);
+  color: var(--ink);
+}
+
+.tree-seg-btn.is-seg-selected {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.tree-agent-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+.tree-agent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  opacity: 0.72;
+}
+
+.tree-agent-dot.is-focused {
+  width: 7px;
+  height: 7px;
+  opacity: 1;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45);
+}
+
+.tree-conflict-icon {
+  color: var(--amber);
+  flex-shrink: 0;
+}
+
+/* ---------- Graph node agent indicators ---------- */
+
+.sg-agent-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 3px;
+  flex-shrink: 0;
+}
+
+.sg-agent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+/* ---------- Right-side Agent & PR Path Coordinator Panel ---------- */
+
+.aw-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aw-topbar-icon {
+  color: var(--accent);
+}
+
+.aw-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.insp-switch-watch {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+.aw-tab-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  color: var(--muted);
+}
+
+.aw-scroll {
+  padding-top: 12px;
+}
+
+.aw-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 11px;
+}
+
+.aw-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.aw-conflict-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 11px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(207, 167, 108, 0.35);
+  background: var(--amber-dim);
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.aw-conflict-icon {
+  color: var(--amber);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.aw-conflict-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.aw-conflict-body strong {
+  color: var(--amber);
+}
+
+.aw-conflict-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+  margin-top: 2px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(207, 167, 108, 0.35);
+  background: var(--paper-inset);
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.aw-conflict-chip:hover {
+  border-color: var(--amber);
+}
+
+.aw-create-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  margin-bottom: 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--paper-inset);
+}
+
+.aw-form-row {
+  display: flex;
+  flex-direction: column;
+}
+
+.aw-form-split {
+  display: grid;
+  grid-template-columns: 118px 1fr;
+  gap: 6px;
+}
+
+.aw-select {
+  height: 32px;
+  width: 100%;
+}
+
+.aw-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+.aw-agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aw-agent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+  text-align: left;
+  transition:
+    border-color var(--speed) var(--ease),
+    background var(--speed) var(--ease);
+}
+
+.aw-agent-card:hover {
+  background: var(--paper-4);
+  border-color: var(--hairline-strong);
+}
+
+.aw-agent-card.is-selected {
+  background: var(--paper-inset);
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 1px var(--accent-dim);
+}
+
+.aw-agent-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aw-agent-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.aw-agent-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  font-size: 12.5px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-agent-pr {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-agent-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.aw-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--teal);
+}
+
+.aw-detail {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.aw-detail-head {
+  margin-bottom: 11px;
+}
+
+.aw-detail-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.aw-detail-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.aw-worktree-tag {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  color: var(--muted);
+}
+
+.aw-mission {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.aw-paths-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.aw-paths-hint {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.aw-path-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aw-path-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline-soft);
+  background: var(--paper-inset);
+}
+
+.aw-path-card.is-conflict {
+  border-color: rgba(207, 167, 108, 0.45);
+}
+
+.aw-path-card.is-reviewed {
+  opacity: 0.72;
+}
+
+.aw-path-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aw-path-link {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  text-align: left;
+  font-size: 11.5px;
+}
+
+.aw-path-link:hover {
+  background: var(--paper-3);
+}
+
+.aw-status-icon {
+  flex-shrink: 0;
+}
+
+.aw-status-icon.is-added {
+  color: var(--green);
+}
+
+.aw-status-icon.is-modified {
+  color: var(--teal);
+}
+
+.aw-status-icon.is-deleted {
+  color: var(--red);
+}
+
+.aw-diff-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.aw-diff-stat .is-add {
+  color: var(--green);
+}
+
+.aw-diff-stat .is-del {
+  color: var(--red);
+}
+
+.aw-path-purpose {
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--ink-2);
+}
+
+.aw-path-overlap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 3px;
+  background: var(--amber-dim);
+  color: var(--amber);
+  font-size: 11px;
+}
+
+.aw-path-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.aw-sym-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.aw-sym-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: var(--paper-3);
+  border: 1px solid var(--hairline-soft);
+  color: var(--purple);
+}
+
+.aw-path-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.aw-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 21px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.aw-mini-btn:hover {
+  background: var(--paper-4);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+/* ---------- PR Review Mode ---------- */
+
+.aw-pr-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  margin-bottom: 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+}
+
+.aw-pr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.aw-pr-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.aw-pr-summary {
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--muted);
+}
+
+.aw-pr-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.aw-pr-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.aw-pr-pct {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-2);
+}
+
+.aw-review-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.aw-review-sec {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--paper-3);
+  overflow: hidden;
+}
+
+.aw-review-sec.is-focused {
+  border-color: var(--accent-line);
+}
+
+.aw-review-sec-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-bottom: 1px solid var(--hairline-soft);
+  background: transparent;
+  text-align: left;
+}
+
+.aw-review-sec-head:hover {
+  background: var(--paper-4);
+}
+
+.aw-review-sec-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.aw-review-sec-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.aw-review-sec-rationale {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.aw-review-sec-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.aw-review-paths {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+
+.aw-check-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  flex-shrink: 0;
+}
+
+.aw-check-btn:hover {
+  color: var(--ink);
+}
+
+.aw-check-btn .is-checked {
+  color: var(--green);
+}
+
+.aw-review-note {
+  padding: 5px 7px;
+  border-radius: 3px;
+  border-left: 2px solid var(--accent-line);
+  background: var(--paper-3);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.aw-review-note strong {
+  color: var(--ink-2);
+}
+
+/* ---------- Agent Pre-Change Node Plan Graph (Center Canvas) ---------- */
+
+.apg-toolbar {
+  max-width: calc(100% - 24px);
+}
+
+.apg-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-line);
+}
+
+.apg-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  padding: 0 7px;
+}
+
+.apg-agent-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.apg-summary-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+  padding-top: 1px;
+}
+
+.apg-summary-line strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.apg-col-header {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: 4px;
+  border: 1px dashed var(--hairline-strong);
+  background: rgba(27, 26, 20, 0.85);
+  pointer-events: none;
+}
+
+.apg-col-header.is-planned {
+  border-style: solid;
+  border-color: var(--accent-line);
+  background: rgba(212, 139, 150, 0.1);
+}
+
+.apg-col-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.apg-col-header.is-planned .apg-col-title {
+  color: var(--accent-strong);
+}
+
+.apg-col-sub {
+  font-size: 10px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.apg-node {
+  justify-content: space-between;
+  padding: 7px 10px 7px 11px;
+}
+
+.apg-node.is-role-planned {
+  background: #201c16;
+}
+
+.apg-node.is-role-caller,
+.apg-node.is-role-callee {
+  opacity: 0.92;
+}
+
+.apg-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.apg-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--paper-inset);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.apg-role-pill.is-planned {
+  color: var(--accent-strong);
+  border-color: var(--accent-line);
+  background: var(--accent-dim);
+}
+
+.apg-role-pill.is-added {
+  color: var(--green) !important;
+  border-color: rgba(141, 181, 140, 0.45) !important;
+  background: var(--green-dim);
+}
+
+.apg-conflict-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: var(--amber-dim);
+  border: 1px solid rgba(207, 167, 108, 0.45);
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+}
+
+.apg-agent-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.apg-node-purpose {
+  font-size: 10.5px;
+  line-height: 1.32;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.apg-node-file {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Tactical Command Map (Full-Repo Theatre Sectors + Enlarged Function Blueprint)
+   ========================================================================== */
+
+.tac-map-view {
+  background:
+    radial-gradient(880px 420px at 50% 18%, rgba(120, 175, 167, 0.05), transparent 72%),
+    var(--paper);
+}
+
+.tac-op-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tac-op-tag.is-add {
+  background: rgba(141, 181, 140, 0.16);
+  border: 1px solid rgba(141, 181, 140, 0.48);
+  color: var(--green);
+}
+
+.tac-op-tag.is-mod {
+  background: rgba(120, 175, 167, 0.15);
+  border: 1px solid rgba(120, 175, 167, 0.45);
+  color: var(--teal);
+}
+
+.tac-op-tag.is-del {
+  background: rgba(217, 136, 136, 0.15);
+  border: 1px solid rgba(217, 136, 136, 0.48);
+  color: var(--red);
+}
+
+.is-strike {
+  text-decoration: line-through;
+  opacity: 0.8;
+}
+
+.tac-legend-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+/* ---------- Theatre Sector Card (Level 1) ---------- */
+
+.tac-sector {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  background: rgba(27, 26, 20, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  transition:
+    opacity 150ms var(--ease),
+    transform 120ms var(--ease),
+    border-color 140ms var(--ease),
+    box-shadow 140ms var(--ease);
+}
+
+.tac-sector:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent-line) !important;
+}
+
+.tac-sector.is-clear {
+  background: rgba(22, 21, 15, 0.82);
+  border-style: dashed;
+  border-color: var(--hairline);
+}
+
+.tac-sector.is-dimmed {
+  opacity: 0.34;
+}
+
+.tac-sector.is-dimmed:hover {
+  opacity: 0.85;
+}
+
+.tac-sector.is-contested {
+  background: linear-gradient(180deg, rgba(207, 167, 108, 0.08), rgba(27, 26, 20, 0.96));
+  box-shadow: 0 0 0 1px rgba(207, 167, 108, 0.32), 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+.tac-sector-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+
+.tac-sector-coord {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--paper-inset);
+  color: var(--faint);
+}
+
+.tac-sector-path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-sector-enlarge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--faint);
+  padding: 2px 5px;
+  border-radius: 2px;
+  border: 1px solid var(--hairline-soft);
+  background: var(--paper-inset);
+}
+
+.tac-sector:hover .tac-sector-enlarge {
+  color: var(--accent-strong);
+  border-color: var(--accent-line);
+}
+
+.tac-sector-units {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+  min-height: 19px;
+}
+
+.tac-unit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 2px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--paper-inset);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.tac-unit-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  animation: pulseDot 1.6s ease-in-out infinite;
+}
+
+.tac-contested-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 2px;
+  background: var(--amber-dim);
+  border: 1px solid rgba(207, 167, 108, 0.55);
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.tac-clear-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.tac-sector-quiet-files {
+  margin-top: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ghost);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-sector-ops {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 7px;
+  flex: 1;
+}
+
+.tac-op-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 2px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  min-width: 0;
+}
+
+.tac-op-row.is-contested {
+  border-color: rgba(207, 167, 108, 0.45);
+}
+
+.tac-op-fn {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-op-fn strong {
+  font-weight: 650;
+}
+
+.tac-op-kind {
+  color: var(--faint);
+  font-size: 9.5px;
+}
+
+.tac-op-file {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.tac-op-more {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--accent);
+  padding-left: 2px;
+}
+
+.tac-sector-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 5px;
+  border-top: 1px solid var(--hairline-soft);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.tac-tally {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+}
+
+.tac-tally .is-add {
+  color: var(--green);
+}
+
+.tac-tally .is-mod {
+  color: var(--teal);
+}
+
+.tac-tally .is-del {
+  color: var(--red);
+}
+
+/* ---------- Enlarged Sector Function Blueprint Cards (Level 2) ---------- */
+
+.tac-bp-card {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px 11px;
+  border-radius: 4px;
+  border: 1px solid var(--hairline);
+  border-left-width: 3px;
+  background: var(--paper-2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+}
+
+.tac-bp-card.is-added {
+  border-style: dashed;
+  border-left-style: solid;
+  border-color: rgba(141, 181, 140, 0.55);
+  border-left-color: var(--green);
+  background: linear-gradient(180deg, rgba(141, 181, 140, 0.08), rgba(22, 24, 19, 0.95));
+}
+
+.tac-bp-card.is-modified {
+  background: #201d16;
+}
+
+.tac-bp-card.is-deleted {
+  border-style: dashed;
+  border-left-style: solid;
+  border-color: rgba(217, 136, 136, 0.5);
+  border-left-color: var(--red);
+  background: rgba(34, 21, 21, 0.85);
+}
+
+.tac-bp-card.is-contested {
+  border-color: rgba(207, 167, 108, 0.65) !important;
+  border-left-color: var(--amber) !important;
+}
+
+.tac-bp-card.is-untouched,
+.tac-bp-card.is-caller,
+.tac-bp-card.is-callee {
+  opacity: 0.78;
+}
+
+.tac-bp-card.is-clickable:hover {
+  opacity: 1;
+  border-color: var(--accent-line);
+}
+
+.tac-bp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tac-bp-ext {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+}
+
+.tac-bp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tac-bp-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-bp-file {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.tac-bp-sig {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--purple);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-bp-summary {
+  font-size: 10.5px;
+  line-height: 1.32;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tac-bp-loc {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+/* ---------- Roster Panel Function-Operation List ---------- */
+
+.aw-theatre-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  height: 30px;
+  margin-bottom: 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+}
+
+.aw-theatre-btn:hover {
+  background: var(--paper-4);
+  color: var(--ink);
+}
+
+.aw-theatre-btn.is-selected {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.aw-fn-ops {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.aw-fn-op-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 3px;
+  background: var(--paper-2);
+  border: 1px solid var(--hairline-soft);
+}
+
+.aw-fn-op-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aw-fn-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-fn-kind {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.aw-fn-summary {
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--muted);
+}
+
+.aw-sector-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+/* Docked HUD Bar so top sectors / blueprint headers are never occluded */
+.tac-map-view {
+  display: flex;
+  flex-direction: column;
+}
+
+.tac-hud-docked {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 14px;
+  background: var(--paper-2);
+  border-bottom: 1px solid var(--hairline);
+  z-index: 6;
+}
+
+.tac-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+/* ==========================================================================
+   ADHD-Friendly Concise Map & Agent Worktree Styles
+   ========================================================================== */
+
+.tac-folder-icon {
+  color: var(--teal);
+  flex-shrink: 0;
+}
+
+.tac-quiet-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.tac-file-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.tac-file-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 3px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+}
+
+.tac-file-group.is-contested {
+  border-color: rgba(207, 167, 108, 0.55);
+  background: rgba(207, 167, 108, 0.06);
+}
+
+.tac-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tac-file-title {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-file-owners {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.tac-file-fns {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tac-fn-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+/* ---------- Right Panel Concise Controls ---------- */
+
+.aw-top-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.aw-agent-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.aw-agent-row-compact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+  text-align: left;
+  transition: background var(--speed) var(--ease), border-color var(--speed) var(--ease);
+}
+
+.aw-agent-row-compact:hover {
+  background: var(--paper-4);
+}
+
+.aw-agent-row-compact.is-selected {
+  background: var(--paper-inset);
+  border-color: var(--accent-line);
+}
+
+.aw-agent-row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-agent-row-title strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.aw-agent-row-count {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  flex-shrink: 0;
+}
+
+.aw-subagent-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 18px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--hairline-soft);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  font-size: 11px;
+  text-align: left;
+}
+
+.aw-subagent-pill:hover {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.aw-sub-status {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.aw-cli-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: var(--paper-3);
+  color: var(--muted);
+}
+
+/* ---------- Prompt Card & Worktree Sync Box ---------- */
+
+.aw-prompt-card {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border-left: 2px solid var(--accent-line);
+  background: var(--paper-inset);
+}
+
+.aw-prompt-label {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 3px;
+}
+
+.aw-prompt-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.aw-worktree-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+}
+
+.aw-wt-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.aw-wt-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.aw-wt-meta code {
+  font-size: 10.5px;
+  color: var(--teal);
+}
+
+.aw-wt-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aw-wt-actions .btn {
+  flex: 1;
+}
+
+.aw-wt-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--green);
+}
+
+.aw-pr-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+
+/* ---------- Sub-agents section & compact fn ops ---------- */
+
+.aw-subs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 11px;
+}
+
+.aw-sub-card {
+  padding: 6px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--hairline-soft);
+  background: var(--paper-inset);
+  font-size: 11.5px;
+}
+
+.aw-sub-card-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+
+.aw-sub-card-top .pill {
+  margin-left: auto;
+}
+
+.aw-sub-prompt {
+  margin-top: 3px;
+  padding-left: 18px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.aw-sub-owner-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--purple);
+}
+
+.aw-fn-op-compact {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 3px 0;
+  font-size: 11px;
+}
+
+.aw-fn-op-compact .aw-fn-name {
+  flex: 0 1 auto;
+}
+
+.aw-fn-why {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ---------- New Agent Composer & Predicted Paths ---------- */
+
+.aw-create-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.aw-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.aw-textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.aw-textarea:focus {
+  border-color: var(--accent-line);
+}
+
+.aw-predicted-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-2);
+}
+
+.aw-predicted-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.aw-predicted-empty {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.aw-predicted-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.aw-predicted-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 4px 5px;
+  border-radius: 3px;
+  background: var(--paper-inset);
+  cursor: pointer;
+}
+
+.aw-predicted-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.aw-predicted-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.aw-pred-warn {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--amber-dim);
+  color: var(--amber);
+}
+
+.aw-predicted-syms {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+  margin-top: 1px;
+}
+
+.aw-wt-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.aw-wt-preview code {
+  color: var(--teal);
+  font-size: 10.5px;
+}
