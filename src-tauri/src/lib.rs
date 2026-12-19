@@ -1,4 +1,5 @@
 mod commands;
+pub mod worktree;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -202,6 +203,11 @@ pub fn run() {
             commands::delete_thread,
             commands::get_settings,
             commands::set_settings,
+            commands::list_worktrees,
+            commands::create_agent_worktree,
+            commands::get_worktree_diff,
+            commands::commit_and_push_worktree,
+            commands::predict_prompt_paths,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
