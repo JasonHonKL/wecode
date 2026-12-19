@@ -16,6 +16,8 @@ import { ChangePurpose } from "./ChangePurpose";
 
 interface ReviewDetailProps {
   worktreePath: string;
+  /** Effective base branch for this comparison (threaded to explanations). */
+  baseBranch?: string | null;
   symbol: SymbolChange;
   reviewed: boolean;
   onToggleReviewed: () => void;
@@ -39,6 +41,7 @@ type MainIndexState = "checking" | "available" | "missing";
 /** Detail card for the focused changed symbol: header/actions, AI purpose, and line diff. */
 export function ReviewDetail({
   worktreePath,
+  baseBranch = null,
   symbol,
   reviewed,
   onToggleReviewed,
@@ -171,8 +174,9 @@ export function ReviewDetail({
       </header>
 
       <ChangePurpose
-        key={`${worktreePath}:${node.id}:${lang}`}
+        key={`${worktreePath}:${node.id}:${lang}:${baseBranch ?? "auto"}`}
         worktreePath={worktreePath}
+        baseBranch={baseBranch}
         symbol={node}
         agents={agents}
         agentsLoading={agentsLoading}

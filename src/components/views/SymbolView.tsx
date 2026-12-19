@@ -1,211 +1,93 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronRight, FileCode, LoaderCircle, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Copy,
+  FileCode,
+  LoaderCircle,
+  RefreshCw,
+} from "lucide-react";
 import { getSource } from "../../lib/ipc";
-import { errMsg, kindLabel } from "../../lib/format";
-import { edgeColor, edgeLabel } from "../../lib/kindMeta";
-import { edgeSummary, groupRelated, type RelatedGroup } from "../../lib/citations";
+import { copyToClipboard, errMsg, kindLabel } from "../../lib/format";
+import { groupRelated } from "../../lib/citations";
 import { getCachedFileNodeId } from "../../lib/caches";
 import {
-  fetchNodeDetail,
-  findContainingParent,
   knownAncestors,
   resolveAncestors,
   resolveFileNodeId,
   type NodeAncestors,
 } from "../../lib/nodes";
+import {
+  isRailOpen,
+  readRailPin,
+  symbolWidthTier,
+  writeRailPin,
+  type RailSide,
+} from "../../lib/symbolLayout";
+import { useElementWidth } from "../../hooks/useElementWidth";
 import { useNodeDetail } from "../../hooks/useNodeDetail";
-import { tCount, useI18n } from "../../i18n";
-import type { NodeDetail, NodeRef, SourceCode } from "../../types/wire";
+import { useI18n } from "../../i18n";
+import type { SourceCode } from "../../types/wire";
 import { CodeBlock } from "../CodeBlock";
 import { KindGlyph } from "../KindGlyph";
 import { PathText } from "../PathText";
+import { ContainerOutline } from "../symbol/ContainerOutline";
+import { EdgeRail } from "../symbol/EdgeRail";
+import { MembersSection } from "../symbol/MembersSection";
 
-interface RailProps {
-  title: string;
-  hint: string;
-  groups: RelatedGroup[];
-  empty: string;
-  side: "left" | "right";
-  currentId: string | null;
-  onSelectNode: (id: string) => void;
-}
-
-function EdgeRail({ title, hint, groups, empty, side, currentId, onSelectNode }: RailProps) {
-  return (
-    <aside className={`sym-rail sym-rail--${side}`} aria-label={title}>
-      <div className="sym-rail-head">
-        <span className="sym-rail-title">{title}</span>
-        <span className="sym-rail-count" title={hint}>
-          {groups.length}
-        </span>
-      </div>
-      <div className="sym-rail-list">
-        {groups.length === 0 ? (
-          <div className="sym-rail-empty">{empty}</div>
-        ) : (
-          groups.map((g) => {
-            const first = g.edges[0];
-            return (
-              <button
-                key={g.node.id}
-                type="button"
-                className={`rail-item${g.node.id === currentId ? " is-current" : ""}`}
-                onClick={() => onSelectNode(g.node.id)}
-                title={`${g.node.qualifiedName || g.node.name}\n${g.node.filePath}:${g.node.startLine}`}
-              >
-                <div className="rail-item-top">
-                  <KindGlyph kind={g.node.kind} size="xs" />
-                  <span className="rail-item-name">{g.node.name}</span>
-                </div>
-                <PathText
-                  className="rail-item-loc"
-                  path={g.node.filePath}
-                  line={g.node.startLine}
-                  maxDirChars={12}
-                />
-                <div className="rail-item-edge">
-                  <span className="edge-dot" style={{ background: edgeColor(first.kind) }} aria-hidden="true" />
-                  <span>{edgeSummary(g.edges)}</span>
-                  {g.edges.length > 1 ? <span className="rail-item-kind">{edgeLabel(first.kind)}</span> : null}
-                </div>
-              </button>
-            );
-          })
-        )}
-      </div>
-    </aside>
-  );
-}
-
-/** Nodes whose children are already shown in the Members grid. */
+/** Nodes whose children are already shown in the Members index. */
 const CONTAINER_KINDS = new Set<string>(["file", "class", "interface", "enum", "namespace"]);
-const MAX_OUTLINE_CHIPS = 40;
 
-interface OutlineProps {
-  detail: NodeDetail;
-  fileId: string | null;
-  onSelectNode: (id: string) => void;
+interface CopyCodeButtonProps {
+  text: string;
 }
 
-/**
- * Sibling switcher for non-container nodes: shows the nearest container
- * (class/interface or the file) with clickable chips for its members.
- */
-function ContainerOutline({ detail, fileId, onSelectNode }: OutlineProps) {
+/** Small toolbar copy button for the displayed code with a brief "Copied" confirmation. */
+function CopyCodeButton({ text }: CopyCodeButtonProps) {
   const { t } = useI18n();
-  const node = detail.node;
-  const directParent = useMemo(() => findContainingParent(detail), [detail]);
-  const parentId = directParent?.id ?? fileId ?? null;
-  const [state, setState] = useState<{ parentId: string; detail: NodeDetail } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!parentId) return;
-    let alive = true;
-    fetchNodeDetail(parentId)
-      .then((d) => {
-        if (!alive) return;
-        if (d && d.node && d.node.id !== node.id) setState({ parentId, detail: d });
-      })
-      .catch(() => {
-        // Container detail unavailable — hide the strip silently.
-      });
-    return () => {
-      alive = false;
-    };
-  }, [parentId, node.id]);
+    setCopied(false);
+  }, [text]);
 
-  const parentDetail = state && state.parentId === parentId ? state.detail : null;
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
 
-  const members = useMemo(() => {
-    if (!parentDetail) return [];
-    const seen = new Set<string>();
-    const list: NodeRef[] = [];
-    for (const rel of parentDetail.outgoing ?? []) {
-      if (rel.edge?.kind !== "contains") continue;
-      const m = rel.node;
-      if (!m || m.kind === "file" || seen.has(m.id)) continue;
-      seen.add(m.id);
-      list.push(m);
-    }
-    list.sort((a, b) => (a.startLine || 0) - (b.startLine || 0) || a.name.localeCompare(b.name));
-    return list;
-  }, [parentDetail]);
+  const handleCopy = () => {
+    if (!text) return;
+    void copyToClipboard(text).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1600);
+    });
+  };
 
-  if (!parentDetail) return null;
-  const parent = parentDetail.node;
-  const parentIsFile = parent.kind === "file";
-  const shown = members.slice(0, MAX_OUTLINE_CHIPS);
-  const more = members.length - shown.length;
-
+  const label = copied ? t("Copied") : t("Copy code");
   return (
-    <div className="sym-outline" role="region" aria-label={t("Symbols in this container")}>
-      <div className="sym-outline-head">
-        <span className="sym-outline-label">{t("In")}</span>
-        <button
-          type="button"
-          className="sym-outline-parent"
-          onClick={() => onSelectNode(parent.id)}
-          title={
-            parentIsFile
-              ? t("{path} — open file", { path: parent.filePath })
-              : `${kindLabel(parent.kind)} ${parent.qualifiedName || parent.name} · ${parent.filePath}:${parent.startLine}`
-          }
-        >
-          {parentIsFile ? (
-            <>
-              <FileCode size={11} className="sym-outline-icon" aria-hidden="true" />
-              <PathText path={parent.filePath} maxDirChars={20} />
-            </>
-          ) : (
-            <>
-              <KindGlyph kind={parent.kind} size="xs" />
-              <span className="sym-outline-parent-name">{parent.name}</span>
-            </>
-          )}
-        </button>
-        {!parentIsFile ? <span className="sym-outline-kind">{kindLabel(parent.kind)}</span> : null}
-        <span
-          className="sym-outline-count"
-          title={tCount(
-            members.length,
-            "{n} symbol in this container",
-            "{n} symbols in this container",
-          )}
-        >
-          {members.length}
-        </span>
-      </div>
-      {shown.length > 0 ? (
-        <div className="sym-outline-chips">
-          {shown.map((m) => {
-            const isCurrent = m.id === node.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                className={`outline-chip${isCurrent ? " is-current" : ""}`}
-                onClick={() => onSelectNode(m.id)}
-                title={`${m.qualifiedName || m.name} · ${kindLabel(m.kind)} · L${m.startLine}${
-                  isCurrent ? ` ${t("(current)")}` : ""
-                }`}
-                aria-current={isCurrent ? "true" : undefined}
-              >
-                <KindGlyph kind={m.kind} size="xs" />
-                <span className="outline-chip-name">{m.name}</span>
-              </button>
-            );
-          })}
-          {more > 0 ? (
-            <span
-              className="sym-outline-more"
-              title={tCount(more, "{n} more symbol in this container", "{n} more symbols in this container")}
-            >
-              {t("+{n} more", { n: more })}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
+    <button
+      type="button"
+      className={`code-copy${copied ? " is-copied" : ""}`}
+      onClick={handleCopy}
+      disabled={!text}
+      aria-label={t("Copy code")}
+      title={label}
+    >
+      {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+      {copied ? <span className="code-copy-label">{label}</span> : null}
+    </button>
   );
 }
 
@@ -223,6 +105,40 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [fileNonce, setFileNonce] = useState(0);
+
+  // Rail layout: measured container width decides side columns (wide) vs overlay drawers (narrow).
+  // Explicit toolbar toggles pin a rail open/closed (persisted); otherwise it auto-follows the width.
+  const [rootRef, viewWidth] = useElementWidth<HTMLDivElement>();
+  const tier = symbolWidthTier(viewWidth);
+  const [pinnedLeft, setPinnedLeft] = useState<boolean | null>(() => readRailPin("left"));
+  const [pinnedRight, setPinnedRight] = useState<boolean | null>(() => readRailPin("right"));
+  const leftOpen = isRailOpen(pinnedLeft, tier.narrow);
+  const rightOpen = isRailOpen(pinnedRight, tier.narrow);
+
+  const setRail = useCallback((side: RailSide, open: boolean) => {
+    if (side === "left") setPinnedLeft(open);
+    else setPinnedRight(open);
+    writeRailPin(side, open);
+  }, []);
+
+  const closeOverlays = useCallback(() => {
+    if (leftOpen) setRail("left", false);
+    if (rightOpen) setRail("right", false);
+  }, [leftOpen, rightOpen, setRail]);
+
+  // Esc closes open overlay drawers on narrow layouts.
+  const overlayOpen = tier.narrow && (leftOpen || rightOpen);
+  useEffect(() => {
+    if (!overlayOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeOverlays();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [overlayOpen, closeOverlays]);
 
   const isFile = detail?.node.kind === "file";
   const showWholeFile = wholeFile || isFile;
@@ -317,24 +233,11 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
 
   if (!detail && loading) {
     return (
-      <div className="symbol-view">
+      <div className="symbol-view" ref={rootRef}>
         <div className="sym-toolbar sym-toolbar--skeleton">
           <span className="skel skel-line" style={{ width: 220 }} />
         </div>
         <div className="sym-cols">
-          <div className="sym-rail sym-rail--left">
-            <div className="sym-rail-head">
-              <span className="skel skel-line" style={{ width: 64 }} />
-            </div>
-            <div className="sym-rail-list">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="rail-item rail-item--skeleton">
-                  <span className="skel skel-line" style={{ width: "70%" }} />
-                  <span className="skel skel-line" style={{ width: "50%" }} />
-                </div>
-              ))}
-            </div>
-          </div>
           <div className="sym-center">
             <div className="sym-code-skeleton">
               {Array.from({ length: 12 }).map((_, i) => (
@@ -353,7 +256,7 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
 
   if (!detail) {
     return (
-      <div className="symbol-view">
+      <div className="symbol-view" ref={rootRef}>
         <div className="view-state">
           <AlertTriangle size={20} className="view-state-icon view-state-icon--error" />
           <div className="view-state-title">{t("Couldn’t load this symbol")}</div>
@@ -370,6 +273,9 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
 
   const node = detail.node;
   const showOutline = !CONTAINER_KINDS.has(node.kind);
+  const viewClass = `symbol-view${tier.narrow ? " is-narrow" : ""}${tier.compact ? " is-compact" : ""}${
+    tier.tiny ? " is-tiny" : ""
+  }${tier.micro ? " is-micro" : ""}`;
 
   let codeContent = detail.code ?? "";
   let codeStart = node.startLine > 0 ? node.startLine : 1;
@@ -395,9 +301,11 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
       : node.language;
   const scrollKey = `${node.id}|${showWholeFile ? "file" : "symbol"}|${codeContent.length}|${codeStart}`;
   const rangeLabel = `L${node.startLine}${node.endLine !== node.startLine ? `–${node.endLine}` : ""}`;
+  const callersLabel = `${t("Callers")} (${callers.length})`;
+  const calleesLabel = `${t("Callees & references")} (${callees.length})`;
 
   return (
-    <div className="symbol-view">
+    <div className={viewClass} ref={rootRef}>
       <div className="sym-toolbar">
         <nav className="sym-breadcrumbs" aria-label={t("Symbol location")}>
           {isFile ? (
@@ -452,10 +360,12 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
             {rangeLabel}
           </span>
         </nav>
+
         <div className="sym-toolbar-right">
           {showWholeFile && fileLoading ? (
-            <span className="sym-file-status">
-              <LoaderCircle size={12} className="spin" /> {t("Loading file…")}
+            <span className="sym-file-status" title={t("Loading file…")}>
+              <LoaderCircle size={12} className="spin" aria-hidden="true" />
+              <span className="sym-file-status-text">{t("Loading file…")}</span>
             </span>
           ) : null}
           {!isFile ? (
@@ -478,25 +388,72 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
               </button>
             </div>
           ) : (
-            <span className="pill pill--muted">{t("Whole file")}</span>
+            <span className="pill pill--muted sym-file-pill">{t("Whole file")}</span>
           )}
+
+          <CopyCodeButton text={codeContent} />
+          <span className="sym-toolbar-sep" aria-hidden="true" />
+
+          <div className="sym-rail-toggles" role="group" aria-label={t("Side panels")}>
+            <button
+              type="button"
+              className={`sym-rail-toggle sym-rail-toggle--left${leftOpen ? " is-active" : ""}`}
+              onClick={() => setRail("left", !leftOpen)}
+              aria-pressed={leftOpen}
+              aria-controls="sym-rail-left"
+              aria-label={callersLabel}
+              title={`${leftOpen ? t("Hide callers") : t("Show callers")} (${callers.length})`}
+            >
+              <ArrowDownLeft size={13} className="sym-rail-toggle-icon" aria-hidden="true" />
+              <span className="sym-rail-toggle-label">
+                <span className="sym-rail-toggle-full">{t("Callers")}</span>
+                <span className="sym-rail-toggle-short">{t("Callers")}</span>
+              </span>
+              <span className="sym-rail-toggle-count">({callers.length})</span>
+            </button>
+            <button
+              type="button"
+              className={`sym-rail-toggle sym-rail-toggle--right${rightOpen ? " is-active" : ""}`}
+              onClick={() => setRail("right", !rightOpen)}
+              aria-pressed={rightOpen}
+              aria-controls="sym-rail-right"
+              aria-label={calleesLabel}
+              title={`${rightOpen ? t("Hide callees & references") : t("Show callees & references")} (${callees.length})`}
+            >
+              <ArrowUpRight size={13} className="sym-rail-toggle-icon" aria-hidden="true" />
+              <span className="sym-rail-toggle-label">
+                <span className="sym-rail-toggle-full">{t("Callees & refs")}</span>
+                <span className="sym-rail-toggle-short">{t("Callees")}</span>
+              </span>
+              <span className="sym-rail-toggle-count">({callees.length})</span>
+            </button>
+          </div>
         </div>
       </div>
 
       <div className="sym-cols">
-        <EdgeRail
-          title={t("Callers")}
-          hint={t("Incoming references")}
-          groups={callers}
-          empty={t("No incoming references found.")}
-          side="left"
-          currentId={node.id}
-          onSelectNode={onSelectNode}
-        />
+        {overlayOpen ? (
+          <div key="scrim" className="sym-rail-scrim" aria-hidden="true" onClick={closeOverlays} />
+        ) : null}
 
-        <section className="sym-center" aria-label={t("Source code")}>
+        {leftOpen ? (
+          <EdgeRail
+            key="rail-left"
+            side="left"
+            title={t("Callers")}
+            hint={t("Incoming references")}
+            groups={callers}
+            empty={t("No incoming references found.")}
+            currentId={node.id}
+            overlay={tier.narrow}
+            onSelectNode={onSelectNode}
+            onClose={() => setRail("left", false)}
+          />
+        ) : null}
+
+        <section key="center" className="sym-center" aria-label={t("Source code")}>
           {codeNotice ? (
-            <div className="sym-notice" role="status">
+            <div key="notice" className="sym-notice" role="status">
               <AlertTriangle size={13} />
               <span>{codeNotice}</span>
               {!isFile ? (
@@ -511,52 +468,50 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
           ) : null}
 
           {showOutline ? (
-            <ContainerOutline detail={detail} fileId={ancestors.fileId} onSelectNode={onSelectNode} />
+            <ContainerOutline
+              key="outline"
+              detail={detail}
+              fileId={ancestors.fileId}
+              compact={tier.compact}
+              onSelectNode={onSelectNode}
+            />
           ) : null}
 
           {members.length > 0 ? (
-            <div className={`sym-members${node.kind === "class" ? " sym-members--class" : ""}`}>
-              <div className="sym-members-head">
-                <span className="section-label">{t("Members")}</span>
-                <span className="sym-members-count">{members.length}</span>
-              </div>
-              <div className="sym-members-list">
-                {members.map((g) => (
-                  <button
-                    key={g.node.id}
-                    type="button"
-                    className="member-row"
-                    onClick={() => onSelectNode(g.node.id)}
-                    title={`${g.node.qualifiedName || g.node.name} · ${kindLabel(g.node.kind)} · L${g.node.startLine}`}
-                  >
-                    <KindGlyph kind={g.node.kind} size="xs" />
-                    <span className="member-name">{g.node.name}</span>
-                    <span className="member-line">L{g.node.startLine}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <MembersSection
+              key={`members:${node.id}`}
+              members={members}
+              className={node.kind === "class" ? "sym-members--class" : undefined}
+              onSelectNode={onSelectNode}
+            />
           ) : null}
 
-          <CodeBlock
-            content={codeContent}
-            startLine={codeStart}
-            highlight={highlight}
-            scrollKey={scrollKey}
-            language={codeLanguage}
-            emptyText={isFile ? t("File is empty.") : t("No source available for this symbol.")}
-          />
+          <div key="code" className="sym-code-wrap">
+            <CodeBlock
+              content={codeContent}
+              startLine={codeStart}
+              highlight={highlight}
+              scrollKey={scrollKey}
+              language={codeLanguage}
+              emptyText={isFile ? t("File is empty.") : t("No source available for this symbol.")}
+            />
+          </div>
         </section>
 
-        <EdgeRail
-          title={t("Callees & references")}
-          hint={t("Outgoing references")}
-          groups={callees}
-          empty={t("No outgoing references found.")}
-          side="right"
-          currentId={node.id}
-          onSelectNode={onSelectNode}
-        />
+        {rightOpen ? (
+          <EdgeRail
+            key="rail-right"
+            side="right"
+            title={t("Callees & references")}
+            hint={t("Outgoing references")}
+            groups={callees}
+            empty={t("No outgoing references found.")}
+            currentId={node.id}
+            overlay={tier.narrow}
+            onSelectNode={onSelectNode}
+            onClose={() => setRail("right", false)}
+          />
+        ) : null}
       </div>
     </div>
   );

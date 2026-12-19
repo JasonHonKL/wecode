@@ -1,5 +1,7 @@
 pub mod agents;
 mod commands;
+pub mod harness;
+pub mod learn;
 pub mod rules;
 pub mod worktree;
 
@@ -262,6 +264,8 @@ pub fn run() {
             commands::get_worktree_diff,
             commands::get_review_diff,
             commands::get_review_overview,
+            commands::get_review_commits,
+            commands::list_review_branches,
             commands::explain_change,
             commands::get_change_annotation,
             commands::explain_pr_overview,
@@ -280,6 +284,13 @@ pub fn run() {
             commands::get_agent_run_log,
             commands::manager_chat,
             commands::cancel_manager_chat,
+            commands::harness_open,
+            commands::harness_set_bounds,
+            commands::harness_navigate,
+            commands::harness_action,
+            commands::harness_close,
+            commands::generate_learn_module,
+            commands::cancel_learn_generation,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

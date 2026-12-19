@@ -37,7 +37,12 @@ import { CitationList } from "../Citations";
 
 interface ReviewPrPurposeProps {
   worktreePath: string;
+  /** Effective base ref sent to the backend (e.g. "origin/main"). */
   base: string;
+  /** Display label for the base branch (defaults to base). */
+  baseLabel?: string;
+  /** Display label for the branch being reviewed. */
+  branchLabel?: string;
   files: WorktreeChangedFile[];
   /** Increments whenever the overview reloads so cached annotations re-check freshness. */
   refreshToken: number;
@@ -77,6 +82,8 @@ function confidenceLabel(level: string): string {
 export function ReviewPrPurpose({
   worktreePath,
   base,
+  baseLabel,
+  branchLabel,
   files,
   refreshToken,
   agents,
@@ -99,6 +106,8 @@ export function ReviewPrPurpose({
   const activeRef = useRef<ActiveRun | null>(null);
   const rawBoxRef = useRef<HTMLPreElement | null>(null);
 
+  const baseLabelText = baseLabel?.trim() || base || t("the base branch");
+  const compareLabelText = branchLabel?.trim() || t("this branch");
   const agentLabel = selectedAgent
     ? agents.find((a) => a.id === selectedAgent)?.name || agentDisplayName(selectedAgent)
     : null;
@@ -111,7 +120,7 @@ export function ReviewPrPurpose({
     setPhase("loading");
     setLoadError(null);
     setRecord(null);
-    getPrOverviewAnnotation(worktreePath, null, getUiLanguage())
+    getPrOverviewAnnotation(worktreePath, base || null, getUiLanguage())
       .then((rec) => {
         if (!alive) return;
         setRecord(rec ?? null);
@@ -246,6 +255,7 @@ export function ReviewPrPurpose({
     explainPrOverview({
       requestId,
       worktreePath,
+      baseBranch: base || null,
       agent: selectedAgent,
       model: model ?? null,
       language: getUiLanguage(),
@@ -535,7 +545,12 @@ export function ReviewPrPurpose({
 
       {showEmptyCta ? (
         <div className="review-pr-empty">
-          <p className="review-explain-helper">{t("What is this PR trying to do?")}</p>
+          <p className="review-explain-helper">
+            {t("What does {compare} add on top of {base}?", {
+              compare: compareLabelText,
+              base: baseLabelText,
+            })}
+          </p>
           <div className="review-explain-cta">
             <button
               type="button"
@@ -544,7 +559,11 @@ export function ReviewPrPurpose({
               disabled={!selectedAgent}
               title={
                 selectedAgent
-                  ? t("Explain this PR using {agent}", { agent: agentLabel ?? "" })
+                  ? t("Explain what {compare} adds on top of {base} using {agent}", {
+                      compare: compareLabelText,
+                      base: baseLabelText,
+                      agent: agentLabel ?? "",
+                    })
                   : t("Install a coding-agent CLI to explain this PR")
               }
             >

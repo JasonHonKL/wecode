@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -14,12 +21,12 @@ import {
   PanelRightClose,
   RefreshCw,
   Sparkles,
-  X,
 } from "lucide-react";
 import { basename, copyToClipboard, formatNumber, kindLabel } from "../lib/format";
 import { tCount, useI18n } from "../i18n";
 import { normalizeFolderPath, summarizeFolder } from "../lib/tree";
 import { findContainingParent } from "../lib/nodes";
+import { addAskQuote, askQuotesKey } from "../lib/askQuotes";
 import { useNodeDetail } from "../hooks/useNodeDetail";
 import { useResizablePanel } from "../hooks/useResizablePanel";
 import { toggleWatchPanel, useAgentWorkspace } from "../lib/agentWorkspace";
@@ -54,7 +61,8 @@ interface InspectorProps extends AgentProps {
   canForward: boolean;
   onBack: () => void;
   onForward: () => void;
-  onClose: () => void;
+  /** Legacy clear-selection close; only used as a fallback when `onCollapse` is absent. */
+  onClose?: () => void;
   onCollapse?: () => void;
   onFocusInGraph: (id: string) => void;
   onOpenSymbol: (id: string) => void;
@@ -411,11 +419,27 @@ export function Inspector({
   const [tab, setTab] = useState<InspectorTab>("explain");
   const agentWs = useAgentWorkspace();
   const [askConversationActive, setAskConversationActive] = useState(false);
+  const [askFocusNonce, setAskFocusNonce] = useState(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const askActiveRef = useRef(askConversationActive);
   askActiveRef.current = askConversationActive;
+
+  // Quotes are stored per target so pending quotes follow the node/folder they came from.
+  const quoteTargetKey = askQuotesKey(targetKind, targetId);
+  const handleAskAboutQuote = useCallback(
+    (quote: string) => {
+      addAskQuote(quoteTargetKey, quote);
+      setTab("ask");
+      setAskFocusNonce((n) => n + 1);
+    },
+    [quoteTargetKey],
+  );
+  const handleAskFollowUp = useCallback(() => {
+    setTab("ask");
+    setAskFocusNonce((n) => n + 1);
+  }, []);
 
   const { width, dragging, handleProps } = useResizablePanel({
     storageKey: "wecode.inspectorWidth",
@@ -425,6 +449,8 @@ export function Inspector({
     edge: "left",
     label: t("Resize inspector"),
   });
+  const hidePanel = onCollapse ?? onClose;
+  const hidePanelCompact = width < 360;
 
   // Reset the outer scroll on target changes for Explain, or for Ask with no active chat.
   // An active Ask conversation keeps its scroll position while the user clicks other nodes.
@@ -458,8 +484,8 @@ export function Inspector({
             className="icon-btn icon-btn--sm"
             onClick={onBack}
             disabled={!canBack}
-            title={t("Back to previous selection")}
-            aria-label={t("Back to previous selection")}
+            title={t("Back")}
+            aria-label={t("Back")}
           >
             <ArrowLeft size={14} />
           </button>
@@ -480,7 +506,7 @@ export function Inspector({
             type="button"
             className="btn btn-quiet btn-sm insp-switch-watch"
             onClick={() => {
-              onClose();
+              hidePanel?.();
               toggleWatchPanel(true);
             }}
             title="Switch to Multi-Agent PR & Path Coordinator"
@@ -488,26 +514,18 @@ export function Inspector({
             <GitPullRequest size={12} />
             <span>Agents ({agentWs.agents.length})</span>
           </button>
-          {onCollapse ? (
+          {hidePanel ? (
             <button
               type="button"
-              className="icon-btn icon-btn--sm"
-              onClick={onCollapse}
-              title={t("Collapse inspector")}
-              aria-label={t("Collapse inspector")}
+              className={`inspector-hide-btn${hidePanelCompact ? " is-compact" : ""}`}
+              onClick={hidePanel}
+              title={t("Hide inspector (keeps the selected symbol — reopen it from the top bar)")}
+              aria-label={t("Hide inspector (keeps the selected symbol — reopen it from the top bar)")}
             >
-              <PanelRightClose size={14} />
+              <PanelRightClose size={14} aria-hidden="true" />
+              <span className="inspector-hide-label">{t("Hide")}</span>
             </button>
           ) : null}
-          <button
-            type="button"
-            className="icon-btn icon-btn--sm"
-            onClick={onClose}
-            title={t("Close inspector")}
-            aria-label={t("Close inspector")}
-          >
-            <X size={15} />
-          </button>
         </div>
       </div>
 
@@ -585,6 +603,9 @@ export function Inspector({
                 onChooseAgent={onChooseAgent}
                 onRefreshAgents={onRefreshAgents}
                 onNavigateCitation={onNavigateCitation}
+                onAskAboutQuote={handleAskAboutQuote}
+                onAskFollowUp={handleAskFollowUp}
+                active={tab === "explain"}
               />
             ) : null}
           </div>
@@ -604,6 +625,7 @@ export function Inspector({
               onNavigateCitation={onNavigateCitation}
               active={tab === "ask"}
               onConversationActiveChange={setAskConversationActive}
+              focusComposerNonce={askFocusNonce}
             />
           </div>
         </div>

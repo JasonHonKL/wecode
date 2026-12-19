@@ -1,4 +1,5 @@
 import {
+  BookOpenText,
   Bot,
   ChevronDown,
   Code2,
@@ -24,6 +25,7 @@ import {
   Waypoints,
 } from "lucide-react";
 import { getModelForAgent, useAppSettings } from "../lib/appSettings";
+import { toggleHarness, useHarness } from "../lib/harnessStore";
 import { agentDisplayName } from "../lib/format";
 import { usePopover } from "../hooks/usePopover";
 import { getPathConflicts, toggleWatchPanel, useAgentWorkspace } from "../lib/agentWorkspace";
@@ -95,6 +97,7 @@ export function TopBar({
 }: TopBarProps) {
   const { t } = useI18n();
   const project = usePopover<HTMLDivElement>();
+  const harness = useHarness();
   // Subscribe so the model portion of the chip updates as soon as settings change.
   useAppSettings();
   const agentWs = useAgentWorkspace();
@@ -269,10 +272,23 @@ export function TopBar({
 
         <button
           type="button"
+          className={`icon-btn settings-topbar-btn harness-topbar-btn${
+            harness.open ? " is-active" : ""
+          }`}
+          onClick={toggleHarness}
+          title={t("Harness side panel — docs & web")}
+          aria-label={t("Harness side panel — docs & web")}
+          aria-pressed={harness.open}
+        >
+          <BookOpenText size={16} />
+        </button>
+
+        <button
+          type="button"
           className="icon-btn topbar-inspector-toggle"
           onClick={onToggleInspector}
-          title={inspectorCollapsed ? t("Show inspector") : t("Hide inspector")}
-          aria-label={inspectorCollapsed ? t("Show inspector") : t("Hide inspector")}
+          title={inspectorCollapsed ? t("Show inspector panel") : t("Hide inspector panel")}
+          aria-label={inspectorCollapsed ? t("Show inspector panel") : t("Hide inspector panel")}
           aria-pressed={!inspectorCollapsed}
           disabled={focusMode || !hasSelection}
         >

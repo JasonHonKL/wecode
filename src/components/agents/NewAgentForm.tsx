@@ -1,20 +1,29 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { AlertTriangle, LoaderCircle, Play, X } from "lucide-react";
 import { useI18n } from "../../i18n";
-import { getModelForAgent } from "../../lib/appSettings";
-import { errMsg } from "../../lib/format";
-import type { AgentId, AgentInfo, AgentRun, StartAgentRunRequest } from "../../types/wire";
+import { getModelForAgent, useAppSettings } from "../../lib/appSettings";
+import { agentDisplayName, errMsg } from "../../lib/format";
+import type { AgentId, AgentInfo, AgentRun, Settings, StartAgentRunRequest } from "../../types/wire";
+import { ModelCombobox } from "../settings/ModelCombobox";
 
 interface NewAgentFormProps {
   agents: AgentInfo[];
   selectedAgent: AgentId | null;
   onStart: (request: StartAgentRunRequest) => Promise<AgentRun>;
   onCancel: () => void;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
 }
 
 /** Manual worker-agent launcher: title, prompt, optional slug and agent. */
-export function NewAgentForm({ agents, selectedAgent, onStart, onCancel }: NewAgentFormProps) {
+export const NewAgentForm = memo(function NewAgentForm({
+  agents,
+  selectedAgent,
+  onStart,
+  onCancel,
+  onUpdateSettings,
+}: NewAgentFormProps) {
   const { t } = useI18n();
+  const settings = useAppSettings();
   const installed = agents.filter((a) => a.installed);
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -30,6 +39,10 @@ export function NewAgentForm({ agents, selectedAgent, onStart, onCancel }: NewAg
   const agent = chosenAgent && installed.some((a) => a.id === chosenAgent) ? chosenAgent : fallbackAgent;
   const canStart =
     title.trim().length > 0 && prompt.trim().length > 0 && Boolean(agent) && !saving;
+  const agentDisplayLabel = agent
+    ? installed.find((a) => a.id === agent)?.name || agentDisplayName(agent)
+    : t("Agent");
+  const storedModel = agent ? settings.models?.[agent as AgentId] ?? "" : "";
 
   const submit = async () => {
     if (!canStart) return;
@@ -41,7 +54,7 @@ export function NewAgentForm({ agents, selectedAgent, onStart, onCancel }: NewAg
         prompt: prompt.trim(),
         slug: slug.trim() || null,
         agent,
-        model: getModelForAgent(agent),
+        model: getModelForAgent(agent as AgentId),
       });
       setTitle("");
       setPrompt("");
@@ -142,6 +155,28 @@ export function NewAgentForm({ agents, selectedAgent, onStart, onCancel }: NewAg
             )}
           </select>
         </label>
+        <div className="agents-field agents-field--model">
+          <span className="agents-field-label">{t("Model")}</span>
+          <div className="agents-form-model">
+            {agent ? (
+              <ModelCombobox
+                key={agent}
+                agent={agent as AgentId}
+                agentName={agentDisplayLabel}
+                storedValue={storedModel}
+                onUpdateSettings={onUpdateSettings}
+              />
+            ) : (
+              <input
+                className="agents-input"
+                value=""
+                placeholder={t("CLI default")}
+                disabled
+                aria-label={t("Model")}
+              />
+            )}
+          </div>
+        </div>
       </div>
 
       {installed.length === 0 ? (
@@ -178,4 +213,4 @@ export function NewAgentForm({ agents, selectedAgent, onStart, onCancel }: NewAg
       </div>
     </form>
   );
-}
+});

@@ -1573,7 +1573,7 @@
 .flow-graph-viewport {
   position: relative;
   width: 100%;
-  height: clamp(380px, calc(100vh - 400px), 640px);
+  height: clamp(400px, calc(100vh - 340px), 720px);
   overflow: hidden;
   border: 1px solid var(--hairline);
   border-radius: 6px;
@@ -1797,7 +1797,9 @@
 
 .flow-gnode.is-selected {
   border-color: var(--accent);
-  background: var(--accent-dim);
+  /* Opaque selected fill so edges behind the card never show through. */
+  background: var(--paper-2);
+  background: color-mix(in srgb, var(--accent) 12%, var(--paper-2));
   box-shadow: 0 0 0 1px var(--accent-line);
 }
 

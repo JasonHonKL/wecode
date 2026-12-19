@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   AlertTriangle,
   FolderSearch,
@@ -7,9 +14,28 @@ import {
   Minus,
   Plus,
   RefreshCw,
+  RotateCcw,
 } from "lucide-react";
-import { clamp, formatNumber, truncate } from "../../lib/format";
-import { layoutMap, mapEdgeTitle } from "../../lib/mapLayout";
+import { clamp, formatNumber } from "../../lib/format";
+import {
+  MAP_LABEL_X,
+  MAP_LABEL_Y,
+  MAP_META_X,
+  MAP_META_Y,
+  MAP_MIN_POS,
+  clearMapPositions,
+  findFreeMapY,
+  layoutMap,
+  mapEdgeTitle,
+  mapLayoutSignature,
+  readMapPositions,
+  resolveMapPositions,
+  writeMapPositions,
+  type MapBox,
+  type MapEdge,
+  type MapLayout,
+  type MapPosition,
+} from "../../lib/mapLayout";
 import { normalizeFolderPath } from "../../lib/tree";
 import { useElementSize } from "../../hooks/useElementSize";
 import { tCount, useI18n } from "../../i18n";
@@ -34,10 +60,26 @@ interface Transform {
   k: number;
 }
 
+interface DragSession {
+  id: string;
+  path: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  originX: number;
+  originY: number;
+  x: number;
+  y: number;
+  moved: boolean;
+}
+
 const MIN_ZOOM = 0.18;
 const MAX_ZOOM = 3;
+const DRAG_THRESHOLD = 4;
+/** Above this many edges the map is "dense": count labels only show on hover. */
+const DENSE_EDGE_COUNT = 12;
 
-/** Layered module dependency map rendered as SVG with pan/zoom. */
+/** Layered module dependency map rendered as SVG with pan/zoom, node dragging and obstacle-routed edges. */
 export function MapView({
   map,
   loading,
@@ -50,45 +92,136 @@ export function MapView({
   projectName,
 }: MapViewProps) {
   const { t, lang } = useI18n();
-  const layout = useMemo(() => layoutMap(map), [map, lang]);
+  const baseLayout = useMemo(() => layoutMap(map), [map, lang]);
+  const signature = useMemo(() => mapLayoutSignature(map), [map]);
+  // Changes whenever the computed layout changes (map, depth, language-driven widths).
+  const baseKey = `${signature}|${lang}|${Math.round(baseLayout.width * 10)}|${baseLayout.boxes.length}`;
+
   const [containerRef, size] = useElementSize<HTMLDivElement>();
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const [reservedTop, setReservedTop] = useState(84);
   const [transform, setTransform] = useState<Transform>({ x: 0, y: 0, k: 1 });
-  const [dragging, setDragging] = useState(false);
-  const dragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const [panning, setPanning] = useState(false);
+  const panRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const fittedRef = useRef("");
   const hadSizeRef = useRef(false);
   const lastSizeRef = useRef("");
+  const lastTopRef = useRef("");
   const userAdjustedRef = useRef(false);
 
-  const layoutKey = `${map?.depth ?? 0}|${layout.boxes.length}|${layout.edges.length}|${Math.round(layout.width)}|${Math.round(layout.height)}`;
+  // Custom (dragged) positions are keyed by a stable layout signature and persisted.
+  const [positionsState, setPositionsState] = useState<{
+    sig: string;
+    baseKey: string;
+    custom: Record<string, MapPosition>;
+  }>(() => ({
+    sig: signature,
+    baseKey,
+    custom: resolveMapPositions(baseLayout.boxes, readMapPositions(signature)),
+  }));
+  const [livePos, setLivePos] = useState<{ id: string; x: number; y: number } | null>(null);
+  if (positionsState.baseKey !== baseKey) {
+    // A new map/depth reloads saved positions; a same-map width change (language switch)
+    // re-validates the current positions against the new box geometry so nothing overlaps.
+    const source = positionsState.sig === signature ? positionsState.custom : readMapPositions(signature);
+    setPositionsState({
+      sig: signature,
+      baseKey,
+      custom: resolveMapPositions(baseLayout.boxes, source),
+    });
+    setLivePos(null);
+  }
+  const customPositions = positionsState.custom;
+  const hasCustom = Object.keys(customPositions).length > 0;
 
-  const fit = useCallback(() => {
-    if (layout.width <= 0 || layout.height <= 0 || size.width <= 0 || size.height <= 0) return;
-    const padX = 36;
-    const padY = 28;
-    const reservedTop = 58;
-    const availW = Math.max(80, size.width - padX * 2);
-    const availH = Math.max(80, size.height - padY * 2 - reservedTop);
-    const k = clamp(Math.min(availW / layout.width, availH / layout.height), MIN_ZOOM, 1.1);
-    const x = (size.width - layout.width * k) / 2;
-    const y = Math.max(reservedTop, reservedTop + (availH - layout.height * k) / 2);
-    setTransform({ x, y, k });
-  }, [layout, size.width, size.height]);
+  const effectivePositions = useMemo(() => {
+    if (!livePos) return customPositions;
+    return { ...customPositions, [livePos.id]: { x: livePos.x, y: livePos.y } };
+  }, [customPositions, livePos]);
+  const hasPositions = Object.keys(effectivePositions).length > 0;
+  const layout = useMemo(
+    () => (hasPositions ? layoutMap(map, { positions: effectivePositions }) : baseLayout),
+    [map, lang, hasPositions, effectivePositions, baseLayout],
+  );
+
+  // Drag / hover state.
+  const dragRef = useRef<DragSession | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [hoverModule, setHoverModule] = useState<string | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const pendingPosRef = useRef<{ id: string; x: number; y: number } | null>(null);
+
+  // Always-fresh values for event handlers and fit calls.
+  const transformRef = useRef(transform);
+  transformRef.current = transform;
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const latestRef = useRef({ signature, baseKey, custom: customPositions, boxPath: onSelectFolder });
+  latestRef.current = { signature, baseKey, custom: customPositions, boxPath: onSelectFolder };
+
+  useEffect(
+    () => () => {
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+    },
+    [],
+  );
+
+  // Keep the fit target fresh without re-fitting on drag updates.
+  const fitLayoutRef = useRef(layout);
+  fitLayoutRef.current = layout;
+  const layoutSourceKey = `${map?.depth ?? 0}|${signature}`;
+
+  // Keep the fitted graph clear of the floating toolbar (its height varies with wrapping / copy).
+  useEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const update = () => {
+      const next = Math.round(el.offsetTop + el.offsetHeight + 10);
+      setReservedTop((prev) => (Math.abs(prev - next) > 1 ? next : prev));
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const applyFit = useCallback(
+    (lay: MapLayout) => {
+      if (lay.width <= 0 || lay.height <= 0 || size.width <= 0 || size.height <= 0) return;
+      const padX = 36;
+      const padY = 24;
+      const top = reservedTop;
+      const availW = Math.max(80, size.width - padX * 2);
+      const availH = Math.max(80, size.height - padY * 2 - top);
+      const k = clamp(Math.min(availW / lay.width, availH / lay.height), MIN_ZOOM, 1.1);
+      const x = (size.width - lay.width * k) / 2;
+      const y = Math.max(top, top + (availH - lay.height * k) / 2);
+      setTransform({ x, y, k });
+    },
+    [size.width, size.height, reservedTop],
+  );
 
   useEffect(() => {
     if (size.width <= 0 || size.height <= 0) return;
     const firstSize = !hadSizeRef.current;
-    const layoutChanged = fittedRef.current !== layoutKey;
+    const layoutChanged = fittedRef.current !== layoutSourceKey;
     const sizeKey = `${Math.round(size.width)}x${Math.round(size.height)}`;
     const sizeChanged = lastSizeRef.current !== sizeKey;
-    // Refit on new layout, first measure, or container resize (unless the user zoomed/panned).
-    if (!layoutChanged && !firstSize && !(sizeChanged && !userAdjustedRef.current)) return;
+    const topKey = String(reservedTop);
+    const topChanged = hadSizeRef.current && lastTopRef.current !== topKey;
+    // Refit on a new map/depth or first measure; on container/toolbar resize only when the
+    // user hasn't zoomed or panned.
+    const needsRefit =
+      layoutChanged || firstSize || ((sizeChanged || topChanged) && !userAdjustedRef.current);
+    if (!needsRefit) return;
     hadSizeRef.current = true;
-    fittedRef.current = layoutKey;
+    fittedRef.current = layoutSourceKey;
     lastSizeRef.current = sizeKey;
+    lastTopRef.current = topKey;
     userAdjustedRef.current = false;
-    fit();
-  }, [layoutKey, size.width, size.height, fit]);
+    applyFit(fitLayoutRef.current);
+  }, [layoutSourceKey, size.width, size.height, reservedTop, applyFit]);
 
   // Native wheel listener so we can preventDefault and zoom toward the cursor.
   useEffect(() => {
@@ -122,21 +255,23 @@ export function MapView({
     });
   };
 
-  const onPointerDown = (ev: ReactPointerEvent<SVGSVGElement>) => {
+  // ---- Background pan (only when the gesture starts on empty canvas) ----
+
+  const onCanvasPointerDown = (ev: ReactPointerEvent<SVGSVGElement>) => {
     if (ev.button !== 0) return;
     const target = ev.target as Element;
     if (target.closest("[data-map-module]")) return;
-    dragRef.current = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY };
+    panRef.current = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY };
     try {
       ev.currentTarget.setPointerCapture(ev.pointerId);
     } catch {
       // ignore
     }
-    setDragging(true);
+    setPanning(true);
   };
 
-  const onPointerMove = (ev: ReactPointerEvent<SVGSVGElement>) => {
-    const d = dragRef.current;
+  const onCanvasPointerMove = (ev: ReactPointerEvent<SVGSVGElement>) => {
+    const d = panRef.current;
     if (!d || d.pointerId !== ev.pointerId) return;
     const dx = ev.clientX - d.x;
     const dy = ev.clientY - d.y;
@@ -146,17 +281,135 @@ export function MapView({
     setTransform((prev) => ({ ...prev, x: prev.x + dx, y: prev.y + dy }));
   };
 
-  const endDrag = (ev: ReactPointerEvent<SVGSVGElement>) => {
-    const d = dragRef.current;
+  const endCanvasPan = (ev: ReactPointerEvent<SVGSVGElement>) => {
+    const d = panRef.current;
     if (!d) return;
-    dragRef.current = null;
-    setDragging(false);
+    panRef.current = null;
+    setPanning(false);
     try {
       ev.currentTarget.releasePointerCapture(d.pointerId);
     } catch {
       // ignore
     }
   };
+
+  // ---- Node dragging (pointer capture on the module group) ----
+
+  const scheduleLivePos = (next: { id: string; x: number; y: number }) => {
+    pendingPosRef.current = next;
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      const pending = pendingPosRef.current;
+      pendingPosRef.current = null;
+      if (pending) setLivePos(pending);
+    });
+  };
+
+  const handleBoxPointerDown = (ev: ReactPointerEvent<SVGGElement>, box: MapBox) => {
+    if (ev.button !== 0) return;
+    ev.stopPropagation();
+    dragRef.current = {
+      id: box.module.id,
+      path: box.module.path,
+      pointerId: ev.pointerId,
+      startX: ev.clientX,
+      startY: ev.clientY,
+      originX: box.x,
+      originY: box.y,
+      x: box.x,
+      y: box.y,
+      moved: false,
+    };
+    try {
+      ev.currentTarget.setPointerCapture(ev.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleBoxPointerMove = (ev: ReactPointerEvent<SVGGElement>) => {
+    const s = dragRef.current;
+    if (!s || s.pointerId !== ev.pointerId) return;
+    const dxPx = ev.clientX - s.startX;
+    const dyPx = ev.clientY - s.startY;
+    if (!s.moved) {
+      if (Math.hypot(dxPx, dyPx) < DRAG_THRESHOLD) return;
+      s.moved = true;
+      setDragId(s.id);
+      setHoverModule(null);
+    }
+    const k = transformRef.current.k || 1;
+    s.x = Math.round(Math.max(MAP_MIN_POS, s.originX + dxPx / k) * 10) / 10;
+    s.y = Math.round(Math.max(MAP_MIN_POS, s.originY + dyPx / k) * 10) / 10;
+    scheduleLivePos({ id: s.id, x: s.x, y: s.y });
+  };
+
+  const finishBoxDrag = (ev: ReactPointerEvent<SVGGElement>, commit: boolean) => {
+    const s = dragRef.current;
+    if (!s || s.pointerId !== ev.pointerId) return;
+    dragRef.current = null;
+    try {
+      ev.currentTarget.releasePointerCapture(ev.pointerId);
+    } catch {
+      // ignore
+    }
+    if (!s.moved) {
+      // Plain click (no drag): select the module and open its folder brief.
+      if (commit) latestRef.current.boxPath(s.path);
+      return;
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    pendingPosRef.current = null;
+    setDragId(null);
+
+    if (!commit) {
+      setLivePos(null);
+      return;
+    }
+
+    // Drop: keep x, nudge y to the nearest free slot so no boxes overlap, then persist.
+    const current = layoutRef.current;
+    const dragged = current.boxes.find((b) => b.module.id === s.id);
+    const obstacles = current.boxes
+      .filter((b) => b.module.id !== s.id)
+      .map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h }));
+    const resolvedY = dragged
+      ? findFreeMapY({ x: s.x, y: s.y, w: dragged.w, h: dragged.h }, obstacles, undefined, MAP_MIN_POS)
+      : s.y;
+    const nextCustom = {
+      ...latestRef.current.custom,
+      [s.id]: {
+        x: Math.round(s.x * 10) / 10,
+        y: Math.round(resolvedY * 10) / 10,
+      },
+    };
+    writeMapPositions(latestRef.current.signature, nextCustom);
+    setPositionsState({ sig: latestRef.current.signature, baseKey: latestRef.current.baseKey, custom: nextCustom });
+    setLivePos(null);
+  };
+
+  const resetLayout = () => {
+    if (!map) return;
+    dragRef.current = null;
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    pendingPosRef.current = null;
+    clearMapPositions(signature);
+    setPositionsState({ sig: signature, baseKey, custom: {} });
+    setLivePos(null);
+    setDragId(null);
+    setHoverModule(null);
+    userAdjustedRef.current = false;
+    applyFit(baseLayout);
+  };
+
+  // ---- Rendering helpers ----
 
   const markerColors = useMemo(
     () => Array.from(new Set(layout.edges.map((e) => e.color))),
@@ -168,6 +421,31 @@ export function MapView({
     [markerColors],
   );
   const selectedPath = selection?.kind === "folder" ? normalizeFolderPath(selection.path) : null;
+  const selectedModuleId = useMemo(() => {
+    if (!selectedPath) return null;
+    return layout.boxes.find((b) => normalizeFolderPath(b.module.path) === selectedPath)?.module.id ?? null;
+  }, [selectedPath, layout]);
+  const hotModuleId = dragId ?? hoverModule ?? selectedModuleId;
+
+  const edgeClass = (e: MapEdge): string => {
+    let cls = "map-edge-group";
+    if (e.back) cls += " is-back";
+    if (hotModuleId) {
+      if (e.from.module.id === hotModuleId || e.to.module.id === hotModuleId) cls += " is-hot";
+      else cls += " is-dim";
+    }
+    return cls;
+  };
+
+  const svgClass = [
+    "map-svg",
+    panning ? "is-dragging" : "",
+    dragId ? "is-node-drag" : "",
+    layout.edges.length > DENSE_EDGE_COUNT ? "is-dense" : "",
+    hasCustom || livePos ? "has-custom" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   const modules = map?.modules ?? [];
   const showEmpty = !!map && modules.length === 0;
@@ -175,7 +453,7 @@ export function MapView({
   return (
     <div className="map-view">
       <div className="map-canvas" ref={containerRef}>
-        <div className="map-toolbar">
+        <div className="map-toolbar" ref={toolbarRef}>
           <div className="map-toolbar-row">
             <span className="map-toolbar-title">{t("Module map")}</span>
             <div className="seg" role="group" aria-label={t("Module depth")}>
@@ -192,6 +470,17 @@ export function MapView({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              className="map-reset-btn"
+              onClick={resetLayout}
+              disabled={!hasCustom}
+              title={t("Restore the automatic module layout")}
+              aria-label={t("Reset layout")}
+            >
+              <RotateCcw size={12} aria-hidden="true" />
+              <span>{t("Reset layout")}</span>
+            </button>
             {loading ? (
               <span className="map-toolbar-status">
                 <LoaderCircle size={12} className="spin" /> {t("Loading…")}
@@ -252,11 +541,11 @@ export function MapView({
 
         {layout.boxes.length > 0 ? (
           <svg
-            className={`map-svg${dragging ? " is-dragging" : ""}`}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={endDrag}
-            onPointerCancel={endDrag}
+            className={svgClass}
+            onPointerDown={onCanvasPointerDown}
+            onPointerMove={onCanvasPointerMove}
+            onPointerUp={endCanvasPan}
+            onPointerCancel={endCanvasPan}
             role="application"
             aria-label={t("Module map for {name}", { name: projectName })}
           >
@@ -278,85 +567,103 @@ export function MapView({
             </defs>
             <rect className="map-bg" x="0" y="0" width="100%" height="100%" fill="transparent" />
             <g transform={`translate(${transform.x} ${transform.y}) scale(${transform.k})`}>
-              {layout.edges.map((e) => (
-                <g key={e.key} className={`map-edge-group${e.back ? " is-back" : ""}`}>
-                  <path
-                    className="map-edge-hit"
-                    d={e.path}
-                    fill="none"
-                    stroke="transparent"
-                    strokeWidth={Math.max(16, e.width + 12)}
-                    pointerEvents="stroke"
-                  />
-                  <path
-                    className="map-edge"
-                    d={e.path}
-                    fill="none"
-                    style={{ stroke: e.color }}
-                    strokeWidth={e.width}
-                    strokeLinecap="round"
-                    markerEnd={`url(#${markerIds.get(e.color) ?? "map-arrow-1"})`}
-                  />
-                  <text className="map-edge-count" x={e.labelX} y={e.labelY} textAnchor="middle">
-                    {e.link.count}
-                  </text>
-                  <title>{mapEdgeTitle(e)}</title>
-                </g>
-              ))}
-              {layout.boxes.map((box) => {
-                const selected =
-                  selectedPath !== null && normalizeFolderPath(box.module.path) === selectedPath;
-                const label =
-                  box.label.length > Math.floor((box.w - 44) / 7.6)
-                    ? truncate(box.label, Math.max(4, Math.floor((box.w - 44) / 7.6)))
-                    : box.label;
-                return (
-                  <g
-                    key={box.module.id}
-                    data-map-module
-                    className={`map-box-group${selected ? " is-selected" : ""}`}
-                    transform={`translate(${box.x} ${box.y})`}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={t("Module {label}", { label: box.label })}
-                    onClick={() => onSelectFolder(box.module.path)}
-                    onPointerDown={(ev) => ev.stopPropagation()}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Enter" || ev.key === " ") {
-                        ev.preventDefault();
-                        onSelectFolder(box.module.path);
-                      }
-                    }}
-                  >
-                    <title>
-                      {t(
-                        "{path}\n{files} · {symbols} · {dependents}\nClick to select this folder and open its brief",
-                        {
-                          path: box.module.path,
-                          files: tCount(box.module.fileCount, "{n} file", "{n} files"),
-                          symbols: tCount(box.module.symbolCount, "{n} symbol", "{n} symbols"),
-                          dependents: tCount(
-                            box.module.dependents,
-                            "{n} dependent",
-                            "{n} dependents",
-                          ),
-                        },
-                      )}
-                    </title>
-                    <rect className="map-box" width={box.w} height={box.h} rx={3} />
-                    <rect className="map-box-spine" width={3} height={box.h} rx={1.5} />
-                    <g transform="translate(15 13)" className="map-folder-icon" aria-hidden="true">
-                      <path d="M0 2.4 C0 1.6 0.6 1 1.4 1 H4.1 L5.7 2.8 H10.6 C11.4 2.8 12 3.4 12 4.2 V10 C12 10.8 11.4 11.4 10.6 11.4 H1.4 C0.6 11.4 0 10.8 0 10 Z" />
-                    </g>
-                    <text className="map-box-label" x={32} y={24}>
-                      {label}
+              {/* Edges paint first so opaque node boxes always sit above them. */}
+              <g className="map-edge-layer">
+                {layout.edges.map((e) => (
+                  <g key={e.key} className={edgeClass(e)}>
+                    <path
+                      className="map-edge-hit"
+                      d={e.path}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={Math.max(16, e.width + 12)}
+                      pointerEvents="stroke"
+                    />
+                    <path
+                      className="map-edge"
+                      d={e.path}
+                      fill="none"
+                      style={{ stroke: e.color }}
+                      strokeWidth={e.width}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      markerEnd={`url(#${markerIds.get(e.color) ?? "map-arrow-1"})`}
+                    />
+                    <text className="map-edge-count" x={e.labelX} y={e.labelY} textAnchor="middle">
+                      {e.link.count}
                     </text>
-                    <text className="map-box-meta" x={15} y={43}>
-                      {box.meta}
-                    </text>
+                    <title>{mapEdgeTitle(e)}</title>
                   </g>
-                );
-              })}
+                ))}
+              </g>
+              <g className="map-node-layer">
+                {layout.boxes.map((box) => {
+                  const selected = selectedModuleId === box.module.id;
+                  const isDragging = dragId === box.module.id;
+                  const cls = `map-box-group${selected ? " is-selected" : ""}${
+                    isDragging ? " is-dragging" : ""
+                  }`;
+                  return (
+                    <g
+                      key={box.module.id}
+                      data-map-module
+                      data-module-id={box.module.id}
+                      className={cls}
+                      transform={`translate(${box.x} ${box.y})`}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={t("Module {label}", { label: box.label })}
+                      onPointerDown={(ev) => handleBoxPointerDown(ev, box)}
+                      onPointerMove={handleBoxPointerMove}
+                      onPointerUp={(ev) => finishBoxDrag(ev, true)}
+                      onPointerCancel={(ev) => finishBoxDrag(ev, false)}
+                      onPointerEnter={() => {
+                        if (!dragRef.current) setHoverModule(box.module.id);
+                      }}
+                      onPointerLeave={() => {
+                        setHoverModule((prev) => (prev === box.module.id ? null : prev));
+                      }}
+                      onKeyDown={(ev) => {
+                        if (ev.key === "Enter" || ev.key === " ") {
+                          ev.preventDefault();
+                          onSelectFolder(box.module.path);
+                        }
+                      }}
+                    >
+                      <title>
+                        {t(
+                          "{path}\n{files} · {symbols} · {dependents}\nClick to select this folder and open its brief",
+                          {
+                            path: box.module.path,
+                            files: tCount(box.module.fileCount, "{n} file", "{n} files"),
+                            symbols: tCount(box.module.symbolCount, "{n} symbol", "{n} symbols"),
+                            dependents: tCount(
+                              box.module.dependents,
+                              "{n} dependent",
+                              "{n} dependents",
+                            ),
+                          },
+                        )}
+                      </title>
+                      <rect className="map-box" width={box.w} height={box.h} rx={4} />
+                      <rect className="map-box-spine" width={3} height={box.h} rx={1.5} />
+                      <g
+                        transform={`translate(${MAP_LABEL_X - 17} ${MAP_LABEL_Y - 10})`}
+                        className="map-folder-icon"
+                        aria-hidden="true"
+                      >
+                        <path d="M0 2.4 C0 1.6 0.6 1 1.4 1 H4.1 L5.7 2.8 H10.6 C11.4 2.8 12 3.4 12 4.2 V10 C12 10.8 11.4 11.4 10.6 11.4 H1.4 C0.6 11.4 0 10.8 0 10 Z" />
+                      </g>
+                      <text className="map-box-label" x={MAP_LABEL_X} y={MAP_LABEL_Y}>
+                        {box.labelText}
+                      </text>
+                      <text className="map-box-meta" x={MAP_META_X} y={MAP_META_Y}>
+                        {box.metaText}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
             </g>
           </svg>
         ) : null}
@@ -364,7 +671,7 @@ export function MapView({
         {layout.boxes.length > 0 ? (
           <>
             <div className="map-footnote">
-              {t("Entries at top · dependencies flow downward · curves are back-edges · click a module for its folder brief")}
+              {t("Drag modules to rearrange · click to open · scroll to zoom · dashed edges are back-edges")}
             </div>
             <div className="map-zoom">
               <button
@@ -390,7 +697,7 @@ export function MapView({
                 className="map-zoom-btn"
                 onClick={() => {
                   userAdjustedRef.current = false;
-                  fit();
+                  applyFit(layoutRef.current);
                 }}
                 title={t("Fit to screen")}
                 aria-label={t("Fit to screen")}

@@ -144,6 +144,21 @@
   color: var(--ink);
 }
 
+/* Focus mode ("enlarge") also grows the Flow canvas, not just hides panels. */
+.workspace.is-focus-mode .flow-view .flow-inner {
+  max-width: none;
+  width: 100%;
+  padding: 16px 24px 28px;
+}
+
+.workspace.is-focus-mode .flow-view .flow-graph-viewport {
+  height: clamp(460px, calc(100vh - 240px), 860px);
+}
+
+.workspace.is-focus-mode .flow-view .flow-inner--result {
+  padding-top: 14px;
+}
+
 /* ==========================================================================
    Settings modal shell
    ========================================================================== */

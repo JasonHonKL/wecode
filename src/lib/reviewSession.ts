@@ -19,6 +19,8 @@ export interface ReviewBatchFailed {
 
 export interface ReviewBatchState {
   worktreePath: string;
+  /** Effective base ref used for this batch (null = auto-detected). */
+  baseBranch: string | null;
   status: "running" | "done";
   total: number;
   processed: number;
@@ -38,6 +40,8 @@ export interface ReviewAnnotationEvent {
 
 export interface ReviewSessionSnapshot {
   worktreePath: string | null;
+  /** Explicit base branch selected for the active worktree (null = auto-detect). */
+  baseBranch: string | null;
   focus: { path: string; id: string } | null;
   graphMode: "focus" | "all";
   explainedWorktreePath: string | null;
@@ -50,6 +54,7 @@ const EMPTY_IDS = new Set<string>();
 
 let snapshot: ReviewSessionSnapshot = {
   worktreePath: null,
+  baseBranch: null,
   focus: null,
   graphMode: "focus",
   explainedWorktreePath: null,
@@ -96,6 +101,7 @@ export function rememberReviewWorktree(worktreePath: string | null): void {
   snapshot = {
     ...snapshot,
     worktreePath,
+    baseBranch: null,
     focus: worktreePath && snapshot.focus?.path === worktreePath ? snapshot.focus : null,
     graphMode: "focus",
     explainedWorktreePath: worktreePath,
@@ -104,6 +110,11 @@ export function rememberReviewWorktree(worktreePath: string | null): void {
     lastAnnotation: null,
   };
   emit();
+}
+
+export function rememberReviewBaseBranch(baseBranch: string | null): void {
+  if (snapshot.baseBranch === baseBranch) return;
+  patch({ baseBranch });
 }
 
 export function rememberReviewFocus(focus: { path: string; id: string } | null): void {
@@ -121,20 +132,29 @@ export function rememberReviewGraphMode(mode: "focus" | "all"): void {
 
 /* ------------------------------- overview cache ----------------------------- */
 
-const MAX_CACHED_OVERVIEWS = 4;
+const MAX_CACHED_OVERVIEWS = 8;
 const overviewCache = new Map<string, ReviewOverviewPayload>();
 
-export function getCachedReviewOverview(worktreePath: string): ReviewOverviewPayload | null {
-  return overviewCache.get(worktreePath) ?? null;
+function overviewCacheKey(worktreePath: string, baseBranch?: string | null): string {
+  return `${worktreePath}\u0000${baseBranch ?? ""}`;
+}
+
+export function getCachedReviewOverview(
+  worktreePath: string,
+  baseBranch?: string | null,
+): ReviewOverviewPayload | null {
+  return overviewCache.get(overviewCacheKey(worktreePath, baseBranch)) ?? null;
 }
 
 export function cacheReviewOverview(
   worktreePath: string,
   overview: ReviewOverviewPayload,
+  baseBranch?: string | null,
 ): void {
   if (!worktreePath) return;
-  if (overviewCache.has(worktreePath)) overviewCache.delete(worktreePath);
-  overviewCache.set(worktreePath, overview);
+  const key = overviewCacheKey(worktreePath, baseBranch);
+  if (overviewCache.has(key)) overviewCache.delete(key);
+  overviewCache.set(key, overview);
   while (overviewCache.size > MAX_CACHED_OVERVIEWS) {
     const oldest = overviewCache.keys().next().value;
     if (oldest === undefined) break;
@@ -143,8 +163,14 @@ export function cacheReviewOverview(
 }
 
 export function invalidateReviewOverviewCache(worktreePath?: string | null): void {
-  if (worktreePath) overviewCache.delete(worktreePath);
-  else overviewCache.clear();
+  if (!worktreePath) {
+    overviewCache.clear();
+    return;
+  }
+  const prefix = `${worktreePath}\u0000`;
+  for (const key of [...overviewCache.keys()]) {
+    if (key.startsWith(prefix)) overviewCache.delete(key);
+  }
 }
 
 /* ------------------------------ scroll position ----------------------------- */
@@ -230,6 +256,7 @@ export interface ReviewBatchTarget {
 
 export interface RunReviewBatchArgs {
   worktreePath: string;
+  baseBranch?: string | null;
   targets: ReviewBatchTarget[];
   agent: AgentId;
   model?: string | null;
@@ -239,6 +266,7 @@ export interface RunReviewBatchArgs {
 /** Run Explain all changes in the background so it survives leaving the Review tab. */
 export async function runReviewBatch({
   worktreePath,
+  baseBranch = null,
   targets,
   agent,
   model = null,
@@ -257,6 +285,7 @@ export async function runReviewBatch({
 
   const initialBatch: ReviewBatchState = {
     worktreePath,
+    baseBranch,
     status: "running",
     total: targets.length,
     processed: 0,
@@ -292,7 +321,7 @@ export async function runReviewBatch({
     const symbolId = target.id;
     let needExplain = true;
     try {
-      const cached = await getChangeAnnotation(worktreePath, symbolId, language);
+      const cached = await getChangeAnnotation(worktreePath, symbolId, language, baseBranch);
       if (isStale()) break;
       if (cached && cached.fresh) {
         skipped += 1;
@@ -315,6 +344,7 @@ export async function runReviewBatch({
           agent,
           model,
           language,
+          baseBranch,
           force: false,
         });
         if (isStale()) break;
@@ -348,6 +378,20 @@ export async function runReviewBatch({
   }
 }
 
+/** Drop base-dependent derived state (overview explanations, batch, hooks) after a base change. */
+export function resetReviewBaseState(): void {
+  cancelBatchInternal();
+  batchSeq += 1;
+  batchCancelled = true;
+  activeBatchRequestId = null;
+  patch({
+    explainedWorktreePath: snapshot.worktreePath,
+    explainedIds: EMPTY_IDS,
+    batch: null,
+    lastAnnotation: null,
+  });
+}
+
 /** Clear all preserved Review state (project switch, reindex reset). */
 export function resetReviewSession(): void {
   batchCancelled = true;
@@ -359,6 +403,7 @@ export function resetReviewSession(): void {
   scrollPositions.clear();
   snapshot = {
     worktreePath: null,
+    baseBranch: null,
     focus: null,
     graphMode: "focus",
     explainedWorktreePath: null,

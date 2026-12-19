@@ -24,8 +24,10 @@ export interface LearnLab {
   difficulty: string;
   /** Name of the standalone function the learner edits. */
   fnName: string;
-  /** 2–4 short paragraphs separated by \n\n; `backticks` render as inline code. */
+  /** 1–2 short sentences (≤ ~35 words); `backticks` render as inline code. */
   intro: string;
+  /** Full contract notes behind the collapsed "Details" disclosure. */
+  details: string;
   starter: string;
   hints: [string, string, string];
   solution: string;
@@ -177,11 +179,10 @@ export const LEARN_LABS: LearnLab[] = [
     minutes: 5,
     difficulty: "Gentle start",
     fnName: "directCallers",
-    intro: [
-      "When you click a function in WeCode, the callers rail on the left is built from a simple question: which edges point at this symbol?",
-      "The code graph stores relationships as edges: `{ source, target, kind }`. An edge with kind `calls` means the source symbol calls the target symbol. Everything else — imports, references, exports — is a different kind of link.",
-      "Your job: write `directCallers(edges, id)` to return the ids of every symbol that directly calls `id`, sorted A → Z and with duplicates removed. Only `calls` edges count. A function that calls itself counts as its own caller. If nothing calls `id`, return an empty array.",
-    ].join("\n\n"),
+    intro:
+      "Click a node to see who calls it. Then write `directCallers(edges, id)` to return those caller ids, sorted A → Z with no duplicates.",
+    details:
+      "Only edges with kind `calls` and target `id` count — imports, references and exports are ignored. A function that calls itself counts as a caller. If nothing calls `id`, return an empty array.",
     starter: DIRECT_CALLERS_STARTER,
     hints: [
       "Start with an empty Set. Loop over `edges` and keep only the ones where `edge.kind === \"calls\"` and `edge.target === id`.",
@@ -255,14 +256,13 @@ export const LEARN_LABS: LearnLab[] = [
     id: "reachable-within",
     title: "What can this function reach?",
     summary: "Collect every symbol reachable within a few call hops.",
-    minutes: 6,
+    minutes: 4,
     difficulty: "Steady steps",
     fnName: "reachableWithin",
-    intro: [
-      "When WeCode counts how many symbols an entry file reaches, it walks outward along calls — one hop, then the next — and stops at a depth limit.",
-      "You are given the same kind of list of edges. Only `calls` edges can be followed, and only in their direction: from `source` to `target`.",
-      "Write `reachableWithin(edges, start, maxDepth)` to return every id reachable in 1 to `maxDepth` hops from `start`, sorted A → Z with no duplicates. Never include `start` in the result, even when a cycle leads back to it. If `maxDepth` is 0 or less, or `start` has no outgoing `calls` edges, return an empty array.",
-    ].join("\n\n"),
+    intro:
+      "Reachability is just walking `calls` edges outward. Write `reachableWithin(edges, start, maxDepth)` to return every id within `maxDepth` hops, sorted A → Z.",
+    details:
+      "Count 1 to `maxDepth` hops and only follow edge direction (`source` → `target`). Never include `start`, even when a cycle leads back to it. Return an empty array when `maxDepth` is 0 or less, or when `start` has no outgoing `calls` edges.",
     starter: REACHABLE_WITHIN_STARTER,
     hints: [
       "First build a map from each source id to the targets of its `calls` edges, so you don’t have to rescan the whole list on every hop.",
@@ -357,14 +357,13 @@ export const LEARN_LABS: LearnLab[] = [
     id: "shortest-path",
     title: "Shortest chain between two symbols",
     summary: "Trace the shortest call path from one symbol to another.",
-    minutes: 8,
+    minutes: 5,
     difficulty: "Stretch",
     fnName: "shortestPath",
-    intro: [
-      "Flow view answers a practical question: how does execution get from this symbol to that one? It shows the shortest chain of calls between them.",
-      "Calls are directed — `source → target` means `source` calls `target`, not the other way round. Only `calls` edges can be used.",
-      "Write `shortestPath(edges, from, to)` to return the shortest path as an array of ids from `from` to `to`, including both ends. If there is no route, return `null`. When two shortest paths have the same length, pick the lexicographically smallest sequence — the one that comes first A → Z, so visiting neighbours in sorted order settles ties. If `from` and `to` are the same id, return `[from]`.",
-    ].join("\n\n"),
+    intro:
+      "Flow view shows the shortest chain of calls between two symbols. Write `shortestPath(edges, from, to)` to return that path as an array of ids, or `null`.",
+    details:
+      "Follow directed `calls` edges only and include both ends in the returned array. If two shortest paths tie, pick the lexicographically smallest one (visit neighbours A → Z during BFS). If `from` and `to` are the same id, return `[from]`.",
     starter: SHORTEST_PATH_STARTER,
     hints: [
       "Handle the easy case first: when `from === to`, the path is just `[from]`. Otherwise you need a breadth-first search so the first route you find is the shortest.",
@@ -459,11 +458,10 @@ export const LEARN_LABS: LearnLab[] = [
     minutes: 6,
     difficulty: "Steady steps",
     fnName: "topHubs",
-    intro: [
-      "The Entry points view lists hubs: the symbols with the most dependents. They are ranked from the same `calls` edges you have been using.",
-      "Each caller counts once per target, no matter how many times it calls. Edges that are not `calls` do not count, and a symbol calling itself does not make it a hub.",
-      "Write `topHubs(edges, limit)` to return the ids of targets that have at least one other caller. Sort them by caller count, highest first; break ties by id A → Z. Return at most `limit` ids, and return an empty array when `limit` is 0 or less.",
-    ].join("\n\n"),
+    intro:
+      "Hubs are the symbols with the most callers. Write `topHubs(edges, limit)` to rank targets by distinct callers, highest first.",
+    details:
+      "Only `calls` edges count, self-calls (`source === target`) are skipped, and the same caller is counted once per target. Break ties by id A → Z, return at most `limit` ids, and return an empty array when `limit` is 0 or less or there are no edges.",
     starter: TOP_HUBS_STARTER,
     hints: [
       "Only `calls` edges matter, and a self-call (`source === target`) is skipped. Everything else is ignored.",

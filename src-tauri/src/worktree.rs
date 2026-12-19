@@ -866,6 +866,125 @@ pub fn get_review_diff(
     })
 }
 
+/// Commits the worktree branch adds on top of the base branch (newest first, at most 50):
+/// `git log <merge-base>..HEAD` with hash, short hash, subject, author and author date (ms).
+pub fn get_review_commits(
+    project_root: &Path,
+    worktree_arg: &str,
+    base_branch: Option<&str>,
+) -> Result<Vec<ReviewCommit>, String> {
+    let wt = resolve_owned_worktree(project_root, worktree_arg)?;
+    let (_base, merge_base) = resolve_base_and_merge_base(&wt, base_branch)?;
+    let range = format!("{merge_base}..HEAD");
+    let out = run_git(
+        &wt,
+        &[
+            "-c",
+            "core.quotepath=false",
+            "log",
+            "--no-color",
+            "-n",
+            "50",
+            "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s",
+            &range,
+        ],
+    )?;
+    if !out.status.success() {
+        return Err(format!(
+            "git log failed: {}",
+            stderr_summary(&out)
+        ));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut commits: Vec<ReviewCommit> = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut parts = line.splitn(5, '\u{1f}');
+        let hash = parts.next().unwrap_or("").trim().to_string();
+        let short_hash = parts.next().unwrap_or("").trim().to_string();
+        let author = parts.next().unwrap_or("").trim().to_string();
+        let at = parts.next().unwrap_or("").trim().parse::<i64>().unwrap_or(0);
+        let subject = parts.next().unwrap_or("").to_string();
+        if hash.is_empty() {
+            continue;
+        }
+        commits.push(ReviewCommit {
+            hash,
+            short_hash,
+            subject,
+            author,
+            date: at.saturating_mul(1000),
+        });
+        if commits.len() >= 50 {
+            break;
+        }
+    }
+    Ok(commits)
+}
+
+fn collect_branch_names(raw: &str, seen: &mut std::collections::HashSet<String>, out: &mut Vec<String>) {
+    let mut names: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|name| {
+            !name.is_empty() && *name != "HEAD" && !name.contains("/HEAD")
+        })
+        .map(str::to_string)
+        .collect();
+    names.sort();
+    for name in names {
+        if seen.insert(name.clone()) {
+            out.push(name);
+        }
+    }
+}
+
+/// Branch names available as a comparison base for this worktree: local branches
+/// (`refs/heads`) sorted alphabetically first, then remote branches (`refs/remotes`) sorted
+/// alphabetically; `HEAD`/`*/HEAD` entries omitted, deduplicated, capped at 150.
+pub fn list_review_branches(
+    project_root: &Path,
+    worktree_arg: &str,
+) -> Result<Vec<String>, String> {
+    let wt = resolve_owned_worktree(project_root, worktree_arg)?;
+    let locals = run_git(
+        &wt,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/heads",
+        ],
+    )?;
+    if !locals.status.success() {
+        return Err(format!(
+            "git for-each-ref failed: {}",
+            stderr_summary(&locals)
+        ));
+    }
+    let remotes = run_git(
+        &wt,
+        &[
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/remotes",
+        ],
+    )?;
+    if !remotes.status.success() {
+        return Err(format!(
+            "git for-each-ref failed: {}",
+            stderr_summary(&remotes)
+        ));
+    }
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    collect_branch_names(&String::from_utf8_lossy(&locals.stdout), &mut seen, &mut out);
+    collect_branch_names(&String::from_utf8_lossy(&remotes.stdout), &mut seen, &mut out);
+    out.truncate(150);
+    Ok(out)
+}
+
 // ---------------------------------------------------------------------------
 // Review rules: deterministic checks & full validation
 // ---------------------------------------------------------------------------
@@ -1433,6 +1552,18 @@ pub struct ReviewOverviewPayload {
     pub symbols: Vec<wecode_core::SymbolChange>,
     pub neighbors: Vec<wecode_core::NodeRef>,
     pub edges: Vec<wecode_core::EdgeInfo>,
+}
+
+/// One commit the reviewed branch adds on top of the base (`ReviewCommit` in wire.ts).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCommit {
+    pub hash: String,
+    pub short_hash: String,
+    pub subject: String,
+    pub author: String,
+    /// Unix ms commit timestamp.
+    pub date: i64,
 }
 
 /// Read-only source of a file inside an owned review worktree.
@@ -2074,13 +2205,33 @@ fn cap_change_source(code: &str) -> String {
 
 /// Derive the reviewer context text, stable target id, and content hash for one changed symbol.
 /// The old side (graph + source) comes from the cached merge-base snapshot and the new side
-/// from the worktree head index. `_base_db` is retained for API compatibility.
+/// from the worktree head index, with the default auto-detected base branch.
 pub fn review_change_info(
+    project_root: &Path,
+    base_db: &Path,
+    data_dir: &Path,
+    worktree_arg: &str,
+    symbol_id: &str,
+) -> Result<ReviewChangeInfo, String> {
+    review_change_info_with_base(
+        project_root,
+        base_db,
+        data_dir,
+        worktree_arg,
+        symbol_id,
+        None,
+    )
+}
+
+/// Like [`review_change_info`], with an explicit `base_branch` (`None` auto-detects
+/// main/master); the old side/diff are computed against the merge-base of that chosen base.
+pub fn review_change_info_with_base(
     project_root: &Path,
     _base_db: &Path,
     data_dir: &Path,
     worktree_arg: &str,
     symbol_id: &str,
+    base_branch: Option<&str>,
 ) -> Result<ReviewChangeInfo, String> {
     let ReviewData {
         wt,
@@ -2091,7 +2242,7 @@ pub fn review_change_info(
         base_src: base_snapshot_src,
         head_db,
         graph,
-    } = load_review_data(project_root, data_dir, worktree_arg, None)?;
+    } = load_review_data(project_root, data_dir, worktree_arg, base_branch)?;
     let symbol = graph
         .symbols
         .iter()
@@ -2736,12 +2887,16 @@ mod tests {
     use super::*;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .output()
-            .expect("git should be runnable");
+        git_env(dir, &[], args)
+    }
+
+    fn git_env(dir: &Path, envs: &[(&str, &str)], args: &[&str]) -> String {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C").arg(dir).args(args);
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().expect("git should be runnable");
         assert!(
             out.status.success(),
             "git {:?} failed: {}",
@@ -4377,5 +4532,269 @@ mod tests {
         assert!(err.contains("agent exploded"), "{err}");
 
         drop(tmp);
+    }
+
+    #[test]
+    fn review_commits_and_branches_report_branch_span_and_ordering() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        git(&root, &["init", "-q", "-b", "main"]);
+        git(&root, &["config", "user.email", "base@example.com"]);
+        git(&root, &["config", "user.name", "Base Author"]);
+        git(&root, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(
+            root.join("src/a.ts"),
+            "export function alpha(x: number): number {\n  return x + 1;\n}\n",
+        )
+        .unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "init"]);
+
+        let wt = create_agent_worktree(&root, "x", "feature/agent-x", None).unwrap();
+        let wt_path = PathBuf::from(&wt.path);
+        // Two branch commits with distinct authors, dates, and subjects.
+        git(&wt_path, &["config", "user.name", "Alice"]);
+        git(&wt_path, &["config", "user.email", "alice@example.com"]);
+        std::fs::write(
+            wt_path.join("src/a.ts"),
+            "export function alpha(x: number): number {\n  return x + 2;\n}\n",
+        )
+        .unwrap();
+        git(&wt_path, &["add", "-A"]);
+        git_env(
+            &wt_path,
+            &[
+                ("GIT_AUTHOR_DATE", "1700000000 +0000"),
+                ("GIT_COMMITTER_DATE", "1700000000 +0000"),
+            ],
+            &["commit", "-q", "-m", "first change"],
+        );
+        git(&wt_path, &["config", "user.name", "Bob"]);
+        git(&wt_path, &["config", "user.email", "bob@example.com"]);
+        std::fs::write(
+            wt_path.join("src/a.ts"),
+            "export function alpha(x: number): number {\n  return x + 3;\n}\n",
+        )
+        .unwrap();
+        git(&wt_path, &["add", "-A"]);
+        git_env(
+            &wt_path,
+            &[
+                ("GIT_AUTHOR_DATE", "1700003600 +0000"),
+                ("GIT_COMMITTER_DATE", "1700003600 +0000"),
+            ],
+            &["commit", "-q", "-m", "second change: finish alpha"],
+        );
+
+        let commits = get_review_commits(&root, &wt.relative_path, None).unwrap();
+        assert_eq!(commits.len(), 2);
+        assert_eq!(commits[0].subject, "second change: finish alpha");
+        assert_eq!(commits[0].author, "Bob");
+        assert_eq!(commits[0].date, 1_700_003_600_000);
+        assert_eq!(commits[1].subject, "first change");
+        assert_eq!(commits[1].author, "Alice");
+        assert_eq!(commits[1].date, 1_700_000_000_000);
+        for c in &commits {
+            assert_eq!(c.hash.len(), 40);
+            assert!(c.hash.starts_with(&c.short_hash));
+            assert!(!c.short_hash.is_empty());
+        }
+        let json = serde_json::to_value(&commits[0]).unwrap();
+        assert_eq!(json["subject"], "second change: finish alpha");
+        assert_eq!(json["author"], "Bob");
+        assert_eq!(json["date"], 1_700_003_600_000i64);
+        assert!(json["shortHash"].is_string() && json["hash"].is_string());
+
+        // Advance main after branching: still only the branch's own commits since merge-base.
+        std::fs::write(
+            root.join("src/main-only.ts"),
+            "export const mainOnly = 1;\n",
+        )
+        .unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "main advances"]);
+
+        let after_main = get_review_commits(&root, &wt.relative_path, None).unwrap();
+        assert_eq!(
+            after_main.iter().map(|c| c.hash.clone()).collect::<Vec<_>>(),
+            commits.iter().map(|c| c.hash.clone()).collect::<Vec<_>>(),
+            "main's new commit must not appear in branch commits"
+        );
+        let explicit_main =
+            get_review_commits(&root, &wt.relative_path, Some("main")).unwrap();
+        assert_eq!(explicit_main, commits);
+        // Comparing against the branch itself has no commits after the merge-base.
+        assert!(
+            get_review_commits(&root, &wt.relative_path, Some("feature/agent-x"))
+                .unwrap()
+                .is_empty()
+        );
+        let err = get_review_commits(&root, &wt.relative_path, Some("nope")).unwrap_err();
+        assert!(err.contains("Base branch not found: nope"), "{err}");
+        assert!(get_review_commits(&root, &root.to_string_lossy(), None).is_err());
+        assert!(get_review_commits(&root, ".", None).is_err());
+
+        // Branch listing: locals sorted alphabetically, then remotes; HEAD entries filtered.
+        let main_sha = git(&root, &["rev-parse", "HEAD"]);
+        for branch in ["refs/heads/alpha", "refs/heads/zeta"] {
+            git(&wt_path, &["update-ref", branch, &main_sha]);
+        }
+        for remote in [
+            "refs/remotes/origin/main",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/upstream/dev",
+        ] {
+            git(&wt_path, &["update-ref", remote, &main_sha]);
+        }
+        let branches = list_review_branches(&root, &wt.relative_path).unwrap();
+        assert_eq!(
+            branches,
+            vec![
+                "alpha",
+                "feature/agent-x",
+                "main",
+                "zeta",
+                "origin/main",
+                "upstream/dev"
+            ]
+        );
+        assert!(branches.iter().all(|b| b != "HEAD" && !b.ends_with("/HEAD")));
+        assert!(list_review_branches(&root, &root.to_string_lossy()).is_err());
+        assert!(list_review_branches(&root, ".").is_err());
+    }
+
+    #[test]
+    fn review_change_info_respects_chosen_base_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        git(&root, &["init", "-q", "-b", "main"]);
+        git(&root, &["config", "user.email", "agent-test@example.com"]);
+        git(&root, &["config", "user.name", "Agent Test"]);
+        git(&root, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(
+            root.join("src/a.ts"),
+            "export function alpha(x: number): number {\n  return x + 1;\n}\n",
+        )
+        .unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "init"]);
+
+        // Alternate base branch diverging from the initial commit.
+        git(&root, &["checkout", "-q", "-b", "alt"]);
+        std::fs::write(
+            root.join("src/a.ts"),
+            "export function alpha(x: number): number {\n  return x + 2;\n}\n",
+        )
+        .unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "alt change"]);
+
+        // Main advances too, then the worktree branches from main.
+        git(&root, &["checkout", "-q", "main"]);
+        std::fs::write(
+            root.join("src/a.ts"),
+            "export function alpha(x: number): number {\n  return x + 3;\n}\n",
+        )
+        .unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-q", "-m", "main change"]);
+
+        let wt = create_agent_worktree(&root, "x", "agent/x", None).unwrap();
+        let wt_path = PathBuf::from(&wt.path);
+        std::fs::write(
+            wt_path.join("src/a.ts"),
+            "export function alpha(x: number): number {\n  return x + 5;\n}\n",
+        )
+        .unwrap();
+        git(&wt_path, &["add", "-A"]);
+        git(&wt_path, &["commit", "-q", "-m", "feature change"]);
+
+        let data_dir = tmp.path().join("data");
+        let dummy_db = tmp.path().join("project.db");
+        let overview = review_overview(
+            &root,
+            &dummy_db,
+            &data_dir,
+            &wt.relative_path,
+            Some("main"),
+        )
+        .unwrap();
+        let alpha = overview
+            .symbols
+            .iter()
+            .find(|s| s.node.name == "alpha")
+            .expect("alpha changed");
+        assert_eq!(alpha.change, "modified");
+
+        let info_main = review_change_info_with_base(
+            &root,
+            &dummy_db,
+            &data_dir,
+            &wt.relative_path,
+            &alpha.node.id,
+            Some("main"),
+        )
+        .unwrap();
+        for needle in [
+            "## Old source (base)",
+            "  return x + 3;",
+            "## New source (worktree)",
+            "  return x + 5;",
+            "-  return x + 3;",
+            "+  return x + 5;",
+        ] {
+            assert!(info_main.context_text.contains(needle), "main base missing {needle:?}:\n{}", info_main.context_text);
+        }
+        assert!(!info_main.context_text.contains("x + 1"));
+        assert!(!info_main.context_text.contains("x + 2"));
+
+        let info_alt = review_change_info_with_base(
+            &root,
+            &dummy_db,
+            &data_dir,
+            &wt.relative_path,
+            &alpha.node.id,
+            Some("alt"),
+        )
+        .unwrap();
+        for needle in [
+            "## Old source (base)",
+            "  return x + 1;",
+            "## New source (worktree)",
+            "  return x + 5;",
+            "-  return x + 1;",
+            "+  return x + 5;",
+        ] {
+            assert!(info_alt.context_text.contains(needle), "alt base missing {needle:?}:\n{}", info_alt.context_text);
+        }
+        assert!(!info_alt.context_text.contains("x + 2"));
+        assert!(!info_alt.context_text.contains("x + 3"));
+        assert_ne!(info_alt.content_hash, info_main.content_hash);
+        assert_eq!(info_alt.target_id, info_main.target_id);
+
+        // Default (None) auto-detects main and matches explicit "main".
+        let info_default = review_change_info(
+            &root,
+            &dummy_db,
+            &data_dir,
+            &wt.relative_path,
+            &alpha.node.id,
+        )
+        .unwrap();
+        assert_eq!(info_default.content_hash, info_main.content_hash);
+        assert_eq!(info_default.context_text, info_main.context_text);
+
+        // Invalid base is an error.
+        assert!(review_change_info_with_base(
+            &root,
+            &dummy_db,
+            &data_dir,
+            &wt.relative_path,
+            &alpha.node.id,
+            Some("nope")
+        )
+        .is_err());
     }
 }

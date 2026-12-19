@@ -461,6 +461,37 @@ pub async fn get_review_overview(
 }
 
 #[tauri::command]
+pub async fn get_review_commits(
+    state: State<'_, AppState>,
+    worktree_path: String,
+    base_branch: Option<String>,
+) -> Result<Vec<crate::worktree::ReviewCommit>, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::get_review_commits(
+            &project.root,
+            &worktree_path,
+            base_branch.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn list_review_branches(
+    state: State<'_, AppState>,
+    worktree_path: String,
+) -> Result<Vec<String>, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::list_review_branches(&project.root, &worktree_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn explain_change(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -470,18 +501,20 @@ pub async fn explain_change(
     agent: String,
     model: Option<String>,
     language: Option<String>,
+    base_branch: Option<String>,
     force: Option<bool>,
 ) -> Result<wecode_explain::AnnotationRecord, String> {
     let project = current_project(&state)?;
     let data_dir = state.data_dir.clone();
     let app_handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let info = match crate::worktree::review_change_info(
+        let info = match crate::worktree::review_change_info_with_base(
             &project.root,
             &project.db_path,
             &data_dir,
             &worktree_path,
             &symbol_id,
+            base_branch.as_deref(),
         ) {
             Ok(info) => info,
             Err(err) => {
@@ -520,16 +553,18 @@ pub async fn get_change_annotation(
     worktree_path: String,
     symbol_id: String,
     language: Option<String>,
+    base_branch: Option<String>,
 ) -> Result<Option<wecode_explain::AnnotationRecord>, String> {
     let project = current_project(&state)?;
     let data_dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let info = crate::worktree::review_change_info(
+        let info = crate::worktree::review_change_info_with_base(
             &project.root,
             &project.db_path,
             &data_dir,
             &worktree_path,
             &symbol_id,
+            base_branch.as_deref(),
         )?;
         wecode_explain::get_change_annotation(
             &project.db_path,
@@ -806,6 +841,82 @@ pub fn get_agent_run_log(
 ) -> Result<String, String> {
     let data_dir = state.data_dir.clone();
     crate::agents::get_agent_run_log_core(&data_dir, &run_id, max_chars)
+}
+
+#[tauri::command]
+pub async fn generate_learn_module(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    topic: String,
+    existing_titles: Option<Vec<String>>,
+    agent: String,
+    model: Option<String>,
+    language: Option<String>,
+) -> Result<crate::learn::LearnModule, String> {
+    let project = current_project(&state)?;
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit: crate::learn::LearnEmit = std::sync::Arc::new(move |ev: crate::learn::LearnEvent| {
+            let _ = app_handle.emit("learn:event", &ev);
+        });
+        crate::learn::generate_learn_module_core(
+            &project.root,
+            &project.db_path,
+            &request_id,
+            &topic,
+            existing_titles.as_deref(),
+            &agent,
+            model.as_deref(),
+            language.as_deref(),
+            emit,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_learn_generation(request_id: String) {
+    wecode_explain::cancel_request(&request_id);
+}
+
+#[tauri::command]
+pub fn harness_open(
+    app: AppHandle,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    crate::harness::harness_open(app, url, x, y, width, height)
+}
+
+#[tauri::command]
+pub fn harness_set_bounds(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    crate::harness::harness_set_bounds(app, x, y, width, height)
+}
+
+#[tauri::command]
+pub fn harness_navigate(app: AppHandle, url: String) -> Result<(), String> {
+    crate::harness::harness_navigate(app, url)
+}
+
+#[tauri::command]
+pub fn harness_action(app: AppHandle, action: String) -> Result<(), String> {
+    crate::harness::harness_action(app, action)
+}
+
+#[tauri::command]
+pub fn harness_close(app: AppHandle) -> Result<(), String> {
+    crate::harness::harness_close(app)
 }
 
 #[tauri::command]
