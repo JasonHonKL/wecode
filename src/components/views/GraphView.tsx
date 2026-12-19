@@ -14,7 +14,7 @@ import {
   type NodeMouseHandler,
   type OnNodeDrag,
 } from "@xyflow/react";
-import { AlertTriangle, Code2, FileCode, LoaderCircle, RefreshCw, RotateCcw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Code2, FileCode, LoaderCircle, RefreshCw, RotateCcw } from "lucide-react";
 import {
   computeGraphLayout,
   mergeLayoutPositions,
@@ -96,9 +96,10 @@ interface GraphViewProps {
   focusId: string;
   onRefocus: (id: string) => void;
   onOpenSymbol: (id: string) => void;
+  onBackToPlanGraph?: () => void;
 }
 
-function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
+function GraphCanvas({ focusId, onRefocus, onOpenSymbol, onBackToPlanGraph }: GraphViewProps) {
   const { t, lang } = useI18n();
   const theme = useResolvedTheme();
   const { detail, loading, error, reload } = useNodeDetail(focusId);
@@ -335,6 +336,16 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
 
       <div className="graph-toolbar">
         <div className="graph-toolbar-row">
+          {onBackToPlanGraph ? (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={onBackToPlanGraph}
+              title="Back to full Agent Pre-Change Node Plan Graph"
+            >
+              <ArrowLeft size={12} /> Agent Plan Graph
+            </button>
+          ) : null}
           <span className="graph-toolbar-title">{t("Neighborhood")}</span>
           <div className="seg" role="group" aria-label={t("Expansion depth")}>
             <button

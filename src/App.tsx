@@ -8,9 +8,11 @@ import { getCachedFileNodeId } from "./lib/caches";
 import { errMsg } from "./lib/format";
 import { fetchNodeDetail, resolveFileNodeId } from "./lib/nodes";
 import { normalizeFolderPath, normalizeTree } from "./lib/tree";
+import { toggleWatchPanel, useAgentWorkspace } from "./lib/agentWorkspace";
 import { useI18n } from "./i18n";
 import type { AgentId, Citation, NodeRef } from "./types/wire";
 import type { ToastItem, ToastKind, ViewId } from "./types/ui";
+import { AgentWatchPanel } from "./components/AgentWatchPanel";
 import { BootErrorScreen, BootSplash, Landing } from "./components/Landing";
 import { IndexProgressStrip, IndexSummaryBanner } from "./components/IndexStatus";
 import { Inspector } from "./components/Inspector";
@@ -20,6 +22,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { TopBar } from "./components/TopBar";
+import { AgentPlanGraphView } from "./components/views/AgentPlanGraphView";
 import { EntriesView } from "./components/views/EntriesView";
 import { FlowView, type FlowLaunch } from "./components/views/FlowView";
 import { GraphView } from "./components/views/GraphView";
@@ -104,7 +107,9 @@ function AppRoot() {
   const mapState = useMap(mapKey);
 
   const { selection, select, close, back, forward, reset, canBack, canForward } = useSelectionHistory();
+  const agentWs = useAgentWorkspace();
   const [activeView, setActiveView] = useState<ViewId>("graph");
+  const [showStatsOverview, setShowStatsOverview] = useState(false);
   // One-shot handoff from Agents → Review (preselected worktree, keyed by nonce).
   const [reviewWorktree, setReviewWorktree] = useState<{ path: string; nonce: number } | null>(
     null,
@@ -117,7 +122,9 @@ function AppRoot() {
   const [flowLaunch, setFlowLaunch] = useState<FlowLaunch | null>(null);
   const flowLaunchSeqRef = useRef(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => typeof window !== "undefined" && window.innerWidth < 1060,
+  );
   const [inspectorCollapsed, setInspectorCollapsed] = useState<boolean>(readInspectorCollapsed);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
@@ -379,6 +386,26 @@ function AppRoot() {
     [selectNode, pushToast],
   );
 
+  const focusFileInGraph = useCallback(
+    async (filePath: string) => {
+      let id = getCachedFileNodeId(filePath) ?? null;
+      if (!id) {
+        try {
+          id = await resolveFileNodeId(filePath);
+        } catch (e) {
+          pushToast("error", `Couldn’t locate file node for graph: ${errMsg(e)}`);
+          return;
+        }
+      }
+      if (!id) {
+        pushToast("info", `No file node found for ${filePath}.`);
+        return;
+      }
+      selectNode(id, { view: "graph" });
+    },
+    [selectNode, pushToast],
+  );
+
   const citationSeqRef = useRef(0);
   const navigateCitation = useCallback(
     async (c: Citation) => {
@@ -476,6 +503,12 @@ function AppRoot() {
     },
     [selectFolder],
   );
+  const showAgentPlanGraph = useCallback(() => {
+    setShowStatsOverview(false);
+    setActiveView("graph");
+    close();
+  }, [close]);
+
   const openPalette = useCallback(() => setPaletteOpen(true), []);
 
   let mainContent: ReactNode = null;
@@ -490,6 +523,7 @@ function AppRoot() {
             focusId={selection.id}
             onRefocus={selectNodeStay}
             onOpenSymbol={openSymbol}
+            onBackToPlanGraph={showAgentPlanGraph}
           />
         );
       } else if (selection?.kind === "folder") {
@@ -499,6 +533,17 @@ function AppRoot() {
             projectName={project.name}
             onOpenMap={() => setActiveView("map")}
             onShowOverview={close}
+          />
+        );
+      } else if (!showStatsOverview) {
+        mainContent = (
+          <AgentPlanGraphView
+            key={`plan-graph:${refreshTick}`}
+            map={mapState.map}
+            mapLoading={mapState.loading}
+            onFocusNodeNeighborhood={(nodeId) => selectNode(nodeId, { view: "graph" })}
+            onOpenSymbolCode={openSymbol}
+            onShowProjectOverview={() => setShowStatsOverview(true)}
           />
         );
       } else {
@@ -519,6 +564,7 @@ function AppRoot() {
             isMac={isMac}
             anyAgent={installedAgents.length > 0}
             refreshTick={refreshTick}
+            onShowAgentPlanGraph={() => setShowStatsOverview(false)}
           />
         );
       }
@@ -707,7 +753,24 @@ function AppRoot() {
             <div className="main-area-content">{mainContent}</div>
           </main>
 
-          {!focusMode && selection && !inspectorCollapsed ? (
+          {!focusMode && agentWs.panelOpen ? (
+            <AgentWatchPanel
+              hasSelection={Boolean(selection)}
+              onSwitchToInspector={() => toggleWatchPanel(false)}
+              onShowPlanGraph={showAgentPlanGraph}
+              onOpenFile={(filePath) => {
+                void openFileNode(filePath, null);
+              }}
+              onFocusFileInGraph={(filePath) => {
+                void focusFileInGraph(filePath);
+              }}
+              onSelectFolder={(folderPath) => {
+                selectFolder(folderPath, { view: "map" });
+              }}
+            />
+          ) : null}
+
+          {!focusMode && selection && !inspectorCollapsed && !agentWs.panelOpen ? (
             <Inspector
               key={`inspector:${refreshTick}`}
               selection={selection}
@@ -734,7 +797,7 @@ function AppRoot() {
             />
           ) : null}
 
-          {!focusMode && selection && inspectorCollapsed ? (
+          {!focusMode && selection && inspectorCollapsed && !agentWs.panelOpen ? (
             <button
               type="button"
               className="inspector-rail"

@@ -541,6 +541,89 @@ const FILES: FileSpec[] = [
     ],
   },
   {
+    path: "src/features/pr/conflict/coordinator.ts",
+    language: "ts",
+    imports: ["src/core/graph.ts", "src/lib/ipc.ts"],
+    lines: [
+      'import { computeLayers, shortestPath } from "../../../core/graph";',
+      'import { callBackend } from "../../../lib/ipc";',
+      "",
+      "export interface DirtySubgraph {",
+      "  paths: string[];",
+      "  impactedSymbols: number;",
+      "}",
+      "",
+      "export async function computeDirtySubgraph(modifiedPaths: string[]): Promise<DirtySubgraph> {",
+      '  const raw = await callBackend("dirty_subgraph", JSON.stringify(modifiedPaths));',
+      '  const layers = computeLayers([["a", "b"]]);',
+      '  const chain = shortestPath([["a", "b"]], "a", "b");',
+      "  void raw;",
+      "  return { paths: modifiedPaths, impactedSymbols: layers.size + chain.length };",
+      "}",
+    ],
+    symbols: [
+      {
+        name: "DirtySubgraph",
+        kind: "interface",
+        match: "export interface DirtySubgraph",
+        span: 4,
+        exported: true,
+        signature: "export interface DirtySubgraph",
+      },
+      {
+        name: "computeDirtySubgraph",
+        kind: "function",
+        match: "export async function computeDirtySubgraph",
+        span: 7,
+        exported: true,
+        isAsync: true,
+        signature: "export async function computeDirtySubgraph(modifiedPaths: string[]): Promise<DirtySubgraph>",
+        doc: "Computes 1-hop and 2-hop impacted graph symbols when multiple agents modify overlapping paths.",
+      },
+    ],
+  },
+  {
+    path: "src/features/pr/review/checklist/pathWatcher.ts",
+    language: "ts",
+    imports: ["src/features/pr/conflict/coordinator.ts", "src/lib/search.ts"],
+    lines: [
+      'import { computeDirtySubgraph } from "../../conflict/coordinator";',
+      'import { searchSymbols } from "../../../../lib/search";',
+      "",
+      "export async function watchReviewPaths(prNumber: number, paths: string[]): Promise<number> {",
+      "  const dirty = await computeDirtySubgraph(paths);",
+      "  const hits = await searchSymbols(String(prNumber));",
+      "  return dirty.impactedSymbols + hits.length;",
+      "}",
+      "",
+      "export function scorePathRisk(dependents: number): string {",
+      '  if (dependents > 4) return "high";',
+      '  if (dependents > 1) return "medium";',
+      '  return "low";',
+      "}",
+    ],
+    symbols: [
+      {
+        name: "watchReviewPaths",
+        kind: "function",
+        match: "export async function watchReviewPaths",
+        span: 5,
+        exported: true,
+        isAsync: true,
+        signature: "export async function watchReviewPaths(prNumber: number, paths: string[]): Promise<number>",
+        doc: "Tracks reviewed file paths and computes symbol blast radius during PR review.",
+      },
+      {
+        name: "scorePathRisk",
+        kind: "function",
+        match: "export function scorePathRisk",
+        span: 5,
+        exported: true,
+        signature: "export function scorePathRisk(dependents: number): string",
+      },
+    ],
+  },
+  {
     // Nested single-child folder chain (features → checkout → billing) exercises the
     // sidebar's compact directory rows.
     path: "src/features/checkout/billing/invoice.ts",
@@ -638,6 +721,11 @@ const CALL_EDGES: Array<[string, string, EdgeKind, number?]> = [
   ["GraphView", "focusNode", "calls"],
   ["refocusSelection", "selectNode", "calls"],
   ["refocusSelection", "goBack", "calls"],
+  ["computeDirtySubgraph", "callBackend", "calls"],
+  ["computeDirtySubgraph", "computeLayers", "calls"],
+  ["computeDirtySubgraph", "shortestPath", "calls"],
+  ["watchReviewPaths", "computeDirtySubgraph", "calls"],
+  ["watchReviewPaths", "searchSymbols", "calls"],
   ["runGraphTests", "AgentRunner", "instantiates"],
   ["runGraphTests", "AgentRunner.runExplain", "calls"],
   ["runGraphTests", "detectAgents", "calls"],
@@ -2008,6 +2096,42 @@ export function installMockBackend(): void {
       base: "main",
       files: null,
     },
+    {
+      relativePath: ".worktrees/graph-cache",
+      branch: "agent/graph-cache",
+      head: "8a12c3d",
+      dirtyFiles: 4,
+      base: "main",
+      files: [
+        { path: "src/core/graph.ts", status: "modified", additions: 48, deletions: 14 },
+        { path: "src/core/index.ts", status: "modified", additions: 22, deletions: 6 },
+        { path: "tests/graph.test.ts", status: "modified", additions: 31, deletions: 4 },
+      ],
+    },
+    {
+      relativePath: ".worktrees/cli-stream",
+      branch: "agent/cli-stream",
+      head: "9b44e1a",
+      dirtyFiles: 3,
+      base: "main",
+      files: [
+        { path: "src/core/agents/runner.ts", status: "modified", additions: 35, deletions: 8 },
+        { path: "src/core/agents/adapters.ts", status: "modified", additions: 18, deletions: 5 },
+        { path: "src/lib/ipc.ts", status: "modified", additions: 12, deletions: 2 },
+      ],
+    },
+    {
+      relativePath: ".worktrees/ui-overlay",
+      branch: "agent/ui-overlay",
+      head: "c730f2b",
+      dirtyFiles: 4,
+      base: "main",
+      files: [
+        { path: "src/ui/GraphView.tsx", status: "modified", additions: 28, deletions: 6 },
+        { path: "src/ui/Inspector.tsx", status: "modified", additions: 15, deletions: 4 },
+        { path: "src/features/checkout/billing/invoice.ts", status: "modified", additions: 10, deletions: 2 },
+      ],
+    },
   ];
 
   const createdWorktrees: WorktreeInfo[] = [];
@@ -2049,6 +2173,12 @@ export function installMockBackend(): void {
       });
     }
     return [main, ...linked, ...extra];
+  };
+
+  /** Accepts either an absolute worktree path or its project-relative ".worktrees/<slug>" form. */
+  const findWorktree = (worktreePath: string): WorktreeInfo | undefined => {
+    const infos = worktreeInfoList();
+    return infos.find((w) => w.path === worktreePath) ?? infos.find((w) => w.relativePath === worktreePath);
   };
 
   const agentRunSpecFor = (info: WorktreeInfo): MockWorktreeSpec | undefined => {
@@ -2889,7 +3019,7 @@ export function useCamera(initial: CameraState): CameraState {
     const agent = (String(args.agent ?? "claude") as AgentId) ?? "claude";
     const languageArg = typeof args.language === "string" ? args.language : "";
     const force = Boolean(args.force);
-    const info = worktreeInfoList().find((w) => w.path === worktreePath);
+    const info = findWorktree(worktreePath);
     if (!info) {
       emitExplain({ requestId, type: "error", message: `Worktree not found: ${worktreePath}` });
       throw new Error(`Worktree not found: ${worktreePath}`);
@@ -3405,7 +3535,7 @@ export function useCamera(initial: CameraState): CameraState {
     const agent = (String(args.agent ?? "claude") as AgentId) ?? "claude";
     const languageArg = typeof args.language === "string" ? args.language : "";
     const force = Boolean(args.force);
-    const info = worktreeInfoList().find((w) => w.path === worktreePath);
+    const info = findWorktree(worktreePath);
     if (!info) {
       emitExplain({ requestId, type: "error", message: `Worktree not found: ${worktreePath}` });
       throw new Error(`Worktree not found: ${worktreePath}`);
@@ -3682,7 +3812,7 @@ export function useCamera(initial: CameraState): CameraState {
           if (!rec) return null;
           let fresh = rec.fresh;
           try {
-            const info = worktreeInfoList().find((w) => w.path === worktreePath);
+            const info = findWorktree(worktreePath);
             if (!info) {
               fresh = false;
             } else {
@@ -3706,7 +3836,7 @@ export function useCamera(initial: CameraState): CameraState {
           if (!rec) return null;
           let fresh = rec.fresh;
           try {
-            const info = worktreeInfoList().find((w) => w.path === worktreePath);
+            const info = findWorktree(worktreePath);
             if (!info) {
               fresh = false;
             } else {
@@ -3768,8 +3898,7 @@ export function useCamera(initial: CameraState): CameraState {
         }
         case "get_review_diff": {
           const worktreePath = String(args.worktreePath ?? "");
-          const infos = worktreeInfoList();
-          const info = infos.find((w) => w.path === worktreePath);
+          const info = findWorktree(worktreePath);
           if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
           if (info.isMain) {
             throw new Error("Cannot compare the main worktree — pick a linked worktree under .worktrees/<name>.");
@@ -3791,7 +3920,7 @@ export function useCamera(initial: CameraState): CameraState {
         }
         case "get_worktree_diff": {
           const worktreePath = String(args.worktreePath ?? "");
-          const info = worktreeInfoList().find((w) => w.path === worktreePath);
+          const info = findWorktree(worktreePath);
           if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
           if (info.isMain) return [] as WorktreeChangedFile[];
           const spec = worktreeSpecFor(info);
@@ -3815,7 +3944,7 @@ export function useCamera(initial: CameraState): CameraState {
         }
         case "run_review_checks": {
           const worktreePath = String(args.worktreePath ?? "");
-          const info = worktreeInfoList().find((w) => w.path === worktreePath);
+          const info = findWorktree(worktreePath);
           if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
           await sleep(320);
           return validationFor(info, args.baseBranch, "deterministic");
@@ -3824,7 +3953,7 @@ export function useCamera(initial: CameraState): CameraState {
           const requestId = String(args.requestId ?? "");
           const worktreePath = String(args.worktreePath ?? "");
           const agent = String(args.agent ?? "claude") as AgentId;
-          const info = worktreeInfoList().find((w) => w.path === worktreePath);
+          const info = findWorktree(worktreePath);
           if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
           const agentInfo = agents.find((a) => a.id === agent);
           if (!agentInfo || !agentInfo.installed) throw new Error(`${agent} is not installed`);
@@ -3843,7 +3972,7 @@ export function useCamera(initial: CameraState): CameraState {
         }
         case "get_review_overview": {
           const worktreePath = String(args.worktreePath ?? "");
-          const info = worktreeInfoList().find((w) => w.path === worktreePath);
+          const info = findWorktree(worktreePath);
           if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
           // Simulate the worktree indexing pass so the calm loading state is exercised.
           await sleep(450);
@@ -3852,7 +3981,7 @@ export function useCamera(initial: CameraState): CameraState {
         case "get_review_file": {
           const worktreePath = String(args.worktreePath ?? "");
           const filePath = normalizeWorktreePath(String(args.filePath ?? ""));
-          const info = worktreeInfoList().find((w) => w.path === worktreePath);
+          const info = findWorktree(worktreePath);
           if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
           if (info.isMain) {
             throw new Error("Cannot read a worktree file from the main worktree in review mode.");
@@ -3884,7 +4013,7 @@ export function useCamera(initial: CameraState): CameraState {
           const wantPush = Boolean(args.push);
           const wantPr = Boolean(args.createPr) && wantPush;
           const prTitle = typeof args.prTitle === "string" ? args.prTitle.trim() : "";
-          const info = worktreeInfoList().find((w) => w.path === worktreePath);
+          const info = findWorktree(worktreePath);
           if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
           if (info.isMain) {
             throw new Error("Create PR works on linked worktrees under .worktrees/<name>.");
@@ -3901,7 +4030,7 @@ export function useCamera(initial: CameraState): CameraState {
               spec.dirtyFiles = 0;
               spec.head = commitHash as string;
             }
-            const created = createdWorktrees.find((w) => w.path === worktreePath);
+            const created = createdWorktrees.find((w) => w.path === worktreePath || w.relativePath === worktreePath);
             if (created) created.dirtyFiles = 0;
           }
           const pushed = wantPush;
