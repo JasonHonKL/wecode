@@ -1,6 +1,7 @@
 // Kind / edge presentation metadata. Colors mirror the CSS variables in src/styles/theme.css.
 
 import type { EdgeKind, NodeKind } from "../types/wire";
+import { t } from "../i18n";
 
 export type KindTone = "file" | "type" | "callable" | "data";
 
@@ -54,7 +55,20 @@ export function edgeColor(kind: EdgeKind | string | null | undefined): string {
   return (kind && EDGE_COLORS[kind]) || "var(--edge-references)";
 }
 
+const EDGE_LABELS: Record<string, string> = {
+  calls: "calls",
+  imports: "imports",
+  exports: "exports",
+  extends: "extends",
+  implements: "implements",
+  references: "references",
+  instantiates: "instantiates",
+  contains: "contains",
+};
+
 export function edgeLabel(kind: EdgeKind | string): string {
+  const label = EDGE_LABELS[kind];
+  if (label) return t(label);
   return String(kind).replace(/_/g, " ");
 }
 

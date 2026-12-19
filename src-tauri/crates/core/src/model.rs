@@ -309,6 +309,40 @@ pub struct EntryPointsPayload {
     pub hubs: Vec<EntryHub>,
 }
 
+/// One line of a condensed source diff (`DiffLine` in wire.ts).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLine {
+    /// `"ctx"` | `"add"` | `"del"`.
+    pub kind: String,
+    pub text: String,
+    pub old_line: Option<u32>,
+    pub new_line: Option<u32>,
+}
+
+/// One changed symbol between a base and head graph (`SymbolChange` in wire.ts).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SymbolChange {
+    /// Head version when it exists, otherwise the deleted base version.
+    pub node: NodeRef,
+    /// `"added"` | `"modified"` | `"deleted"`.
+    pub change: String,
+    pub additions: u32,
+    pub deletions: u32,
+    /// Condensed diff of the symbol's source (context lines within 1 line of a change).
+    pub diff: Vec<DiffLine>,
+}
+
+/// Graph-level diff between a base index and a worktree index (`ReviewGraphPayload` in wire.ts).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewGraphPayload {
+    pub symbols: Vec<SymbolChange>,
+    pub neighbors: Vec<NodeRef>,
+    pub edges: Vec<EdgeInfo>,
+}
+
 /// One upstream entry and the shortest call-flow path from it to the target
 /// symbol (`EntryPath` in wire.ts). `root_kind` is `"test"`, `"top-level"` or
 /// `"root"`.

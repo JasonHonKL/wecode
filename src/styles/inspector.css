@@ -1191,6 +1191,22 @@ button.citation-chip:hover {
   opacity: 0.5;
 }
 
+.thread-chip--pinned {
+  border-color: var(--accent-line);
+  color: var(--ink-2);
+}
+
+.thread-chip--pinned svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.thread-chip--pinned.is-active {
+  border-color: var(--accent-line);
+  background: var(--press);
+  color: var(--ink);
+}
+
 .thread-actions {
   display: flex;
   justify-content: flex-end;
@@ -1205,6 +1221,128 @@ button.citation-chip:hover {
   gap: 3px 6px;
   font-size: var(--ui-size-xs);
   color: var(--muted);
+}
+
+/* ---------- Ask: continuing a chat while viewing another target ---------- */
+
+.ask-context-bar {
+  margin-top: 10px;
+  padding: 9px 10px 8px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--accent-wash);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: fadeIn 160ms var(--ease);
+}
+
+.ask-context-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.ask-context-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  min-width: 0;
+  font-size: var(--ui-size-xs);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.ask-context-item {
+  min-width: 0;
+}
+
+.ask-context-sep {
+  color: var(--ghost);
+}
+
+.ask-context-name {
+  display: inline-block;
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-family: var(--font-mono);
+  font-size: var(--code-size-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ask-context-inline {
+  font-family: var(--font-mono);
+  font-size: var(--code-size-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.ask-new-chat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--accent-line);
+  border-radius: 12px;
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: var(--ui-size-xs);
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    border-color var(--speed) var(--ease),
+    background var(--speed) var(--ease),
+    color var(--speed) var(--ease),
+    opacity var(--speed) var(--ease);
+}
+
+.ask-new-chat svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.ask-new-chat:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-hover);
+}
+
+.ask-new-chat:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ask-new-chat-label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ask-new-chat .ask-context-name {
+  max-width: 12ch;
+  color: inherit;
+}
+
+.ask-context-hint {
+  font-size: var(--ui-size-xs);
+  line-height: 1.45;
+  color: var(--faint);
+  overflow-wrap: anywhere;
 }
 
 .ask-messages {
@@ -1253,6 +1391,13 @@ button.citation-chip:hover {
   font-weight: 600;
   font-family: var(--font-mono);
   font-size: var(--code-size-sm);
+}
+
+.ask-empty p.ask-empty-tip {
+  margin-top: 6px;
+  font-size: var(--ui-size-xs);
+  line-height: 1.5;
+  color: var(--faint);
 }
 
 .msg {

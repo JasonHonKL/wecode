@@ -783,6 +783,33 @@
   animation: riseIn 200ms var(--ease);
 }
 
+/* Result state in "From the start": compact top row instead of the big intro. */
+.flow-inner--result {
+  padding-top: 16px;
+  padding-bottom: 28px;
+}
+
+.flow-compact-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.flow-compact-head .eyebrow {
+  flex-shrink: 0;
+}
+
+.flow-compact-head .flow-mode-seg {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.flow-inner--result .flow-start-run {
+  margin-top: 12px;
+}
+
 /* ---------- start picker ---------- */
 
 .flow-start {
@@ -1109,28 +1136,28 @@
 
 .flow-run-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 18px;
-  padding: 14px 16px 12px;
+  gap: 8px 14px;
+  padding: 10px 14px;
 }
 
 .flow-run-head-main {
   min-width: 0;
-  flex: 1 1 260px;
+  flex: 1 1 240px;
 }
 
 .flow-run-crumb-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 10px;
-  min-height: 22px;
+  gap: 4px 8px;
+  min-height: 20px;
 }
 
 .flow-run-eyebrow {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1142,13 +1169,13 @@
   align-items: center;
   gap: 4px;
   max-width: 100%;
-  height: 22px;
-  padding: 0 9px;
+  height: 20px;
+  padding: 0 8px;
   border: 1px solid var(--hairline);
-  border-radius: 11px;
+  border-radius: 10px;
   background: var(--press);
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: 10.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1166,7 +1193,7 @@
 .flow-crumb-back strong {
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   color: var(--ink);
   overflow: hidden;
@@ -1179,12 +1206,21 @@
   color: var(--ink);
 }
 
+.flow-run-title-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  margin-top: 2px;
+  min-width: 0;
+}
+
 .flow-run-title {
-  margin-top: 3px;
+  margin: 0;
   font-family: var(--font-serif);
   font-weight: 500;
-  font-size: 20px;
-  line-height: 1.25;
+  font-size: 15px;
+  line-height: 1.3;
   letter-spacing: -0.005em;
   color: var(--ink);
   overflow-wrap: anywhere;
@@ -1192,18 +1228,17 @@
 
 .flow-run-title-name {
   font-family: var(--font-mono);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 
 .flow-run-meta {
-  margin-top: 6px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 6px;
+  gap: 3px 5px;
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--faint);
@@ -1211,8 +1246,7 @@
 }
 
 .flow-run-stats {
-  margin-top: 6px;
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1221,8 +1255,14 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 10px;
-  flex-shrink: 0;
+  gap: 6px 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.flow-run-controls .btn {
+  max-width: 100%;
 }
 
 .flow-depth {
@@ -1248,41 +1288,194 @@
   font-size: 11px;
 }
 
-.flow-howto {
+/* ---------- path bar (one calm row above the canvas) ---------- */
+
+.flow-path-bar {
   display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  padding: 8px 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  padding: 6px 14px;
   border-top: 1px solid var(--hairline-soft);
-  border-bottom: 1px solid var(--hairline-soft);
-  background: var(--paper-inset);
-  font-size: 11.5px;
-  line-height: 1.5;
+  background: var(--paper-2);
+}
+
+.flow-path-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.flow-path-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
   color: var(--muted);
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease),
+    color var(--speed) var(--ease);
 }
 
-.flow-howto svg {
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--faint);
+.flow-path-step:hover {
+  background: var(--paper-3);
+  border-color: var(--hairline);
+  color: var(--ink);
 }
 
-.flow-trunc-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--hairline-soft);
-  background: var(--amber-dim);
-  font-size: 11.5px;
-  line-height: 1.5;
+.flow-path-step:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+
+.flow-path-count,
+.flow-path-all-label {
+  font-size: 11px;
+  font-weight: 550;
   color: var(--ink-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-.flow-trunc-note svg {
+.flow-path-count {
+  padding: 0 3px;
+}
+
+.flow-path-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 0;
+  flex: 1 1 180px;
+  min-width: 0;
+  max-height: 44px;
+  overflow: hidden;
+}
+
+.flow-path-crumb {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.flow-path-sep {
   flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--amber);
+  padding: 0 2px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+  opacity: 0.75;
+}
+
+.flow-path-chip {
+  display: inline-block;
+  max-width: 168px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.flow-path-chip:hover {
+  background: var(--paper-3);
+  border-color: var(--hairline);
+  color: var(--ink);
+}
+
+.flow-path-chip:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+
+.flow-path-chip.is-current {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.flow-path-full {
+  flex-shrink: 0;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--press);
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.flow-path-full:hover {
+  background: var(--paper-4);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.flow-path-full:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+
+.flow-path-more {
+  flex-shrink: 0;
+  margin-left: 6px;
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.flow-focus-seg {
+  margin-left: auto;
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.flow-focus-seg .seg-btn {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+/* ---------- canvas frame + quiet hint line ---------- */
+
+.flow-canvas-wrap {
+  padding: 10px 14px 0;
+}
+
+.flow-canvas-hint {
+  margin: 0;
+  padding: 7px 16px 10px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
 }
 
 /* ---------- leaf flow (root calls nothing else) ---------- */
@@ -1355,48 +1548,135 @@
 .flow-graph-skel-col {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
   flex-shrink: 0;
 }
 
 .flow-graph-skel-card {
   flex: 0 0 auto;
-  width: 204px;
-  height: 76px;
-  padding: 12px;
+  width: 188px;
+  height: 60px;
+  padding: 9px 10px;
 }
 
 .flow-graph-skel-card .skel-line {
   height: 9px;
-  margin: 0 0 6px;
+  margin: 0 0 7px;
 }
 
 .flow-graph-skel-card .skel-line:last-child {
   margin-bottom: 0;
 }
 
-/* ---------- graph viewport + canvas ---------- */
+/* ---------- graph viewport (pan / zoom camera) ---------- */
 
 .flow-graph-viewport {
   position: relative;
-  overflow: auto;
-  max-height: min(68vh, 680px);
-  min-height: 180px;
-  background: var(--paper-inset);
+  width: 100%;
+  height: clamp(380px, calc(100vh - 400px), 640px);
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background-color: var(--paper-inset);
+  background-image: radial-gradient(circle, var(--graph-dot) 1px, transparent 1.35px);
+  background-repeat: repeat;
+  box-shadow: inset 0 1px 3px var(--shade-soft);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   overscroll-behavior: contain;
+  outline: none;
 }
 
 .flow-graph-viewport:focus-visible {
   outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.flow-graph-viewport.is-dragging {
+  cursor: grabbing;
+}
+
+.flow-graph-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.flow-graph-stage[data-animating="true"] {
+  transition: transform 220ms var(--ease);
+}
+
+.flow-vp-controls {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: blur(8px);
+  cursor: default;
+  user-select: none;
+}
+
+.flow-vp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+  transition:
+    background var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.flow-vp-btn:hover:not(:disabled) {
+  background: var(--paper-4);
+  color: var(--ink);
+}
+
+.flow-vp-btn:focus-visible {
+  outline: 2px solid var(--accent-line);
   outline-offset: -2px;
+}
+
+.flow-vp-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.flow-vp-zoom {
+  min-width: 40px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-vp-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--hairline);
 }
 
 .flow-graph {
   position: relative;
-  min-width: 100%;
-  background-image: radial-gradient(var(--hairline) 1px, transparent 1px);
-  background-size: 18px 18px;
-  background-position: 0 0;
 }
 
 .flow-graph-edges {
@@ -1406,6 +1686,18 @@
   z-index: 1;
   pointer-events: none;
   overflow: visible;
+}
+
+.flow-gedge {
+  transition: opacity var(--speed) var(--ease);
+}
+
+.flow-gedge.is-active {
+  opacity: 1;
+}
+
+.flow-gedge.is-dim {
+  opacity: 0.14;
 }
 
 .flow-graph-labels {
@@ -1418,18 +1710,21 @@
 .flow-graph-edge-label {
   position: absolute;
   transform: translate(-50%, -50%);
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 5px;
+  gap: 2px;
+  max-width: 60px;
+  padding: 1px 3px;
   border: 1px solid var(--hairline);
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--paper-2);
   font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 1.3;
+  font-size: 8px;
+  line-height: 1.35;
   color: var(--ink-3);
   white-space: nowrap;
+  overflow: hidden;
 }
 
 .flow-graph-edge-label.is-back {
@@ -1440,6 +1735,15 @@
 
 .flow-graph-edge-label .edge-dot {
   flex-shrink: 0;
+  width: 4px;
+  height: 4px;
+}
+
+.flow-graph-edge-label-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- graph cards ---------- */
@@ -1454,7 +1758,8 @@
   transition:
     border-color var(--speed) var(--ease),
     background var(--speed) var(--ease),
-    box-shadow var(--speed) var(--ease);
+    box-shadow var(--speed) var(--ease),
+    opacity var(--speed) var(--ease);
 }
 
 .flow-gnode:hover {
@@ -1462,11 +1767,28 @@
   background: var(--paper-3);
 }
 
+/* Cards on the focused path: full strength with a slightly firmer edge. */
+.flow-gnode.is-path {
+  border-color: var(--hairline-strong);
+}
+
+.flow-gnode.is-path:hover {
+  border-color: var(--ink-3);
+}
+
+/* Cards off the focused path recede; they come back on hover / keyboard focus. */
+.flow-gnode.is-dim {
+  opacity: 0.3;
+}
+
+.flow-gnode.is-dim:hover,
+.flow-gnode.is-dim:focus-within {
+  opacity: 0.78;
+}
+
 .flow-gnode.is-start {
   border-color: var(--accent-line);
-  box-shadow:
-    inset 3px 0 0 var(--accent),
-    0 0 0 1px var(--accent-dim);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .flow-gnode.is-start:hover {
@@ -1482,24 +1804,26 @@
 .flow-gnode.is-start.is-selected {
   box-shadow:
     inset 3px 0 0 var(--accent),
-    0 0 0 1px var(--accent);
+    0 0 0 1px var(--accent-line);
 }
 
 .flow-gnode-main {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   align-items: stretch;
   gap: 3px;
   width: 100%;
   height: 100%;
   min-width: 0;
-  padding: 10px 10px 10px 12px;
+  padding: 8px 10px 8px 11px;
   border: none;
   border-radius: inherit;
   background: transparent;
   text-align: left;
   color: inherit;
   overflow: hidden;
+  cursor: pointer;
 }
 
 .flow-gnode-main:focus-visible {
@@ -1510,21 +1834,21 @@
 .flow-gnode-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  height: 22px;
-  padding-right: 20px;
+  height: 20px;
+  padding-right: 24px;
 }
 
 .flow-gnode.is-start .flow-gnode-row {
-  padding-right: 40px;
+  padding-right: 42px;
 }
 
 .flow-gnode-name {
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
   color: var(--ink);
@@ -1536,10 +1860,10 @@
 .flow-gnode-meta {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
-  height: 13px;
-  line-height: 13px;
+  height: 14px;
+  line-height: 14px;
   white-space: nowrap;
   overflow: hidden;
 }
@@ -1551,21 +1875,18 @@
   color: var(--muted);
 }
 
-.flow-gnode-sig {
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
+.flow-gnode-dot {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 14px;
   color: var(--faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .flow-gnode-loc {
   min-width: 0;
-  height: 13px;
   font-family: var(--font-mono);
   font-size: 9.5px;
-  line-height: 13px;
+  line-height: 14px;
   color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
@@ -1574,26 +1895,26 @@
 
 .flow-gnode-start-pill {
   position: absolute;
-  top: 10px;
+  top: 9px;
   right: 8px;
   z-index: 1;
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 7px;
+  height: 17px;
+  padding: 0 6px;
   border-radius: 9px;
   border: 1px solid var(--accent-line);
   background: var(--accent-dim);
   color: var(--accent);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 650;
   letter-spacing: 0.02em;
 }
 
 .flow-gnode-startbtn {
   position: absolute;
-  top: 8px;
-  right: 7px;
+  top: 7px;
+  right: 6px;
   z-index: 1;
   display: inline-flex;
   align-items: center;
@@ -1605,7 +1926,8 @@
   border-radius: 4px;
   background: transparent;
   color: var(--faint);
-  opacity: 0.7;
+  opacity: 0;
+  pointer-events: none;
   transition:
     opacity var(--speed) var(--ease),
     background var(--speed) var(--ease),
@@ -1616,6 +1938,7 @@
 .flow-gnode:hover .flow-gnode-startbtn,
 .flow-gnode:focus-within .flow-gnode-startbtn {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .flow-gnode-startbtn:hover {
@@ -1628,7 +1951,16 @@
   outline: 2px solid var(--accent-line);
   outline-offset: 1px;
   opacity: 1;
+  pointer-events: auto;
   color: var(--accent);
+}
+
+/* Touch devices have no hover: keep the reroot action reachable. */
+@media (hover: none) {
+  .flow-gnode-startbtn {
+    opacity: 0.7;
+    pointer-events: auto;
+  }
 }
 
 @media (max-width: 720px) {
@@ -1639,12 +1971,19 @@
     padding: 14px;
   }
   .flow-run-head {
-    padding: 12px;
+    padding: 10px 12px;
   }
-  .flow-howto,
-  .flow-trunc-note {
-    padding-left: 12px;
-    padding-right: 12px;
+  .flow-path-bar {
+    padding: 6px 10px;
+  }
+  .flow-canvas-wrap {
+    padding: 8px 10px 0;
+  }
+  .flow-graph-viewport {
+    height: clamp(340px, calc(100vh - 380px), 560px);
+  }
+  .flow-canvas-hint {
+    padding: 6px 12px 10px;
   }
   .flow-leaf {
     padding: 16px 12px;
@@ -1652,5 +1991,72 @@
   .flow-run-controls {
     width: 100%;
     justify-content: space-between;
+  }
+}
+
+/* ==========================================================================
+   Flow view — narrow main area with the inspector open
+   At narrower windows the file sidebar yields to the canvas whenever Flow is
+   showing alongside the inspector (or the window is tablet-sized), and the
+   inspector slims down, so an active path stays legible instead of collapsing
+   to a tiny strip.
+   ========================================================================== */
+
+@media (max-width: 1439px) {
+  .workspace-body:has(.flow-view):has(.inspector) .sidebar {
+    display: none;
+  }
+  /* Width is set inline by the resizable panel; slim it down while Flow is open. */
+  .workspace-body:has(.flow-view):has(.inspector) .inspector {
+    width: clamp(224px, 29vw, 320px) !important;
+  }
+}
+
+@media (max-width: 1140px) {
+  .workspace-body:has(.flow-view) .flow-inner {
+    padding: 16px 10px 24px;
+  }
+  .flow-compact-head .flow-mode-seg .seg-btn {
+    height: 24px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  .flow-result--start .flow-run-head {
+    padding: 8px 10px;
+  }
+  .flow-result--start .flow-path-bar {
+    padding: 6px 10px;
+  }
+  .flow-result--start .flow-canvas-wrap {
+    padding: 8px 8px 0;
+  }
+  .flow-result--start .flow-canvas-hint {
+    padding: 6px 10px 10px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .workspace-body:has(.flow-view) .sidebar {
+    display: none;
+  }
+  /* Too narrow for three columns in Flow: the inspector docks below the canvas. */
+  .workspace-body:has(.flow-view):has(.inspector) {
+    flex-direction: column;
+  }
+  .workspace-body:has(.flow-view):has(.inspector) .main-area {
+    flex: 1 1 0;
+  }
+  .workspace-body:has(.flow-view):has(.inspector) .inspector {
+    width: 100% !important;
+    height: min(32%, 300px);
+    flex: 0 0 auto;
+    border-left: none;
+    border-top: 1px solid var(--rule-soft);
+  }
+  .workspace-body:has(.flow-view):has(.inspector) .flow-graph-viewport {
+    height: clamp(220px, 30vh, 360px);
+  }
+  .workspace-body:has(.flow-view):has(.inspector) .flow-inner--result {
+    padding-bottom: 16px;
   }
 }

@@ -30,6 +30,25 @@ const MAX_EXTRACTED_CITATIONS: usize = 30;
 // Prompt
 // ---------------------------------------------------------------------------
 
+/// Normalize a requested output language: Chinese variants map to `"zh"`, everything else
+/// (including `None`) maps to `"en"`.
+pub fn normalize_language(language: Option<&str>) -> &'static str {
+    match language
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("zh") | Some("zh-cn") | Some("zh-hans") | Some("chinese") => "zh",
+        _ => "en",
+    }
+}
+
+/// Instruction appended to brief prompts when the requested output language is Chinese.
+pub const ZH_BRIEF_INSTRUCTION: &str = "## Output language (Simplified Chinese)\n\
+Write every human-readable string value (purpose, inputs[].meaning, outputs, sideEffects, \
+steps, caveats, citation labels) in Simplified Chinese (简体中文). Keep every JSON key, the \
+exact JSON schema and enum values (such as confidence: \"high\" | \"medium\" | \"low\") in \
+English as specified, and keep code identifiers, file paths and signatures verbatim.";
+
 /// Prompt asking the agent for a single JSON Brief describing the target, with graph context.
 pub fn build_brief_prompt(root: &Path, target_summary: &str, graph_context: &str) -> String {
     format!(
@@ -72,6 +91,194 @@ Reply with ONLY a single JSON object — no markdown fences, no commentary befor
         target_summary = target_summary.trim(),
         graph_context = graph_context.trim(),
     )
+}
+
+/// Like [`build_brief_prompt`], with an optional output language: `"zh"` (and its variants)
+/// appends a Simplified Chinese instruction before the strict output format; `"en"` / `None`
+/// returns the exact same prompt as [`build_brief_prompt`].
+pub fn build_brief_prompt_localized(
+    root: &Path,
+    target_summary: &str,
+    graph_context: &str,
+    language: Option<&str>,
+) -> String {
+    let base = build_brief_prompt(root, target_summary, graph_context);
+    if normalize_language(language) != "zh" {
+        return base;
+    }
+    let section = format!("{ZH_BRIEF_INSTRUCTION}\n\n");
+    match base.find("## Output format (strict)") {
+        Some(idx) => {
+            let mut out = String::with_capacity(base.len() + section.len());
+            out.push_str(&base[..idx]);
+            out.push_str(&section);
+            out.push_str(&base[idx..]);
+            out
+        }
+        None => format!("{base}\n{section}"),
+    }
+}
+
+/// Prompt asking the agent for a single JSON Brief explaining a code change (branch review).
+pub fn build_change_prompt_localized(
+    root: &Path,
+    context_text: &str,
+    language: Option<&str>,
+) -> String {
+    let base = format!(
+        r#"You are explaining a code change to a human software engineer reviewing a branch, so they can understand what changed and why it matters quickly and accurately.
+
+Project root: {root}
+You may read any files under this project root to verify details. Do not modify, create or delete anything.
+
+Explain this code change for a human reviewer.
+
+## What to explain
+- purpose: what changed and why it matters (2-4 sentences).
+- inputs: REQUIRED — list the semantic meaning of every parameter, configuration value or data coming into the changed symbol: name, meaning (what it represents, units, invariants, allowed values) and source (e.g. "param: string", "config field", "from caller X"). If the function takes no parameters, explain what it reads instead; use an empty array only if there is truly no input.
+- outputs: REQUIRED — what the symbol returns, produces, mutates or provides to callers, including return shape, thrown errors or emitted events when relevant. Do not leave blank unless there is truly no output.
+- sideEffects: affected callers or behaviour changes (optional); use [] if none.
+- steps: the key changes in execution/implementation order, concise.
+- caveats: risks, behaviour changes, things to test; use [] if none.
+- citations: exact code locations (file + line ranges from the diff context) that support the explanation. Paths must be relative to the project root; line numbers are 1-based and inclusive. If you know the graph node id of a cited symbol, include it as "nodeId" (otherwise omit it).
+- confidence: "high" if you verified everything in the source, "medium" for mostly grounded, "low" for guesses.
+
+## Output format (strict)
+Reply with ONLY a single JSON object — no markdown fences, no commentary before or after — with exactly this shape:
+{{
+  "purpose": string,
+  "inputs": [{{"name": string, "meaning": string, "source": string}}],
+  "outputs": string,
+  "sideEffects": [string],
+  "steps": [string],
+  "caveats": [string],
+  "citations": [{{"file": string, "startLine": number, "endLine": number, "label": string}}],
+  "confidence": "high" | "medium" | "low"
+}}
+
+## Change context
+{context_text}
+"#,
+        root = root.display(),
+        context_text = context_text.trim(),
+    );
+    if normalize_language(language) != "zh" {
+        return base;
+    }
+    let section = format!("{ZH_BRIEF_INSTRUCTION}\n\n");
+    match base.find("## Output format (strict)") {
+        Some(idx) => {
+            let mut out = String::with_capacity(base.len() + section.len());
+            out.push_str(&base[..idx]);
+            out.push_str(&section);
+            out.push_str(&base[idx..]);
+            out
+        }
+        None => format!("{base}\n{section}"),
+    }
+}
+
+/// Prompt asking the agent for a single JSON Brief explaining a whole PR / change set.
+pub fn build_change_set_prompt_localized(
+    root: &Path,
+    context_text: &str,
+    language: Option<&str>,
+) -> String {
+    let base = format!(
+        r#"You are explaining a pull request / change set to a human software engineer reviewing it, so they can understand the overall purpose and main changes quickly and accurately.
+
+Project root: {root}
+You may read any files under this project root to verify details. Do not modify, create or delete anything.
+
+Explain this pull request / change set for a human reviewer.
+
+## What to explain
+- purpose: the overall purpose — what this PR does and why (2-4 plain sentences at a level a reviewer can hold in their head).
+- inputs: high-level inputs if useful; otherwise [].
+- outputs: high-level outputs or outcomes if useful; otherwise blank.
+- sideEffects: user-visible or behavioural impact (optional); use [] if none.
+- steps: the main changes in logical order, grouped by area, not every tiny symbol.
+- caveats: risks, things to double-check, suggested testing; use [] if none.
+- citations: key files + line ranges from the diff context that support the explanation. Cite files relative to the worktree root (the project root above); line numbers are 1-based and inclusive. If you know the graph node id of a cited symbol, include it as "nodeId" (otherwise omit it).
+- confidence: "high" if you verified everything in the source, "medium" for mostly grounded, "low" for guesses.
+
+## Output format (strict)
+Reply with ONLY a single JSON object — no markdown fences, no commentary before or after — with exactly this shape:
+{{
+  "purpose": string,
+  "inputs": [{{"name": string, "meaning": string, "source": string}}],
+  "outputs": string,
+  "sideEffects": [string],
+  "steps": [string],
+  "caveats": [string],
+  "citations": [{{"file": string, "startLine": number, "endLine": number, "label": string}}],
+  "confidence": "high" | "medium" | "low"
+}}
+
+## Change set context
+{context_text}
+"#,
+        root = root.display(),
+        context_text = context_text.trim(),
+    );
+    if normalize_language(language) != "zh" {
+        return base;
+    }
+    let section = format!("{ZH_BRIEF_INSTRUCTION}\n\n");
+    match base.find("## Output format (strict)") {
+        Some(idx) => {
+            let mut out = String::with_capacity(base.len() + section.len());
+            out.push_str(&base[..idx]);
+            out.push_str(&section);
+            out.push_str(&base[idx..]);
+            out
+        }
+        None => format!("{base}\n{section}"),
+    }
+}
+
+/// Language instruction appended to agent rule-check prompts for Chinese output.
+pub const ZH_RULE_INSTRUCTION: &str = "## Output language (Simplified Chinese)\n\
+Write every `reason` value in Simplified Chinese (简体中文). Keep JSON keys and the `status` \
+values (\"pass\" | \"fail\" | \"warn\") in English exactly as specified, and keep code \
+identifiers, file paths and rule ids verbatim.";
+
+/// Prompt asking the agent to judge a branch diff against project rules.
+pub fn build_agent_rule_prompt(
+    root: &Path,
+    rules: &[(String, String)],
+    diff_context: &str,
+    language: Option<&str>,
+) -> String {
+    let mut out = String::new();
+    out.push_str("You are checking a code change against project rules.\n\n");
+    out.push_str(&format!("Project root: {}\n", root.display()));
+    out.push_str("You may read files under this project root to verify details. Do not modify, create or delete anything.\n\n");
+    out.push_str("## Rules\n");
+    for (id, instruction) in rules {
+        out.push_str(&format!("- [{}] {}\n", id, instruction.trim()));
+    }
+    out.push_str(
+        "\n## How to decide\n\
+         - \"pass\": the change clearly complies with the rule.\n\
+         - \"fail\": the rule is clearly violated by the change.\n\
+         - \"warn\": human judgment is needed or there is not enough evidence.\n\
+         Give a one-sentence grounded reason for each rule (refer to files or lines when possible).\n\n",
+    );
+    if normalize_language(language) == "zh" {
+        out.push_str(ZH_RULE_INSTRUCTION);
+        out.push_str("\n\n");
+    }
+    out.push_str(
+        "## Output format (strict)\n\
+         Reply with ONLY a single JSON object — no markdown fences, no commentary before or after — with exactly this shape:\n\
+         {\"results\":[{\"id\":\"<rule id>\",\"status\":\"pass\"|\"fail\"|\"warn\",\"reason\":\"<one sentence>\"}]}\n\
+         Include every rule id exactly once.\n\n",
+    );
+    out.push_str("## Change context\n");
+    out.push_str(diff_context.trim());
+    out.push('\n');
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -780,6 +987,167 @@ mod tests {
         ] {
             assert!(p.contains(needle), "prompt missing {needle:?}:\n{p}");
         }
+    }
+
+    #[test]
+    fn language_normalization_and_localized_prompt() {
+        for zh in ["zh", "ZH", "zh-cn", "zh-CN", "zh-hans", "zh-Hans", "chinese", " Chinese "] {
+            assert_eq!(normalize_language(Some(zh)), "zh", "input {zh:?}");
+        }
+        for en in [None, Some(""), Some("en"), Some("EN"), Some("fr"), Some("zh-tw"), Some(" bogus ")] {
+            assert_eq!(normalize_language(en), "en", "input {en:?}");
+        }
+
+        let root = Path::new("/tmp/proj");
+        let base = build_brief_prompt(root, "Summary", "CTX");
+        // en / None / unknown languages are byte-identical to the original prompt.
+        assert_eq!(build_brief_prompt_localized(root, "Summary", "CTX", None), base);
+        assert_eq!(build_brief_prompt_localized(root, "Summary", "CTX", Some("en")), base);
+        assert_eq!(build_brief_prompt_localized(root, "Summary", "CTX", Some("fr")), base);
+        assert!(!base.contains("Simplified Chinese"));
+
+        for zh in ["zh", "zh-CN", "zh-hans", "chinese"] {
+            let p = build_brief_prompt_localized(root, "Summary", "CTX", Some(zh));
+            for needle in [
+                "Simplified Chinese",
+                "简体中文",
+                "Keep every JSON key",
+                "code identifiers, file paths and signatures verbatim",
+                "## Output format (strict)",
+                "\"sideEffects\"",
+                "## Graph context\nCTX",
+            ] {
+                assert!(p.contains(needle), "zh prompt missing {needle:?}:\n{p}");
+            }
+            // Instruction sits before the strict output format, not inside the graph context.
+            let instr_at = p.find("Simplified Chinese").unwrap();
+            let fmt_at = p.find("## Output format (strict)").unwrap();
+            assert!(instr_at < fmt_at, "instruction must precede output format");
+            // The original base prompt is preserved byte-for-byte around the insertion.
+            assert!(p.ends_with("## Graph context\nCTX\n"));
+        }
+    }
+
+    #[test]
+    fn change_prompt_requires_inputs_and_outputs_and_change_set_prompt() {
+        let root = Path::new("/tmp/proj");
+        let ctx = "Pull request context\n- [modified] src/a.ts (+1 -1)";
+        let en = build_change_prompt_localized(root, ctx, None);
+        for needle in [
+            "Explain this code change for a human reviewer",
+            "inputs: REQUIRED",
+            "semantic meaning of every parameter, configuration value or data",
+            "\"param: string\"",
+            "\"config field\"",
+            "If the function takes no parameters, explain what it reads instead",
+            "outputs: REQUIRED",
+            "returns, produces, mutates or provides to callers",
+            "thrown errors or emitted events",
+            "## Output format (strict)",
+            "\"inputs\"",
+            "\"outputs\"",
+            ctx,
+        ] {
+            assert!(en.contains(needle), "en change prompt missing {needle:?}:\n{en}");
+        }
+        assert!(!en.contains("Simplified Chinese"));
+        for zh in ["zh", "zh-CN", "chinese"] {
+            let zh_prompt = build_change_prompt_localized(root, ctx, Some(zh));
+            for needle in [
+                "inputs: REQUIRED",
+                "outputs: REQUIRED",
+                "returns, produces, mutates or provides to callers",
+                "Simplified Chinese",
+                "简体中文",
+                "\"outputs\"",
+                ctx,
+            ] {
+                assert!(
+                    zh_prompt.contains(needle),
+                    "zh change prompt ({zh}) missing {needle:?}:\n{zh_prompt}"
+                );
+            }
+            assert!(
+                zh_prompt.find("Simplified Chinese").unwrap()
+                    < zh_prompt.find("## Output format (strict)").unwrap()
+            );
+        }
+
+        let set_en = build_change_set_prompt_localized(root, ctx, None);
+        for needle in [
+            "Explain this pull request / change set for a human reviewer",
+            "overall purpose — what this PR does and why",
+            "at a level a reviewer can hold in their head",
+            "main changes in logical order, grouped by area, not every tiny symbol",
+            "risks, things to double-check, suggested testing",
+            "user-visible or behavioural impact",
+            "Cite files relative to the worktree root",
+            "## Output format (strict)",
+            "\"purpose\"",
+            "\"steps\"",
+            "\"caveats\"",
+            "\"citations\"",
+            "\"confidence\"",
+            ctx,
+        ] {
+            assert!(set_en.contains(needle), "change-set prompt missing {needle:?}:\n{set_en}");
+        }
+        assert!(!set_en.contains("Simplified Chinese"));
+        let set_zh = build_change_set_prompt_localized(root, ctx, Some("zh-CN"));
+        for needle in [
+            "Explain this pull request / change set for a human reviewer",
+            "Simplified Chinese",
+            "简体中文",
+            "\"outputs\"",
+            ctx,
+        ] {
+            assert!(set_zh.contains(needle), "zh change-set prompt missing {needle:?}:\n{set_zh}");
+        }
+        assert!(
+            set_zh.find("Simplified Chinese").unwrap()
+                < set_zh.find("## Output format (strict)").unwrap()
+        );
+    }
+
+    #[test]
+    fn agent_rule_prompt_lists_rules_context_and_language() {
+        let root = Path::new("/tmp/proj");
+        let rules = vec![
+            ("r1".to_string(), "No console.log".to_string()),
+            ("r2".to_string(), "Require tests".to_string()),
+        ];
+        let diff = "Changed files (1):\n- [modified] src/a.ts (+1 -0)";
+        let en = build_agent_rule_prompt(root, &rules, diff, None);
+        for needle in [
+            "/tmp/proj",
+            "- [r1] No console.log",
+            "- [r2] Require tests",
+            "\"pass\"",
+            "\"fail\"",
+            "\"warn\"",
+            "no markdown fences",
+            "\"results\"",
+            "Include every rule id exactly once.",
+            diff,
+        ] {
+            assert!(en.contains(needle), "prompt missing {needle:?}:\n{en}");
+        }
+        assert!(!en.contains("Simplified Chinese"));
+
+        let zh = build_agent_rule_prompt(root, &rules, diff, Some("zh-CN"));
+        for needle in [
+            "Simplified Chinese",
+            "简体中文",
+            "`reason`",
+            "\"pass\" | \"fail\" | \"warn\"",
+            "- [r1] No console.log",
+            diff,
+        ] {
+            assert!(zh.contains(needle), "zh prompt missing {needle:?}:\n{zh}");
+        }
+        assert!(
+            zh.find("Simplified Chinese").unwrap() < zh.find("## Output format (strict)").unwrap()
+        );
     }
 
     #[test]

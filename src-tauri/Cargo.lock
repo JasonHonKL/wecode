@@ -4233,6 +4233,8 @@ dependencies = [
 name = "wecode"
 version = "0.1.0"
 dependencies = [
+ "globset",
+ "regex",
  "serde",
  "serde_json",
  "tauri",

@@ -1,17 +1,18 @@
 // Presentation helpers for entry points and entry → target call flows.
 
 import type { EntryRootKind } from "../types/wire";
+import { t, tCount } from "../i18n";
 
 export const ENTRY_ROOT_KIND_ORDER: EntryRootKind[] = ["test", "top-level", "root"];
 
 export function rootKindLabel(kind: EntryRootKind): string {
   switch (kind) {
     case "test":
-      return "test";
+      return t("test");
     case "top-level":
-      return "top-level";
+      return t("top-level");
     default:
-      return "root";
+      return t("root");
   }
 }
 
@@ -19,11 +20,11 @@ export function rootKindLabel(kind: EntryRootKind): string {
 export function rootKindHint(kind: EntryRootKind): string {
   switch (kind) {
     case "test":
-      return "reached from a test file";
+      return t("Reached from a test file");
     case "top-level":
-      return "module-level call";
+      return t("Module-level call");
     default:
-      return "caller with no callers";
+      return t("Upstream caller with no callers");
   }
 }
 
@@ -36,10 +37,15 @@ export function rootKindRank(kind: EntryRootKind): number {
 export function entryFileMeta(callCount: number, reaches: number): string {
   const calls = Math.max(0, Math.round(callCount));
   const symbols = Math.max(0, Math.round(reaches));
-  return `${calls} top-level call${calls === 1 ? "" : "s"} · reaches ${symbols} symbol${symbols === 1 ? "" : "s"}`;
+  const callsText = tCount(calls, "{n} top-level call", "{n} top-level calls");
+  const reachesText =
+    symbols === 1
+      ? t("reaches {n} symbol", { n: "1" })
+      : t("reaches {n} symbols", { n: symbols.toLocaleString("en-US") });
+  return `${callsText} · ${reachesText}`;
 }
 
 export function dependentsLabel(count: number): string {
   const n = Math.max(0, Math.round(count));
-  return `${n} dependent${n === 1 ? "" : "s"}`;
+  return tCount(n, "{n} dependent", "{n} dependents");
 }

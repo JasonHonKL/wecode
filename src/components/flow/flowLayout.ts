@@ -1,23 +1,32 @@
 // Deterministic layered left → right layout for a branching call flow (CallFlowPayload).
 // Pure functions only — no React, no DOM — so it is easy to reason about and test.
 
-import { edgeSummary } from "../../lib/citations";
-import { edgeColor, edgePriority } from "../../lib/kindMeta";
+import { edgeColor, edgeLabel, edgePriority } from "../../lib/kindMeta";
 import type { CallFlowPayload, EdgeInfo, EdgeKind, NodeRef } from "../../types/wire";
 
-export const FLOW_CARD_W = 236;
-export const FLOW_CARD_H = 76;
-export const FLOW_COL_GAP = 112;
-export const FLOW_ROW_GAP = 20;
-export const FLOW_PAD_X = 28;
-export const FLOW_PAD_TOP = 28;
-export const FLOW_PAD_BOTTOM = 28;
+// Compact cards + tighter columns so a 3–4 step path stays legible when fitted
+// into a typical viewport (including with the inspector open).
+export const FLOW_CARD_W = 194;
+export const FLOW_CARD_H = 60;
+export const FLOW_COL_GAP = 62;
+export const FLOW_ROW_GAP = 14;
+export const FLOW_PAD_X = 20;
+export const FLOW_PAD_TOP = 20;
+export const FLOW_PAD_BOTTOM = 20;
 
-const LANE_FIRST_GAP = 22;
-const LANE_PITCH = 24;
+const LANE_FIRST_GAP = 18;
+const LANE_PITCH = 20;
 const MAX_DEPTH_COL = 24;
 const MIN_CANVAS_W = 420;
 const MIN_CANVAS_H = 164;
+
+/** Short pill text that fits inside FLOW_COL_GAP (full details live in the title). */
+function compactEdgeLabel(edges: EdgeInfo[]): string {
+  const first = edges[0];
+  const base = edgeLabel(first.kind);
+  const line = first.line != null ? ` L${first.line}` : "";
+  return edges.length > 1 ? `${base} ×${edges.length}` : `${base}${line}`;
+}
 
 export type FlowEdgeRouting = "forward" | "lane";
 
@@ -309,7 +318,7 @@ export function layoutCallFlow(payload: CallFlowPayload): FlowLayoutResult {
       color: edgeColor(primary.kind),
       routing: "forward",
       path: geo.d,
-      label: edgeSummary(g.edges),
+      label: compactEdgeLabel(g.edges),
       labelX: geo.labelX,
       labelY: geo.labelY,
     });
@@ -332,7 +341,7 @@ export function layoutCallFlow(payload: CallFlowPayload): FlowLayoutResult {
       color: edgeColor(primary.kind),
       routing: "lane",
       path: geo.d,
-      label: edgeSummary(g.edges),
+      label: compactEdgeLabel(g.edges),
       labelX: geo.labelX,
       labelY: geo.labelY,
     });

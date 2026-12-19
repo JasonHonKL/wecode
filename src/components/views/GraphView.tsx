@@ -30,12 +30,12 @@ import { resolveFileNodeId } from "../../lib/nodes";
 import { useBriefPresence } from "../../hooks/useBriefPresence";
 import { useImpact } from "../../hooks/useImpact";
 import { useNodeDetail } from "../../hooks/useNodeDetail";
+import { useI18n } from "../../i18n";
 import { graphNodeTypes } from "../graph/SymbolGraphNode";
 import { KindGlyph } from "../KindGlyph";
 import { PathText } from "../PathText";
 
 const FIT_OPTIONS = { padding: 0.16, maxZoom: 1.05 };
-const GRAPH_HINT = "Click a node to refocus · drag to rearrange · double-click to open in Symbol view";
 
 /**
  * User-arranged node positions per layout session key (`${focusId}|${depth}`).
@@ -99,6 +99,7 @@ interface GraphViewProps {
 }
 
 function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
+  const { t, lang } = useI18n();
   const theme = useResolvedTheme();
   const { detail, loading, error, reload } = useNodeDetail(focusId);
   const [depth, setDepth] = useState<1 | 2>(1);
@@ -136,7 +137,8 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
       impactOutgoing: useTwo ? out.data : null,
       annotatedIds: annotated,
     });
-  }, [detail, depth, useTwo, inc.data, out.data, annotated]);
+    // `lang` is read inside the layout helpers (localized edge labels / notes).
+  }, [detail, depth, useTwo, inc.data, out.data, annotated, lang]);
 
   // Controlled nodes: rebuilt from the layout whenever it changes for the session key,
   // merging saved drag positions by node id so nodes the user moved stay put.
@@ -252,7 +254,7 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
       <div className="graph-view">
         <div className="view-state">
           <LoaderCircle size={18} className="spin" />
-          <div className="view-state-title">Loading neighborhood…</div>
+          <div className="view-state-title">{t("Loading neighborhood…")}</div>
         </div>
       </div>
     );
@@ -263,10 +265,10 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
       <div className="graph-view">
         <div className="view-state">
           <AlertTriangle size={20} className="view-state-icon view-state-icon--error" />
-          <div className="view-state-title">Couldn’t load this symbol</div>
+          <div className="view-state-title">{t("Couldn’t load this symbol")}</div>
           <div className="view-state-text">{error}</div>
           <button type="button" className="btn btn-ghost" onClick={reload}>
-            <RefreshCw size={13} /> Retry
+            <RefreshCw size={13} /> {t("Retry")}
           </button>
         </div>
       </div>
@@ -326,32 +328,32 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
           nodeStrokeWidth={0}
           nodeBorderRadius={2}
           maskColor={theme === "dark" ? "rgba(8, 7, 5, 0.62)" : "rgba(48, 38, 24, 0.32)"}
-          ariaLabel="Neighborhood minimap"
+          ariaLabel={t("Neighborhood minimap")}
         />
         <FitOnLayout layoutKey={layoutKey} />
       </ReactFlow>
 
       <div className="graph-toolbar">
         <div className="graph-toolbar-row">
-          <span className="graph-toolbar-title">Neighborhood</span>
-          <div className="seg" role="group" aria-label="Expansion depth">
+          <span className="graph-toolbar-title">{t("Neighborhood")}</span>
+          <div className="seg" role="group" aria-label={t("Expansion depth")}>
             <button
               type="button"
               className={`seg-btn${depth === 1 ? " is-active" : ""}`}
               onClick={() => setDepth(1)}
               aria-pressed={depth === 1}
-              title="Direct callers and callees"
+              title={t("Direct callers and callees")}
             >
-              1-hop
+              {t("1-hop")}
             </button>
             <button
               type="button"
               className={`seg-btn${depth === 2 ? " is-active" : ""}`}
               onClick={() => setDepth(2)}
               aria-pressed={depth === 2}
-              title="Include callers-of-callers and callees-of-callees"
+              title={t("Include callers-of-callers and callees-of-callees")}
             >
-              2-hop
+              {t("2-hop")}
             </button>
           </div>
           <button
@@ -359,17 +361,17 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
             className="btn btn-quiet btn-sm graph-reset-btn"
             onClick={handleResetLayout}
             disabled={!displaced}
-            title="Restore the computed neighborhood layout"
+            title={t("Restore the computed neighborhood layout")}
           >
-            <RotateCcw size={13} /> Reset layout
+            <RotateCcw size={13} /> {t("Reset layout")}
           </button>
           <button
             type="button"
             className="btn btn-quiet btn-sm"
             onClick={() => onOpenSymbol(focusId)}
-            title="Open this symbol in the Symbol view"
+            title={t("Open this symbol in the Symbol view")}
           >
-            <Code2 size={13} /> Symbol view
+            <Code2 size={13} /> {t("Symbol view")}
           </button>
           <button
             type="button"
@@ -378,8 +380,8 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
             disabled={fileBusy}
             title={
               detail.node.kind === "file"
-                ? "Open this file in the Symbol view"
-                : `Open ${detail.node.filePath} in the Symbol view`
+                ? t("Open this file in the Symbol view")
+                : t("Open {path} in the Symbol view", { path: detail.node.filePath })
             }
           >
             {fileBusy ? (
@@ -387,7 +389,7 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
             ) : (
               <FileCode size={13} />
             )}{" "}
-            File
+            {t("File")}
           </button>
         </div>
         <div
@@ -405,29 +407,29 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
         </div>
         {expanding ? (
           <div className="graph-toolbar-status">
-            <LoaderCircle size={12} className="spin" /> Expanding to 2 hops…
+            <LoaderCircle size={12} className="spin" /> {t("Expanding to 2 hops…")}
           </div>
         ) : null}
         {impactError ? (
           <div className="graph-toolbar-status is-error">
-            <AlertTriangle size={12} /> 2-hop failed: {impactError}
+            <AlertTriangle size={12} /> {t("2-hop failed: {error}", { error: impactError })}
             <button type="button" className="link-btn" onClick={retryImpact}>
-              Retry
+              {t("Retry")}
             </button>
           </div>
         ) : null}
         {loading ? (
           <div className="graph-toolbar-status">
-            <LoaderCircle size={12} className="spin" /> Refreshing…
+            <LoaderCircle size={12} className="spin" /> {t("Refreshing…")}
           </div>
         ) : null}
       </div>
 
-      <div className="graph-legend" aria-label="Edge legend">
+      <div className="graph-legend" aria-label={t("Edge legend")}>
         {EDGE_LEGEND.map((item) => (
           <span key={item.kind} className="graph-legend-item">
             <span className="graph-legend-dot" style={{ background: EDGE_COLORS[item.kind] }} />
-            {item.kind === "imports" ? "imports / exports" : edgeLabel(item.kind)}
+            {item.kind === "imports" ? t("imports / exports") : edgeLabel(item.kind)}
           </span>
         ))}
       </div>
@@ -435,9 +437,9 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
       <div className="graph-hint">
         {layout.edgeCount === 0
           ? depth === 1
-            ? "No callers or callees found — try 2-hop or the Symbol view."
-            : "No links found within two hops — references may be unresolved."
-          : GRAPH_HINT}
+            ? t("No callers or callees found — try 2-hop or the Symbol view.")
+            : t("No links found within two hops — references may be unresolved.")
+          : t("Click a node to refocus · drag to rearrange · double-click to open in Symbol view")}
       </div>
     </div>
   );

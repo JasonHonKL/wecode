@@ -3,11 +3,15 @@ import {
   AlertTriangle,
   ArrowRight,
   ArrowUpRight,
+  Check,
   Code2,
+  LoaderCircle,
   Map as MapIcon,
   RefreshCw,
   Route,
   Search,
+  Sparkles,
+  Square,
   Waypoints,
 } from "lucide-react";
 import {
@@ -21,7 +25,10 @@ import {
   shortenPath,
 } from "../../lib/format";
 import { dependentsLabel, entryFileMeta } from "../../lib/entries";
-import { getEntryPoints } from "../../lib/ipc";
+import { getBriefCoverage, getEntryPoints } from "../../lib/ipc";
+import { rootKindLabel } from "../../lib/entries";
+import { tCount, useI18n } from "../../i18n";
+import { useBatchExplain } from "../../lib/batchExplain";
 import { EDGE_COLORS, edgeLabel, kindTone } from "../../lib/kindMeta";
 import type {
   EntryPointFile,
@@ -70,11 +77,35 @@ export function OverviewView({
   anyAgent,
   refreshTick,
 }: OverviewViewProps) {
+  const { t } = useI18n();
   const [entryData, setEntryData] = useState<EntryPointsPayload | null>(null);
   const [entryLoading, setEntryLoading] = useState(true);
   const [entryError, setEntryError] = useState<string | null>(null);
   const [entryNonce, setEntryNonce] = useState(0);
   const entrySeqRef = useRef(0);
+
+  const batch = useBatchExplain();
+  const [coverage, setCoverage] = useState<{ total: number; explained: number } | null>(null);
+  const [coverageUnavailable, setCoverageUnavailable] = useState(false);
+  const coverageSeqRef = useRef(0);
+
+  // Refresh coverage on mount, after reindex, and as the batch makes progress.
+  useEffect(() => {
+    const seq = ++coverageSeqRef.current;
+    getBriefCoverage(1)
+      .then((cov) => {
+        if (coverageSeqRef.current !== seq) return;
+        setCoverage({
+          total: Number.isFinite(cov?.total) ? cov.total : 0,
+          explained: Number.isFinite(cov?.explained) ? cov.explained : 0,
+        });
+        setCoverageUnavailable(false);
+      })
+      .catch(() => {
+        if (coverageSeqRef.current !== seq) return;
+        setCoverageUnavailable(true);
+      });
+  }, [refreshTick, batch.explained, batch.total, batch.phase]);
 
   useEffect(() => {
     const seq = ++entrySeqRef.current;
@@ -147,16 +178,29 @@ export function OverviewView({
 
   const shortcut = isMac ? "⌘K" : "Ctrl K";
 
+  const batchRunning = batch.phase === "running";
+  const usingBatchCounts = batch.phase !== "idle" && batch.total > 0;
+  const explainTotal = usingBatchCounts ? batch.total : (coverage?.total ?? 0);
+  const explainExplained = usingBatchCounts ? batch.explained : (coverage?.explained ?? 0);
+  const explainRemaining = Math.max(0, explainTotal - explainExplained);
+  const explainPct =
+    explainTotal > 0 ? Math.min(100, Math.round((explainExplained / explainTotal) * 100)) : 0;
+  const allExplained = explainTotal > 0 && explainExplained >= explainTotal;
+  const showExplainCard = !coverageUnavailable && coverage !== null;
+
   return (
     <div className="overview">
       <div className="ov-inner">
         <div className="ov-hero">
           <div className="eyebrow">
-            Project overview
+            {t("Project overview")}
             {stats?.lastIndexedAt ? (
               <>
-                {" "}
-                · indexed <span title={formatTimestamp(stats.lastIndexedAt)}>{formatRelativeTime(stats.lastIndexedAt)}</span>
+                {" · "}
+                {t("indexed")}{" "}
+                <span title={formatTimestamp(stats.lastIndexedAt)}>
+                  {formatRelativeTime(stats.lastIndexedAt)}
+                </span>
               </>
             ) : null}
           </div>
@@ -165,50 +209,51 @@ export function OverviewView({
             {project.root}
           </div>
           <p className="ov-lead">
-            Search for a symbol to open its neighborhood, or pick a module to see how the codebase
-            fits together.
+            {t("Search for a symbol to open its neighborhood, or pick a module to see how the codebase fits together.")}
           </p>
           <div className="ov-actions">
             <button type="button" className="btn btn-primary" onClick={onOpenPalette}>
-              <Search size={14} /> Search symbols <kbd className="btn-kbd">{shortcut}</kbd>
+              <Search size={14} /> {t("Search symbols")} <kbd className="btn-kbd">{shortcut}</kbd>
             </button>
             <button type="button" className="btn btn-quiet" onClick={() => onOpenView("map")}>
-              <MapIcon size={14} /> Browse module map
+              <MapIcon size={14} /> {t("Browse module map")}
             </button>
             <button type="button" className="btn btn-quiet" onClick={() => onOpenView("flow")}>
-              <Route size={14} /> Trace a flow
+              <Route size={14} /> {t("Trace a flow")}
             </button>
             <button
               type="button"
               className="btn btn-quiet"
               onClick={onReindex}
               disabled={indexing}
-              title="Rebuild the code graph from source"
+              title={t("Rebuild the code graph from source")}
             >
               <RefreshCw size={13} className={indexing ? "spin" : ""} />
-              {indexing ? "Indexing…" : "Reindex"}
+              {indexing ? t("Indexing…") : t("Reindex")}
             </button>
           </div>
           {!anyAgent ? (
             <div className="ov-agent-note">
-              No coding-agent CLI found — install Claude Code, Codex, or opencode to enable Explain
-              and Ask. Browsing the graph works without one.
+              {t("No coding-agent CLI found — install Claude Code, Codex, or opencode to enable Explain and Ask. Browsing the graph works without one.")}
             </div>
           ) : null}
         </div>
 
-        <div className="ov-stats" aria-label="Project statistics">
+        <div className="ov-stats" aria-label={t("Project statistics")}>
           <span className="ov-stat">
-            <strong>{formatNumber(stats?.files)}</strong> files
+            <strong>{formatNumber(stats?.files)}</strong> {t("files")}
           </span>
           <span className="ov-stat">
-            <strong>{formatNumber(stats?.nodes)}</strong> symbols
+            <strong>{formatNumber(stats?.nodes)}</strong> {t("symbols")}
           </span>
           <span className="ov-stat">
-            <strong>{formatNumber(stats?.edges)}</strong> edges
+            <strong>{formatNumber(stats?.edges)}</strong> {t("edges")}
           </span>
-          <span className="ov-stat" title={`Graph database: ${formatBytes(stats?.dbSizeBytes)}`}>
-            indexed{" "}
+          <span
+            className="ov-stat"
+            title={t("Graph database: {size}", { size: formatBytes(stats?.dbSizeBytes) })}
+          >
+            {t("indexed")}{" "}
             <strong>
               <span title={formatTimestamp(stats?.lastIndexedAt)}>
                 {formatRelativeTime(stats?.lastIndexedAt)}
@@ -221,11 +266,13 @@ export function OverviewView({
           <section className="ov-card ov-card--modules">
             <div className="ov-card-head">
               <div>
-                <div className="section-label">Most connected modules</div>
-                <div className="ov-card-sub">Ranked by dependents · click to open on the map</div>
+                <div className="section-label">{t("Most connected modules")}</div>
+                <div className="ov-card-sub">
+                  {t("Ranked by dependents · click to open on the map")}
+                </div>
               </div>
               <button type="button" className="btn btn-quiet btn-sm" onClick={() => onOpenView("map")}>
-                <MapIcon size={13} /> Full map
+                <MapIcon size={13} /> {t("Full map")}
               </button>
             </div>
 
@@ -233,7 +280,7 @@ export function OverviewView({
               <div className="inline-error ov-inline">
                 <AlertTriangle size={13} /> {mapError}
                 <button type="button" className="link-btn" onClick={onReloadMap}>
-                  Retry
+                  {t("Retry")}
                 </button>
               </div>
             ) : mapLoading && !map ? (
@@ -246,7 +293,9 @@ export function OverviewView({
                 ))}
               </div>
             ) : topModules.length === 0 ? (
-              <div className="ov-empty">No modules yet. Reindex the project to build the module map.</div>
+              <div className="ov-empty">
+                {t("No modules yet. Reindex the project to build the module map.")}
+              </div>
             ) : (
               <div className="ov-modules">
                 {topModules.map((m) => (
@@ -255,16 +304,24 @@ export function OverviewView({
                     type="button"
                     className="ov-module"
                     onClick={() => onSelectFolder(m.path)}
-                    title={`Open ${m.path} on the module map`}
+                    title={t("Open {path} on the module map", { path: m.path })}
                   >
                     <span className="ov-module-main">
                       <span className="ov-module-label">{m.label || m.path}</span>
                       <span className="ov-module-meta">
-                        {m.fileCount} files · {m.symbolCount} symbols
+                        {tCount(m.fileCount, "{n} file", "{n} files")} ·{" "}
+                        {tCount(m.symbolCount, "{n} symbol", "{n} symbols")}
                       </span>
                     </span>
-                    <span className="ov-module-deps" title={`${m.dependents} modules depend on this one`}>
-                      {m.dependents} dependent{m.dependents === 1 ? "" : "s"}
+                    <span
+                      className="ov-module-deps"
+                      title={tCount(
+                        m.dependents,
+                        "{n} module depends on this one",
+                        "{n} modules depend on this one",
+                      )}
+                    >
+                      {dependentsLabel(m.dependents)}
                     </span>
                     <ArrowUpRight size={14} className="ov-module-go" />
                   </button>
@@ -274,25 +331,144 @@ export function OverviewView({
           </section>
 
           <div className="ov-side">
+            {showExplainCard ? (
+              <section className="ov-card ov-explain-card" aria-label={t("Explanations")}>
+                <div className="ov-card-head">
+                  <div>
+                    <div className="section-label">{t("Explanations")}</div>
+                    <div className="ov-card-sub">
+                      {t("Cached briefs for functions, methods, classes & interfaces")}
+                    </div>
+                  </div>
+                  <span className="ov-card-count" title={t("Explained / explainable symbols")}>
+                    {formatNumber(explainExplained)} / {formatNumber(explainTotal)}
+                  </span>
+                </div>
+                <div className="ov-explain-body">
+                  <div
+                    className="ov-explain-bar"
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.max(explainTotal, 1)}
+                    aria-valuenow={Math.min(explainExplained, Math.max(explainTotal, 1))}
+                    aria-label={t("Explanation coverage")}
+                  >
+                    <span
+                      className={`ov-explain-bar-fill${allExplained ? " is-complete" : ""}`}
+                      style={{ width: `${allExplained ? 100 : explainPct}%` }}
+                    />
+                  </div>
+
+                  {batchRunning ? (
+                    <div className="ov-explain-status" role="status" aria-live="polite">
+                      <LoaderCircle size={13} className="spin ov-explain-spin" aria-hidden="true" />
+                      <span className="ov-explain-status-text" title={batch.currentName ?? undefined}>
+                        {t("Explaining {done} of {total}", {
+                          done: formatNumber(explainExplained),
+                          total: formatNumber(explainTotal),
+                        })}
+                        {batch.currentName ? ` — ${batch.currentName}` : ""}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={batch.cancelBatchExplain}
+                      >
+                        <Square size={10} aria-hidden="true" /> {t("Stop")}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {batch.phase === "error" && batch.error ? (
+                        <div className="ov-explain-error" role="alert">
+                          <AlertTriangle size={13} aria-hidden="true" />
+                          <span className="ov-explain-error-text">{batch.error}</span>
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={batch.dismissBatchError}
+                          >
+                            {t("Dismiss")}
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {batch.failures.length > 0 ? (
+                        <div className="ov-explain-failures">
+                          <span>
+                            {t("{n} failed", { n: formatNumber(batch.failures.length) })}
+                          </span>
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => void batch.retryFailedExplain()}
+                          >
+                            {t("Retry failed")}
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {!anyAgent ? (
+                        <>
+                          <p className="ov-explain-note">
+                            {t("Install Claude Code, Codex, or opencode to generate explanations.")}
+                          </p>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm ov-explain-btn"
+                            disabled
+                          >
+                            <Sparkles size={13} aria-hidden="true" /> {t("Explain all functions")}
+                          </button>
+                        </>
+                      ) : allExplained ? (
+                        <div className="ov-explain-done">
+                          <Check size={13} aria-hidden="true" />{" "}
+                          {t("All {n} functions explained", { n: formatNumber(explainTotal) })}
+                        </div>
+                      ) : explainTotal === 0 ? (
+                        <p className="ov-explain-note">{t("No explainable functions found yet.")}</p>
+                      ) : batch.phase === "error" && batch.error ? null : (
+                        <div className="ov-explain-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm ov-explain-btn"
+                            onClick={() => void batch.startBatchExplain()}
+                          >
+                            <Sparkles size={13} aria-hidden="true" />
+                            {explainRemaining === explainTotal
+                              ? t("Explain all functions")
+                              : t("Explain {n} remaining", { n: formatNumber(explainRemaining) })}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </section>
+            ) : null}
+
             <section className="ov-card">
               <div className="ov-card-head">
                 <div>
-                  <div className="section-label">Entry points</div>
-                  <div className="ov-card-sub">Where execution starts · top files and hubs</div>
+                  <div className="section-label">{t("Entry points")}</div>
+                  <div className="ov-card-sub">
+                    {t("Where execution starts · top files and hubs")}
+                  </div>
                 </div>
                 <button
                   type="button"
                   className="btn btn-quiet btn-sm ov-entry-all"
                   onClick={() => onOpenView("entries")}
                 >
-                  View all <ArrowRight size={12} />
+                  {t("View all")} <ArrowRight size={12} />
                 </button>
               </div>
               {entryError && !entryData ? (
                 <div className="inline-error ov-inline">
                   <AlertTriangle size={13} /> {entryError}
                   <button type="button" className="link-btn" onClick={reloadEntries}>
-                    Retry
+                    {t("Retry")}
                   </button>
                 </div>
               ) : entryLoading && !entryData ? (
@@ -306,13 +482,13 @@ export function OverviewView({
                 </div>
               ) : entriesAllEmpty ? (
                 <div className="ov-empty">
-                  No entry points detected yet. Reindex the project to refresh.
+                  {t("No entry points detected yet. Reindex the project to refresh.")}
                 </div>
               ) : (
                 <div className="ov-entry-groups">
                   {overviewEntryFiles.length > 0 ? (
                     <div className="ov-entry-group">
-                      <div className="ov-entry-group-label">Start here</div>
+                      <div className="ov-entry-group-label">{t("Start here")}</div>
                       {overviewEntryFiles.map((row) => {
                         const filePath = row.node.filePath || row.node.name;
                         return (
@@ -321,7 +497,7 @@ export function OverviewView({
                             type="button"
                             className="ov-entry-row"
                             onClick={() => onOpenNode(row.node.id)}
-                            title={`Open ${filePath} in Symbol view`}
+                            title={t("Open {path} in Symbol view", { path: filePath })}
                           >
                             <KindGlyph kind="file" size="xs" />
                             <span className="ov-entry-main">
@@ -331,7 +507,9 @@ export function OverviewView({
                               </span>
                             </span>
                             {row.isTest ? (
-                              <span className="entry-root-pill entry-root-pill--test">test</span>
+                              <span className="entry-root-pill entry-root-pill--test">
+                                {rootKindLabel("test")}
+                              </span>
                             ) : null}
                           </button>
                         );
@@ -340,14 +518,16 @@ export function OverviewView({
                   ) : null}
                   {overviewHubs.length > 0 ? (
                     <div className="ov-entry-group">
-                      <div className="ov-entry-group-label">Most depended on</div>
+                      <div className="ov-entry-group-label">{t("Most depended on")}</div>
                       {overviewHubs.map((hub) => (
                         <button
                           key={hub.node.id}
                           type="button"
                           className="ov-entry-row"
                           onClick={() => onOpenNode(hub.node.id)}
-                          title={`Open ${hub.node.qualifiedName || hub.node.name} in Symbol view`}
+                          title={t("Open {name} in Symbol view", {
+                            name: hub.node.qualifiedName || hub.node.name,
+                          })}
                         >
                           <KindGlyph kind={hub.node.kind} size="xs" />
                           <span className="ov-entry-main">
@@ -369,11 +549,11 @@ export function OverviewView({
 
             <section className="ov-card">
               <div className="ov-card-head">
-                <div className="section-label">Symbols by kind</div>
+                <div className="section-label">{t("Symbols by kind")}</div>
                 <span className="ov-card-count">{formatNumber(stats?.nodes)}</span>
               </div>
               {kindRows.length === 0 ? (
-                <div className="ov-empty">No symbols indexed.</div>
+                <div className="ov-empty">{t("No symbols indexed.")}</div>
               ) : (
                 <div className="ov-bars">
                   {kindRows.map((row) => (
@@ -392,11 +572,11 @@ export function OverviewView({
 
             <section className="ov-card">
               <div className="ov-card-head">
-                <div className="section-label">Edges by kind</div>
+                <div className="section-label">{t("Edges by kind")}</div>
                 <span className="ov-card-count">{formatNumber(stats?.edges)}</span>
               </div>
               {edgeRows.length === 0 ? (
-                <div className="ov-empty">No edges indexed.</div>
+                <div className="ov-empty">{t("No edges indexed.")}</div>
               ) : (
                 <div className="ov-bars ov-bars--tight">
                   {edgeRows.map((row) => (
@@ -426,21 +606,22 @@ export function OverviewView({
           <div className="ov-tip">
             <Waypoints size={14} />
             <span>
-              <strong>Graph</strong> — click any node to refocus; toggle 2-hop to see callers of callers.
+              <strong>{t("Graph")}</strong>{" "}
+              {t("— click any node to refocus; toggle 2-hop to see callers of callers.")}
             </span>
           </div>
           <div className="ov-tip">
             <Code2 size={14} />
             <span>
-              <strong>Symbol</strong> — source with highlighted span, callers and callees on either
-              side.
+              <strong>{t("Symbol")}</strong>{" "}
+              {t("— source with highlighted span, callers and callees on either side.")}
             </span>
           </div>
           <div className="ov-tip">
             <Search size={14} />
             <span>
-              <strong>{shortcut}</strong> — jump to any symbol from anywhere; press it again to search
-              again.
+              <strong>{shortcut}</strong>{" "}
+              {t("— jump to any symbol from anywhere; press it again to search again.")}
             </span>
           </div>
         </div>

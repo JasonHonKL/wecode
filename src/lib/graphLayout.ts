@@ -4,6 +4,7 @@
 import { MarkerType, type Edge as FlowEdge, type Node as FlowNode } from "@xyflow/react";
 import type { EdgeKind, ImpactResult, NodeDetail, NodeRef } from "../types/wire";
 import { edgeColor, edgeLabel, edgePriority } from "./kindMeta";
+import { t } from "../i18n";
 
 export const GRAPH_NODE_W = 212;
 export const GRAPH_NODE_H = 68;
@@ -84,11 +85,11 @@ interface Column {
 const HIDDEN_INCOMING = new Set<string>(["contains", "exports"]);
 
 function primaryEdgeLabel(edge: RawKindEdge): string {
-  if (edge.kind === "calls") {
-    if (edge.count > 1) return `calls ×${edge.count}`;
-    return edge.line != null ? `calls · L${edge.line}` : "calls";
-  }
   const base = edgeLabel(edge.kind);
+  if (edge.kind === "calls") {
+    if (edge.count > 1) return `${base} ×${edge.count}`;
+    return edge.line != null ? `${base} · L${edge.line}` : base;
+  }
   return edge.count > 1 ? `${base} ×${edge.count}` : base;
 }
 
@@ -96,7 +97,7 @@ function primaryEdgeLabel(edge: RawKindEdge): string {
 function mergedEdgeLabel(primary: RawKindEdge, others: RawKindEdge[]): string {
   const base = primaryEdgeLabel(primary);
   if (others.length === 0) return base;
-  const extra = others.length === 1 ? edgeLabel(others[0].kind) : `${others.length} kinds`;
+  const extra = others.length === 1 ? edgeLabel(others[0].kind) : t("{n} kinds", { n: others.length });
   return `${base} +${extra}`;
 }
 
@@ -239,7 +240,7 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
       key: "in2",
       role: "caller-far",
       entries: in2,
-      note: trunc.in2 ? `+${trunc.in2} more upstream` : null,
+      note: trunc.in2 ? t("+{n} more upstream", { n: trunc.in2 }) : null,
     });
   }
   if (in1.length > 0) {
@@ -247,7 +248,7 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
       key: "in1",
       role: "caller",
       entries: in1,
-      note: trunc.in1 ? `+${trunc.in1} more callers — see Symbol view` : null,
+      note: trunc.in1 ? t("+{n} more callers — see Symbol view", { n: trunc.in1 }) : null,
     });
   }
   const rightCols: Column[] = [];
@@ -256,7 +257,7 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
       key: "out1",
       role: "callee",
       entries: out1,
-      note: trunc.out1 ? `+${trunc.out1} more callees — see Symbol view` : null,
+      note: trunc.out1 ? t("+{n} more callees — see Symbol view", { n: trunc.out1 }) : null,
     });
   }
   if (out2.length > 0) {
@@ -264,7 +265,7 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
       key: "out2",
       role: "callee-far",
       entries: out2,
-      note: trunc.out2 ? `+${trunc.out2} more downstream` : null,
+      note: trunc.out2 ? t("+{n} more downstream", { n: trunc.out2 }) : null,
     });
   }
 

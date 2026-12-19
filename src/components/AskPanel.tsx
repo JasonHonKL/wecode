@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   LoaderCircle,
+  Pin,
   Plus,
   RefreshCw,
   Send,
@@ -16,7 +17,18 @@ import {
   genRequestId,
   truncate,
 } from "../lib/format";
-import { getModelForAgent, useAppSettings } from "../lib/appSettings";
+import { getModelForAgent, getUiLanguage, useAppSettings } from "../lib/appSettings";
+import { useI18n } from "../i18n";
+import {
+  UNKNOWN_ANCHOR_FALLBACK,
+  compactTargetLabel,
+  folderAnchorLabel,
+  getKnownTargetName,
+  normalizeTargetId,
+  rememberTargetName,
+  resolveTargetName,
+  targetKey,
+} from "../lib/askSession";
 import { useAgentEvents } from "../hooks/useAgentEvents";
 import type {
   AgentId,
@@ -39,6 +51,8 @@ interface AskPanelProps {
   onNavigateCitation: (citation: Citation) => void;
   /** True when the Ask tab is visible (used to scroll the thread to the latest message). */
   active?: boolean;
+  /** Notifies the inspector whether an active conversation exists (for scroll reset logic). */
+  onConversationActiveChange?: (active: boolean) => void;
 }
 
 interface ActiveRun {
@@ -60,8 +74,19 @@ interface StreamView {
   agentId: AgentId;
 }
 
+/** The target a conversation is anchored to (may differ from the currently inspected target). */
+interface ChatTarget {
+  kind: TargetKind;
+  id: string;
+  name: string | null;
+}
+
 function sortThreads(list: ThreadInfo[]): ThreadInfo[] {
   return [...list].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+}
+
+function threadTargetKey(t: ThreadInfo): string {
+  return targetKey(t.targetKind, normalizeTargetId(t.targetKind, t.targetId));
 }
 
 function MessageBubble({
@@ -90,7 +115,11 @@ function MessageBubble({
   );
 }
 
-/** Threaded follow-up Q&A anchored to the selected symbol or folder. */
+/**
+ * Continuous follow-up chat anchored to a symbol or folder.
+ * Conversation state survives target switches: the thread keeps its anchor and
+ * the currently inspected node is sent as extra context for the next message.
+ */
 export function AskPanel({
   targetKind,
   targetId,
@@ -99,14 +128,25 @@ export function AskPanel({
   selectedAgent,
   onNavigateCitation,
   active = true,
+  onConversationActiveChange,
 }: AskPanelProps) {
+  const { t } = useI18n();
   const { subscribeAsk } = useAgentEvents();
   useAppSettings();
-  const [threads, setThreads] = useState<ThreadInfo[]>([]);
+  const resolvedTargetId = normalizeTargetId(targetKind, targetId);
+  const currentKey = targetKey(targetKind, resolvedTargetId);
+  const currentDisplayName = compactTargetLabel(targetKind, resolvedTargetId, targetName);
+
+  // Threads belonging to the currently inspected target (for the selector / fresh state).
+  const [targetThreads, setTargetThreads] = useState<ThreadInfo[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(true);
   const [threadsError, setThreadsError] = useState<string | null>(null);
   const [threadsNonce, setThreadsNonce] = useState(0);
+
+  // Active conversation — persists across target prop changes.
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [activeThread, setActiveThread] = useState<ThreadInfo | null>(null);
+  const [chatTarget, setChatTarget] = useState<ChatTarget | null>(null);
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState<string | null>(null);
@@ -119,45 +159,138 @@ export function AskPanel({
 
   const activeRunRef = useRef<ActiveRun | null>(null);
   const loadSeqRef = useRef(0);
+  const targetSeqRef = useRef(0);
+  const lastListedKeyRef = useRef<string | null>(null);
+  const suppressAutoSelectRef = useRef(false);
+  const conversationRef = useRef(false);
   const lastQuestionRef = useRef("");
   const messagesBoxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const nameMap = useMemo(() => agentNameMap(agents), [agents]);
-  const nameFor = useCallback(
-    (id: string | null | undefined) => (id ? (nameMap[id] ?? agentDisplayName(id)) : "Agent"),
-    [nameMap],
-  );
-  const thread = useMemo(
-    () => threads.find((t) => t.id === activeThreadId) ?? null,
-    [threads, activeThreadId],
-  );
+  const currentTargetRef = useRef({
+    kind: targetKind,
+    id: resolvedTargetId,
+    name: targetName,
+  });
+  currentTargetRef.current = { kind: targetKind, id: resolvedTargetId, name: targetName };
 
-  const upsertThread = useCallback((t: ThreadInfo) => {
-    setThreads((prev) => sortThreads([t, ...prev.filter((x) => x.id !== t.id)]));
+  const activeThreadIdRef = useRef<string | null>(null);
+  const activeThreadRef = useRef<ThreadInfo | null>(null);
+  const chatTargetRef = useRef<ChatTarget | null>(null);
+
+  const conversationActive =
+    activeThreadId !== null || streaming !== null || messages.length > 0;
+  conversationRef.current = conversationActive;
+
+  const setActiveThreadIdSafe = useCallback((id: string | null) => {
+    activeThreadIdRef.current = id;
+    setActiveThreadId(id);
   }, []);
 
-  const loadThreadData = useCallback(async (threadId: string | null, silent: boolean) => {
-    const seq = ++loadSeqRef.current;
-    setMessagesError(null);
-    if (!threadId) {
+  const setActiveThreadMeta = useCallback((t: ThreadInfo | null) => {
+    activeThreadRef.current = t;
+    setActiveThread(t);
+  }, []);
+
+  const setChatTargetSafe = useCallback((next: ChatTarget | null) => {
+    chatTargetRef.current = next;
+    setChatTarget(next);
+  }, []);
+
+  const nameMap = useMemo(() => agentNameMap(agents), [agents]);
+  const nameFor = useCallback(
+    (id: string | null | undefined) =>
+      id ? (nameMap[id] ?? agentDisplayName(id)) : t("Agent"),
+    [nameMap, t],
+  );
+
+  const buildChatTarget = useCallback(
+    (kind: TargetKind, id: string, prev?: ChatTarget | null): ChatTarget => {
+      const nid = normalizeTargetId(kind, id);
+      const cur = currentTargetRef.current;
+      const curMatches = cur.kind === kind && cur.id === nid;
+      const prevMatches = Boolean(
+        prev &&
+          prev.kind === kind &&
+          normalizeTargetId(prev.kind, prev.id) === nid &&
+          prev.name,
+      );
+      let name: string | null = prevMatches && prev ? prev.name : null;
+      if (curMatches) {
+        const trimmed = cur.name.trim();
+        if (trimmed) {
+          name = compactTargetLabel(kind, nid, trimmed);
+          rememberTargetName(kind, nid, name);
+        } else if (!name) {
+          name = getKnownTargetName(kind, nid);
+        }
+      }
+      if (!name) name = getKnownTargetName(kind, nid);
+      if (!name && kind === "folder") name = folderAnchorLabel(nid);
+      return { kind, id: nid, name };
+    },
+    [],
+  );
+
+  const upsertTargetThread = useCallback((t: ThreadInfo) => {
+    const cur = currentTargetRef.current;
+    if (threadTargetKey(t) !== targetKey(cur.kind, cur.id)) return;
+    setTargetThreads((prev) => sortThreads([t, ...prev.filter((x) => x.id !== t.id)]));
+  }, []);
+
+  const loadThreadData = useCallback(
+    async (threadId: string | null, silent: boolean) => {
+      const seq = ++loadSeqRef.current;
+      setMessagesError(null);
+      if (!threadId) {
+        setMessages([]);
+        setMessagesLoading(false);
+        return;
+      }
+      if (!silent) setMessagesLoading(true);
+      try {
+        const detail = await getThread(threadId);
+        if (loadSeqRef.current !== seq) return;
+        setMessages(Array.isArray(detail.messages) ? detail.messages : []);
+        setMessagesLoading(false);
+        const t = detail.thread;
+        if (t) {
+          upsertTargetThread(t);
+          if (activeThreadIdRef.current === t.id) {
+            setActiveThreadMeta(t);
+            setChatTargetSafe(buildChatTarget(t.targetKind, t.targetId, chatTargetRef.current));
+          }
+        }
+      } catch (e) {
+        if (loadSeqRef.current !== seq) return;
+        setMessagesLoading(false);
+        if (!silent) setMessagesError(errMsg(e));
+      }
+    },
+    [upsertTargetThread, setActiveThreadMeta, setChatTargetSafe, buildChatTarget],
+  );
+
+  const openThread = useCallback(
+    (t: ThreadInfo) => {
+      conversationRef.current = true;
+      setActiveThreadIdSafe(t.id);
+      setActiveThreadMeta(t);
+      setChatTargetSafe(buildChatTarget(t.targetKind, t.targetId, chatTargetRef.current));
+      setConfirmDelete(false);
+      setDeleteError(null);
+      setStreaming(null);
       setMessages([]);
-      setMessagesLoading(false);
-      return;
-    }
-    if (!silent) setMessagesLoading(true);
-    try {
-      const detail = await getThread(threadId);
-      if (loadSeqRef.current !== seq) return;
-      setMessages(Array.isArray(detail.messages) ? detail.messages : []);
-      setMessagesLoading(false);
-      if (detail.thread) upsertThread(detail.thread);
-    } catch (e) {
-      if (loadSeqRef.current !== seq) return;
-      setMessagesLoading(false);
-      if (!silent) setMessagesError(errMsg(e));
-    }
-  }, [upsertThread]);
+      setMessagesError(null);
+      void loadThreadData(t.id, false);
+    },
+    [
+      setActiveThreadIdSafe,
+      setActiveThreadMeta,
+      setChatTargetSafe,
+      buildChatTarget,
+      loadThreadData,
+    ],
+  );
 
   const cancelActiveSilently = useCallback(() => {
     const a = activeRunRef.current;
@@ -168,48 +301,106 @@ export function AskPanel({
     void cancelExplain(a.requestId).catch(() => {});
   }, []);
 
-  // Initial load / reset per target (+ retry nonce for the thread list).
+  // List threads for the currently inspected target. Never touches an active conversation;
+  // only auto-opens the latest thread when there is no conversation yet.
   useEffect(() => {
+    const key = targetKey(targetKind, resolvedTargetId);
+    const keyChanged = lastListedKeyRef.current !== key;
+    if (keyChanged) {
+      lastListedKeyRef.current = key;
+      suppressAutoSelectRef.current = false;
+      setTargetThreads([]);
+    }
     let alive = true;
-    cancelActiveSilently();
-    loadSeqRef.current += 1;
-    setThreads([]);
+    const seq = ++targetSeqRef.current;
     setThreadsLoading(true);
     setThreadsError(null);
-    setActiveThreadId(null);
-    setMessages([]);
-    setMessagesLoading(false);
-    setMessagesError(null);
-    setInput("");
-    setStreaming(null);
-    setConfirmDelete(false);
-    setDeleteError(null);
-    setDeleting(false);
 
-    listThreads(targetKind, targetId)
+    listThreads(targetKind, resolvedTargetId)
       .then((list) => {
-        if (!alive) return;
+        if (!alive || targetSeqRef.current !== seq) return;
         const sorted = sortThreads(Array.isArray(list) ? list : []);
-        setThreads(sorted);
+        setTargetThreads(sorted);
         setThreadsLoading(false);
-        const first = sorted[0] ?? null;
-        if (first) {
-          setActiveThreadId(first.id);
-          void loadThreadData(first.id, false);
+        if (!conversationRef.current && !suppressAutoSelectRef.current) {
+          const first = sorted[0] ?? null;
+          if (first) openThread(first);
         }
       })
       .catch((e) => {
-        if (!alive) return;
+        if (!alive || targetSeqRef.current !== seq) return;
         setThreadsError(errMsg(e));
         setThreadsLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [targetKind, targetId, threadsNonce, cancelActiveSilently, loadThreadData]);
+  }, [targetKind, resolvedTargetId, threadsNonce, openThread]);
 
-  // Cancel an in-flight ask if the panel unmounts.
+  // Cancel an in-flight ask only when the panel really unmounts (not on target switches).
   useEffect(() => () => cancelActiveSilently(), [cancelActiveSilently]);
+
+  useEffect(() => {
+    onConversationActiveChange?.(conversationActive);
+  }, [conversationActive, onConversationActiveChange]);
+
+  // Remember the current target's display name so switching away keeps a readable anchor label.
+  useEffect(() => {
+    if (!targetName.trim()) return;
+    rememberTargetName(
+      targetKind,
+      resolvedTargetId,
+      compactTargetLabel(targetKind, resolvedTargetId, targetName),
+    );
+  }, [targetKind, resolvedTargetId, targetName]);
+
+  // Resolve the active chat anchor name (current target name wins; elsewhere use cache/fetch).
+  const chatKind = chatTarget?.kind ?? null;
+  const chatId = chatTarget?.id ?? null;
+  useEffect(() => {
+    if (!chatKind || !chatId) return;
+    const key = targetKey(chatKind, chatId);
+    const cur = currentTargetRef.current;
+    const apply = (name: string) => {
+      const prev = chatTargetRef.current;
+      if (!prev) return;
+      if (targetKey(prev.kind, prev.id) !== key) return;
+      if (prev.name === name) return;
+      const next = { ...prev, name };
+      chatTargetRef.current = next;
+      setChatTarget(next);
+    };
+
+    if (key === targetKey(cur.kind, cur.id)) {
+      const trimmed = cur.name.trim();
+      if (trimmed) {
+        const compact = compactTargetLabel(chatKind, chatId, trimmed);
+        rememberTargetName(chatKind, chatId, compact);
+        apply(compact);
+        return;
+      }
+      if (chatKind === "folder") {
+        apply(folderAnchorLabel(chatId));
+        return;
+      }
+      // Node name is still loading in the inspector; its targetName prop will update this.
+      return;
+    }
+
+    const known = getKnownTargetName(chatKind, chatId);
+    if (known) {
+      apply(known);
+      return;
+    }
+    let alive = true;
+    void resolveTargetName(chatKind, chatId).then((name) => {
+      if (!alive || name === UNKNOWN_ANCHOR_FALLBACK) return;
+      apply(name);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [chatKind, chatId, targetKind, resolvedTargetId, targetName]);
 
   const elapsed = streaming ? Math.max(0, Math.floor((now - streaming.startedAt) / 1000)) : 0;
   useEffect(() => {
@@ -236,48 +427,48 @@ export function AskPanel({
 
   const selectThread = (t: ThreadInfo) => {
     if (streaming?.running || t.id === activeThreadId) return;
-    setActiveThreadId(t.id);
-    setConfirmDelete(false);
-    setDeleteError(null);
-    setStreaming(null);
-    setMessages([]);
-    void loadThreadData(t.id, false);
+    openThread(t);
   };
 
-  const newQuestion = () => {
+  const startNewChat = (opts?: { clearInput?: boolean }) => {
     if (streaming?.running) return;
+    const cur = currentTargetRef.current;
     loadSeqRef.current += 1;
-    setActiveThreadId(null);
+    suppressAutoSelectRef.current = true;
+    conversationRef.current = false;
+    setActiveThreadIdSafe(null);
+    setActiveThreadMeta(null);
+    setChatTargetSafe(buildChatTarget(cur.kind, cur.id, null));
     setStreaming(null);
     setMessages([]);
     setMessagesError(null);
     setMessagesLoading(false);
     setConfirmDelete(false);
     setDeleteError(null);
-    setInput("");
+    if (opts?.clearInput) setInput("");
     window.requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   const deleteActiveThread = async () => {
-    const target = threads.find((t) => t.id === activeThreadId);
+    const target = activeThread ?? targetThreads.find((t) => t.id === activeThreadId) ?? null;
     if (!target || deleting) return;
     setDeleting(true);
     setDeleteError(null);
     try {
       await deleteThread(target.id);
-      const rest = threads.filter((t) => t.id !== target.id);
-      setThreads(rest);
-      setConfirmDelete(false);
-      if (activeThreadId === target.id) {
+      setTargetThreads((prev) => prev.filter((t) => t.id !== target.id));
+      if (activeThreadIdRef.current === target.id) {
+        loadSeqRef.current += 1;
+        suppressAutoSelectRef.current = true;
+        conversationRef.current = false;
+        setActiveThreadIdSafe(null);
+        setActiveThreadMeta(null);
+        setChatTargetSafe(null);
         setStreaming(null);
-        const next = rest[0] ?? null;
-        setActiveThreadId(next?.id ?? null);
         setMessages([]);
-        if (next) void loadThreadData(next.id, false);
-        else {
-          loadSeqRef.current += 1;
-          setMessagesLoading(false);
-        }
+        setMessagesError(null);
+        setMessagesLoading(false);
+        setConfirmDelete(false);
       }
     } catch (e) {
       setDeleteError(errMsg(e));
@@ -289,12 +480,33 @@ export function AskPanel({
   const send = (questionArg?: string, opts?: { retry?: boolean }) => {
     const rawQuestion = (questionArg ?? input).trim();
     if (!rawQuestion || !selectedAgent || activeRunRef.current) return;
+    const cur = currentTargetRef.current;
+    const threadIdAtSend = activeThreadIdRef.current;
+    const prevChat = chatTargetRef.current;
+
+    let anchor: ChatTarget;
+    if (threadIdAtSend) {
+      const meta = activeThreadRef.current;
+      if (prevChat) anchor = prevChat;
+      else if (meta) anchor = buildChatTarget(meta.targetKind, meta.targetId, null);
+      else anchor = buildChatTarget(cur.kind, cur.id, null);
+    } else if (opts?.retry && prevChat) {
+      anchor = prevChat;
+    } else {
+      anchor = buildChatTarget(cur.kind, cur.id, null);
+    }
+
+    const anchorMatchesCurrent =
+      anchor.kind === cur.kind && normalizeTargetId(anchor.kind, anchor.id) === cur.id;
+    const contextNodeId =
+      threadIdAtSend !== null && cur.kind === "node" && !anchorMatchesCurrent ? cur.id : null;
+
     const requestId = genRequestId();
-    const threadIdAtSend = activeThreadId;
     const startedAt = Date.now();
     lastQuestionRef.current = rawQuestion;
     // Invalidate any in-flight thread refresh so it cannot overwrite this new optimistic turn.
     loadSeqRef.current += 1;
+    conversationRef.current = true;
 
     if (!opts?.retry) {
       setInput("");
@@ -311,11 +523,12 @@ export function AskPanel({
     setMessagesError(null);
     setDeleteError(null);
     setConfirmDelete(false);
+    setChatTargetSafe(buildChatTarget(anchor.kind, anchor.id, prevChat));
     setNow(startedAt);
     setStreaming({
       requestId,
       content: "",
-      status: "Thinking…",
+      status: t("Thinking…"),
       startedAt,
       running: true,
       error: null,
@@ -340,13 +553,19 @@ export function AskPanel({
       local.unsub?.();
       activeRunRef.current = null;
       setStreaming(null);
-      if (newThread) {
-        upsertThread(newThread);
-        setActiveThreadId(newThread.id);
+      const threadInfo = newThread ?? null;
+      const tid = threadInfo?.id ?? threadIdAtSend;
+      if (threadInfo) {
+        setActiveThreadIdSafe(threadInfo.id);
+        setActiveThreadMeta(threadInfo);
+        upsertTargetThread(threadInfo);
+        setChatTargetSafe(
+          buildChatTarget(threadInfo.targetKind, threadInfo.targetId, chatTargetRef.current),
+        );
+      } else if (threadIdAtSend) {
+        setActiveThreadIdSafe(threadIdAtSend);
       }
-      const tid = newThread?.id ?? threadIdAtSend;
       if (tid) {
-        if (!newThread) setActiveThreadId(tid);
         if (reply) setMessages((prev) => [...prev, reply]);
         // Authoritative refresh in the background (replaces optimistic ids with stored rows).
         void loadThreadData(tid, true);
@@ -360,31 +579,37 @@ export function AskPanel({
       settled = true;
       local.unsub?.();
       activeRunRef.current = null;
-      patch({ running: false, status: "Failed", error: message || "The agent returned an error." });
+      patch({
+        running: false,
+        status: t("Failed"),
+        error: message || t("The agent returned an error."),
+      });
     };
 
     local.unsub = subscribeAsk(requestId, (ev) => {
       if (activeRunRef.current !== local || local.cancelled) return;
       if (ev.type === "status") {
-        patch({ status: ev.message?.trim() || "Thinking…", running: true });
+        patch({ status: ev.message?.trim() || t("Thinking…"), running: true });
       } else if (ev.type === "chunk") {
         acc += ev.delta ?? "";
         patch({ content: acc });
       } else if (ev.type === "done") {
         if (ev.reply && (ev.thread || threadIdAtSend)) finalize(ev.thread ?? null, ev.reply);
       } else if (ev.type === "error") {
-        fail(ev.message?.trim() || "The agent run failed.");
+        fail(ev.message?.trim() || t("The agent run failed."));
       }
     });
 
     askQuestion({
       requestId,
       threadId: threadIdAtSend,
-      targetKind,
-      targetId,
+      targetKind: anchor.kind,
+      targetId: anchor.id,
       question: rawQuestion,
       agent: selectedAgent,
       model: getModelForAgent(selectedAgent),
+      language: getUiLanguage(),
+      ...(contextNodeId ? { contextNodeId } : {}),
     })
       .then((res) => {
         if (activeRunRef.current === local && !local.cancelled) finalize(res.thread, res.reply);
@@ -403,80 +628,150 @@ export function AskPanel({
     void cancelExplain(a.requestId).catch(() => {});
     setStreaming((prev) =>
       prev && prev.requestId === a.requestId
-        ? { ...prev, running: false, cancelled: true, status: "Cancelled", error: null }
+        ? { ...prev, running: false, cancelled: true, status: t("Cancelled"), error: null }
         : prev,
     );
   };
 
-  const threadAgentLabel = nameFor(thread?.agent ?? selectedAgent);
+  const anchorDisplayName = useMemo(() => {
+    if (!chatTarget) return "";
+    if (chatTarget.kind === targetKind && chatTarget.id === resolvedTargetId) {
+      const hasCurrentName = targetKind === "folder" || targetName.trim().length > 0;
+      return hasCurrentName ? currentDisplayName : (chatTarget.name ?? currentDisplayName);
+    }
+    if (chatTarget.name) return chatTarget.name;
+    if (chatTarget.kind === "folder") return folderAnchorLabel(chatTarget.id);
+    return getKnownTargetName(chatTarget.kind, chatTarget.id) ?? UNKNOWN_ANCHOR_FALLBACK;
+  }, [chatTarget, targetKind, resolvedTargetId, targetName, currentDisplayName]);
+
+  const chatTargetKey = chatTarget ? targetKey(chatTarget.kind, chatTarget.id) : null;
+  const showContextBar =
+    conversationActive && chatTarget !== null && chatTargetKey !== currentKey;
+
+  const visibleThreads = useMemo(() => {
+    const list = targetThreads.map((t) =>
+      activeThread && t.id === activeThread.id ? activeThread : t,
+    );
+    if (activeThread && !list.some((t) => t.id === activeThread.id)) {
+      list.unshift(activeThread);
+    }
+    return list;
+  }, [targetThreads, activeThread]);
+
+  const threadAgentLabel = nameFor(activeThread?.agent ?? selectedAgent);
   const busy = Boolean(streaming?.running);
   const askModel = selectedAgent ? getModelForAgent(selectedAgent) : null;
-  const showThreadBar = threads.length > 1 || activeThreadId !== null;
+  const showThreadBar = visibleThreads.length > 0 || activeThreadId !== null;
+  const headName = conversationActive ? anchorDisplayName || currentDisplayName : currentDisplayName;
+
+  const placeholder = !selectedAgent
+    ? t("Install a coding-agent CLI to ask questions")
+    : showContextBar
+      ? targetKind === "node"
+        ? t("Ask a follow-up — includes {name} as context…", { name: currentDisplayName })
+        : t("Ask a follow-up about this chat…")
+      : targetKind === "folder"
+        ? t("Ask a follow-up about this folder…")
+        : t("Ask a follow-up about this symbol…");
+
+  const shownHeadName = headName === UNKNOWN_ANCHOR_FALLBACK ? t("previous symbol") : headName;
+  const shownAnchorName =
+    anchorDisplayName === UNKNOWN_ANCHOR_FALLBACK ? t("previous symbol") : anchorDisplayName;
 
   return (
-    <section className="ask-panel" aria-label="Ask follow-up questions">
+    <section className="ask-panel" aria-label={t("Ask follow-up questions")}>
       <div className="ask-head">
         <span className="ask-head-note">
-          Follow-ups on <strong>{targetName}</strong>
+          {conversationActive ? t("Chat about") : t("Follow-ups on")}{" "}
+          <strong title={shownHeadName}>{shownHeadName}</strong>
         </span>
         {selectedAgent ? (
           <span
             className="ask-head-model"
-            title={askModel ? `Model: ${askModel}` : "Using the agent's default model"}
+            title={
+              askModel
+                ? t("Model: {model}", { model: askModel })
+                : t("Using the agent's default model")
+            }
           >
-            {askModel ?? "Default model"}
+            {askModel ?? t("Default model")}
           </span>
         ) : null}
       </div>
 
       {threadsError ? (
         <div className="inline-error ask-inline-error">
-          <AlertTriangle size={13} /> Couldn’t load threads: {threadsError}
+          <AlertTriangle size={13} /> {t("Couldn’t load threads: {error}", { error: threadsError })}
           <button type="button" className="link-btn" onClick={() => setThreadsNonce((n) => n + 1)}>
-            Retry
+            {t("Retry")}
           </button>
         </div>
       ) : null}
 
       {showThreadBar ? (
         <div className="thread-bar">
-          <div className="thread-chips" role="tablist" aria-label="Conversation threads">
-            {threads.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={t.id === activeThreadId}
-                className={`thread-chip${t.id === activeThreadId ? " is-active" : ""}`}
-                onClick={() => selectThread(t)}
-                disabled={busy}
-                title={`${t.title || "Untitled thread"} · updated ${formatRelativeTime(t.updatedAt)}`}
-              >
-                {truncate(t.title || "Untitled thread", 24)}
-              </button>
-            ))}
+          <div className="thread-chips" role="tablist" aria-label={t("Conversation threads")}>
+            {visibleThreads.map((th) => {
+              const pinned = threadTargetKey(th) !== currentKey;
+              return (
+                <button
+                  key={th.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={th.id === activeThreadId}
+                  aria-label={
+                    pinned
+                      ? t("Pinned chat about {anchor}: {title}", {
+                          anchor: shownAnchorName,
+                          title: th.title || t("Untitled thread"),
+                        })
+                      : undefined
+                  }
+                  className={`thread-chip${th.id === activeThreadId ? " is-active" : ""}${
+                    pinned ? " thread-chip--pinned" : ""
+                  }`}
+                  onClick={() => selectThread(th)}
+                  disabled={busy}
+                  title={
+                    pinned
+                      ? t("About {anchor} · {title} · updated {time}", {
+                          anchor: shownAnchorName,
+                          title: th.title || t("Untitled thread"),
+                          time: formatRelativeTime(th.updatedAt),
+                        })
+                      : t("{title} · updated {time}", {
+                          title: th.title || t("Untitled thread"),
+                          time: formatRelativeTime(th.updatedAt),
+                        })
+                  }
+                >
+                  {pinned ? <Pin size={10} aria-hidden="true" /> : null}
+                  {truncate(th.title || t("Untitled thread"), pinned ? 20 : 24)}
+                </button>
+              );
+            })}
             <button
               type="button"
               className={`thread-chip thread-chip--new${activeThreadId === null ? " is-active" : ""}`}
-              onClick={newQuestion}
+              onClick={() => startNewChat({ clearInput: true })}
               disabled={busy}
-              title="Start a new question thread"
+              title={t("Start a new question thread")}
             >
-              <Plus size={11} /> New
+              <Plus size={11} /> {t("New")}
             </button>
           </div>
           {activeThreadId ? (
             <div className="thread-actions">
               {confirmDelete ? (
                 <span className="thread-confirm">
-                  Delete thread?
+                  {t("Delete thread?")}
                   <button
                     type="button"
                     className="link-btn link-btn--danger"
                     onClick={() => void deleteActiveThread()}
                     disabled={deleting}
                   >
-                    {deleting ? "Deleting…" : "Yes, delete"}
+                    {deleting ? t("Deleting…") : t("Yes, delete")}
                   </button>
                   <button
                     type="button"
@@ -484,15 +779,15 @@ export function AskPanel({
                     onClick={() => setConfirmDelete(false)}
                     disabled={deleting}
                   >
-                    Cancel
+                    {t("Cancel")}
                   </button>
                 </span>
               ) : (
                 <button
                   type="button"
                   className="icon-btn icon-btn--sm"
-                  title="Delete this thread"
-                  aria-label="Delete this thread"
+                  title={t("Delete this thread")}
+                  aria-label={t("Delete this thread")}
                   onClick={() => setConfirmDelete(true)}
                   disabled={busy}
                 >
@@ -505,47 +800,109 @@ export function AskPanel({
       ) : null}
       {deleteError ? (
         <div className="inline-error ask-inline-error">
-          <AlertTriangle size={13} /> Couldn’t delete thread: {deleteError}
+          <AlertTriangle size={13} /> {t("Couldn’t delete thread: {error}", { error: deleteError })}
+        </div>
+      ) : null}
+
+      {showContextBar ? (
+        <div className="ask-context-bar" aria-label={t("Chat context")}>
+          <div className="ask-context-row">
+            <div className="ask-context-text">
+              <span className="ask-context-item">
+                {t("Continuing chat about")}{" "}
+                <strong className="ask-context-name" title={shownAnchorName}>
+                  {shownAnchorName}
+                </strong>
+              </span>
+              <span className="ask-context-sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="ask-context-item">
+                {t("Now viewing")}{" "}
+                <strong className="ask-context-name" title={currentDisplayName}>
+                  {currentDisplayName}
+                </strong>
+              </span>
+            </div>
+            <button
+              type="button"
+              className="ask-new-chat"
+              onClick={() => startNewChat()}
+              disabled={busy}
+              title={
+                busy
+                  ? t("Stop the current answer to start a new chat")
+                  : t("Start a new chat anchored to {name}", { name: currentDisplayName })
+              }
+            >
+              <Plus size={11} aria-hidden="true" />
+              <span className="ask-new-chat-label">
+                {t("New chat about")}{" "}
+                <strong className="ask-context-name" title={currentDisplayName}>
+                  {currentDisplayName}
+                </strong>
+              </span>
+            </button>
+          </div>
+          <div className="ask-context-hint">
+            {targetKind === "node" ? (
+              <>
+                {t("Your next message will include")}{" "}
+                <strong className="ask-context-inline" title={currentDisplayName}>
+                  {currentDisplayName}
+                </strong>{" "}
+                {t("as context.")}
+              </>
+            ) : (
+              <>
+                {t("The chat stays about")}{" "}
+                <strong className="ask-context-inline" title={shownAnchorName}>
+                  {shownAnchorName}
+                </strong>{" "}
+                {t("— folders aren’t added as context.")}
+              </>
+            )}
+          </div>
         </div>
       ) : null}
 
       <div className="ask-messages" ref={messagesBoxRef}>
-        {threadsLoading ? (
+        {threadsLoading && !conversationActive ? (
           <div className="ask-state">
-            <LoaderCircle size={13} className="spin" /> Loading conversations…
+            <LoaderCircle size={13} className="spin" /> {t("Loading conversations…")}
           </div>
         ) : null}
 
         {messagesError ? (
           <div className="inline-error ask-inline-error">
-            <AlertTriangle size={13} /> Couldn’t load thread: {messagesError}
+            <AlertTriangle size={13} /> {t("Couldn’t load thread: {error}", { error: messagesError })}
             <button
               type="button"
               className="link-btn"
               onClick={() => void loadThreadData(activeThreadId, false)}
             >
-              Retry
+              {t("Retry")}
             </button>
           </div>
         ) : null}
 
         {messagesLoading && messages.length === 0 ? (
           <div className="ask-state">
-            <LoaderCircle size={13} className="spin" /> Loading thread…
+            <LoaderCircle size={13} className="spin" /> {t("Loading thread…")}
           </div>
         ) : null}
 
-        {!threadsLoading &&
-        !messagesLoading &&
-        !threadsError &&
-        messages.length === 0 &&
-        !streaming &&
-        !messagesError ? (
+        {!conversationActive && !threadsLoading && !threadsError && !messagesError ? (
           <div className="ask-empty">
-            <div className="ask-empty-title">No questions yet</div>
+            <div className="ask-empty-title">
+              {visibleThreads.length > 0 ? t("Start a new question") : t("No questions yet")}
+            </div>
             <p>
-              Ask about <strong>{targetName}</strong> — how it works, why it exists, or what might
-              break if you change it.
+              {t("Ask about")} <strong title={currentDisplayName}>{currentDisplayName}</strong>{" "}
+              {t("— how it works, why it exists, or what might break if you change it.")}
+            </p>
+            <p className="ask-empty-tip">
+              {t("Tip: you can click other symbols while chatting — they’re added as context.")}
             </p>
           </div>
         ) : null}
@@ -554,7 +911,7 @@ export function AskPanel({
           <MessageBubble
             key={m.id}
             message={m}
-            agentLabel={m.role === "assistant" ? threadAgentLabel : "You"}
+            agentLabel={m.role === "assistant" ? threadAgentLabel : t("You")}
             onNavigateCitation={onNavigateCitation}
           />
         ))}
@@ -568,9 +925,11 @@ export function AskPanel({
                   <LoaderCircle size={11} className="spin" /> {streaming.status} · {elapsed}s
                 </span>
               ) : null}
-              {streaming.cancelled ? <span className="stream-state">Cancelled</span> : null}
+              {streaming.cancelled ? (
+                <span className="stream-state">{t("Cancelled")}</span>
+              ) : null}
               {streaming.error ? (
-                <span className="stream-state stream-state--error">Failed</span>
+                <span className="stream-state stream-state--error">{t("Failed")}</span>
               ) : null}
             </div>
             {streaming.content ? (
@@ -594,12 +953,12 @@ export function AskPanel({
                   onClick={() => send(streaming.question, { retry: true })}
                   disabled={!selectedAgent}
                 >
-                  <RefreshCw size={12} /> Retry
+                  <RefreshCw size={12} /> {t("Retry")}
                 </button>
               </div>
             ) : null}
             {streaming.cancelled ? (
-              <div className="stream-note">Stopped — partial answer kept above.</div>
+              <div className="stream-note">{t("Stopped — partial answer kept above.")}</div>
             ) : null}
           </div>
         ) : null}
@@ -610,13 +969,7 @@ export function AskPanel({
           ref={inputRef}
           className="ask-input"
           rows={2}
-          placeholder={
-            selectedAgent
-              ? targetKind === "folder"
-                ? "Ask a follow-up about this folder…"
-                : "Ask a follow-up about this symbol…"
-              : "Install a coding-agent CLI to ask questions"
-          }
+          placeholder={placeholder}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(ev) => {
@@ -626,24 +979,24 @@ export function AskPanel({
             }
           }}
           disabled={!selectedAgent}
-          aria-label="Ask a follow-up question"
+          aria-label={t("Ask a follow-up question")}
         />
         <div className="ask-composer-row">
           <span className="ask-composer-hint">
             {busy
-              ? "Answering — Stop to cancel"
+              ? t("Answering — Stop to cancel")
               : selectedAgent
-                ? "Enter to send · Shift+Enter for a new line"
-                : "No coding-agent CLI available"}
+                ? t("Enter to send · Shift+Enter for a new line")
+                : t("No coding-agent CLI available")}
           </span>
           {busy ? (
             <button
               type="button"
               className="btn btn-ghost btn-sm ask-stop"
               onClick={cancelAsk}
-              title="Cancel this answer"
+              title={t("Cancel this answer")}
             >
-              <Square size={10} /> Stop
+              <Square size={10} /> {t("Stop")}
             </button>
           ) : (
             <button
@@ -652,14 +1005,14 @@ export function AskPanel({
               onClick={() => send()}
               disabled={!selectedAgent || !input.trim()}
             >
-              <Send size={12} /> Ask
+              <Send size={12} /> {t("Ask")}
             </button>
           )}
         </div>
       </div>
       {!selectedAgent && !busy ? (
         <div className="ask-agent-note">
-          No coding-agent CLI found — install Claude Code, Codex, or opencode to enable Ask.
+          {t("No coding-agent CLI found — install Claude Code, Codex, or opencode to enable Ask.")}
         </div>
       ) : null}
     </section>

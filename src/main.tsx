@@ -8,6 +8,8 @@ import "./styles/views.css";
 import "./styles/navigation.css";
 import "./styles/entries.css";
 import "./styles/settings.css";
+import "./styles/review.css";
+import "./styles/rules.css";
 import App from "./App";
 
 /**

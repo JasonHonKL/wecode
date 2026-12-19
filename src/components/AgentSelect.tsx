@@ -1,4 +1,5 @@
 import type { AgentId, AgentInfo } from "../types/wire";
+import { useI18n } from "../i18n";
 
 interface AgentSelectProps {
   agents: AgentInfo[];
@@ -24,15 +25,17 @@ export function AgentSelect({
   disabled = false,
   id,
 }: AgentSelectProps) {
+  const { t } = useI18n();
   const installed = agents.filter((a) => a.installed);
-  const placeholder = agentsLoading && installed.length === 0 ? "Detecting agents…" : "No agent installed";
+  const placeholder =
+    agentsLoading && installed.length === 0 ? t("Detecting agents…") : t("No agent installed");
   const value = selectedAgent ?? installed[0]?.id ?? "";
   return (
     <select
       id={id}
       className="agent-select"
-      aria-label="Coding agent"
-      title="Coding agent used for Explain and Ask"
+      aria-label={t("Coding agent")}
+      title={t("Coding agent used for Explain and Ask")}
       value={value}
       disabled={disabled || installed.length === 0}
       onChange={(e) => {

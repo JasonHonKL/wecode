@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { t } from "../i18n";
 import type {
   AgentId,
   AgentInfo,
@@ -11,10 +12,13 @@ import type {
   AskEvent,
   AskRequest,
   AskResult,
+  BriefCoverage,
   CallFlowPayload,
   EntryPath,
   EntryPointsPayload,
+  ExplainChangeRequest,
   ExplainEvent,
+  ExplainPrOverviewRequest,
   ExplainRequest,
   FileTreeNode,
   GraphStats,
@@ -22,12 +26,19 @@ import type {
   IndexProgress,
   IndexSummary,
   MapPayload,
+  LanguageSetting,
   NodeDetail,
   NodeRef,
   PathResult,
   PredictedPath,
   ProjectInfo,
+  ReviewDiffPayload,
+  ReviewFileSource,
+  ReviewOverviewPayload,
+  ReviewRules,
+  ReviewValidation,
   SearchHit,
+  ValidateReviewRequest,
   Settings,
   SourceCode,
   TargetKind,
@@ -40,7 +51,11 @@ import type {
 
 /** Opens the native folder picker. Returns null when the user cancels. */
 export async function pickProjectFolder(): Promise<string | null> {
-  const selected = await open({ directory: true, multiple: false, title: "Open project folder" });
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: t("Open project folder"),
+  });
   return typeof selected === "string" ? selected : null;
 }
 
@@ -86,8 +101,20 @@ export const detectAgents = () => invoke<AgentInfo[]>("detect_agents", {});
 /** Model ids/suggestions for an agent (opencode: live list from `opencode models`; claude/codex: common aliases). */
 export const listAgentModels = (agent: AgentId) => invoke<string[]>("list_agent_models", { agent });
 
-export const getAnnotation = (targetKind: TargetKind, targetId: string) =>
-  invoke<AnnotationRecord | null>("get_annotation", { targetKind, targetId });
+export const getAnnotation = (
+  targetKind: TargetKind,
+  targetId: string,
+  language?: LanguageSetting | null,
+) =>
+  invoke<AnnotationRecord | null>("get_annotation", {
+    targetKind,
+    targetId,
+    language: language ?? null,
+  });
+
+/** Coverage of stored briefs + the next unexplained functions for the one-click batch explain job. */
+export const getBriefCoverage = (limit = 200) =>
+  invoke<BriefCoverage>("get_brief_coverage", { limit });
 
 export const explainTarget = (request: ExplainRequest) =>
   invoke<AnnotationRecord>("explain_target", { ...request });
@@ -109,14 +136,37 @@ export const deleteThread = (threadId: string) =>
 export const getSettings = () => invoke<Settings>("get_settings", {});
 export const setSettings = (settings: Settings) => invoke<Settings>("set_settings", { settings });
 
-export const listWorktrees = () => invoke<WorktreeInfo[]>("list_worktrees", {});
+export const getReviewRules = () => invoke<ReviewRules>("get_review_rules", {});
+export const setReviewRules = (rules: ReviewRules) =>
+  invoke<ReviewRules>("set_review_rules", { rules });
+/** Fast deterministic checks only (pattern / path rules). */
+export const runReviewChecks = (worktreePath: string, baseBranch?: string | null) =>
+  invoke<ReviewValidation>("run_review_checks", { worktreePath, baseBranch: baseBranch ?? null });
+/** Full validation: deterministic checks + enabled agent rules (cancel via cancelExplain(requestId)). */
+export const validateReview = (request: ValidateReviewRequest) =>
+  invoke<ReviewValidation>("validate_review", { ...request });
 
+/** Explain the whole PR / change set (streams over `explain:event`, cached). */
+export const explainPrOverview = (request: ExplainPrOverviewRequest) =>
+  invoke<AnnotationRecord>("explain_pr_overview", { ...request });
+
+/** Latest cached PR-level explanation for a worktree (freshness computed by the backend). */
+export const getPrOverviewAnnotation = (
+  worktreePath: string,
+  baseBranch?: string | null,
+  language?: LanguageSetting | null,
+) =>
+  invoke<AnnotationRecord | null>("get_pr_overview_annotation", {
+    worktreePath,
+    baseBranch: baseBranch ?? null,
+    language: language ?? null,
+  });
+
+export const listWorktrees = () => invoke<WorktreeInfo[]>("list_worktrees", {});
 export const createAgentWorktree = (slug: string, branch: string, baseBranch?: string | null) =>
   invoke<WorktreeInfo>("create_agent_worktree", { slug, branch, baseBranch: baseBranch ?? null });
-
 export const getWorktreeDiff = (worktreePath: string) =>
   invoke<WorktreeChangedFile[]>("get_worktree_diff", { worktreePath });
-
 export const commitAndPushWorktree = (opts: {
   worktreePath: string;
   message: string;
@@ -125,9 +175,35 @@ export const commitAndPushWorktree = (opts: {
   prTitle?: string | null;
   prBody?: string | null;
 }) => invoke<WorktreeSyncResult>("commit_and_push_worktree", { ...opts });
-
 export const predictPromptPaths = (prompt: string, limit = 5) =>
   invoke<PredictedPath[]>("predict_prompt_paths", { prompt, limit });
+/** Branch-level changes in a worktree relative to its base branch (default: auto-detected main/master). */
+export const getReviewDiff = (worktreePath: string, baseBranch?: string | null) =>
+  invoke<ReviewDiffPayload>("get_review_diff", { worktreePath, baseBranch: baseBranch ?? null });
+
+/** Files + symbol-level graph diff + local neighborhood for reviewing one worktree. */
+export const getReviewOverview = (worktreePath: string, baseBranch?: string | null) =>
+  invoke<ReviewOverviewPayload>("get_review_overview", { worktreePath, baseBranch: baseBranch ?? null });
+
+/** Ask the local agent what a changed symbol's modification does and why (streams over `explain:event`). */
+export const explainChange = (request: ExplainChangeRequest) =>
+  invoke<AnnotationRecord>("explain_change", { ...request });
+
+/** Latest cached explanation for a changed symbol (freshness computed by the backend). */
+export const getChangeAnnotation = (
+  worktreePath: string,
+  symbolId: string,
+  language?: LanguageSetting | null,
+) =>
+  invoke<AnnotationRecord | null>("get_change_annotation", {
+    worktreePath,
+    symbolId,
+    language: language ?? null,
+  });
+
+/** Read a file from a review worktree (for viewing added/modified files that aren't in the main index). */
+export const getReviewFile = (worktreePath: string, filePath: string) =>
+  invoke<ReviewFileSource>("get_review_file", { worktreePath, filePath });
 
 export function onIndexProgress(handler: (p: IndexProgress) => void): Promise<UnlistenFn> {
   return listen<IndexProgress>("index:progress", (e) => handler(e.payload));

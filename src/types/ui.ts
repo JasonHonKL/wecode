@@ -1,6 +1,6 @@
 // UI-only types (not part of the backend wire contract).
 
-export type ViewId = "graph" | "symbol" | "map" | "flow" | "entries";
+export type ViewId = "graph" | "symbol" | "map" | "flow" | "entries" | "review" | "rules";
 
 export type Selection = { kind: "node"; id: string } | { kind: "folder"; path: string };
 

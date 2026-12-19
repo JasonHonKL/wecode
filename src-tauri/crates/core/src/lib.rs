@@ -4,6 +4,7 @@
 //! tree-sitter, stores symbols and edges in SQLite (WAL + FTS5), resolves
 //! cross-file references and answers graph queries. No LLM and no Tauri types.
 
+pub mod diff;
 pub mod extract;
 pub mod indexer;
 pub mod model;
@@ -14,6 +15,7 @@ pub mod walker;
 
 pub use model::*;
 
+pub use diff::diff_graphs;
 pub use indexer::{has_index, index_project, IndexOptions, IndexProgress, IndexSummary};
 pub use query::{
     find_path, folder_content_hash, folder_files, get_call_flow, get_entry_paths, get_entry_points,
