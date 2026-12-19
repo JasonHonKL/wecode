@@ -19,13 +19,14 @@ import {
   genRequestId,
 } from "../../lib/format";
 import { cancelExplain, explainChange, getChangeAnnotation } from "../../lib/ipc";
+import { getUiLanguage } from "../../lib/appSettings";
+import { useI18n } from "../../i18n";
 import type {
   AgentId,
   AgentInfo,
   AnnotationRecord,
   BriefInput,
   Citation,
-  LanguageSetting,
   NodeRef,
 } from "../../types/wire";
 import { CitationList } from "../Citations";
@@ -38,7 +39,6 @@ interface ChangePurposeProps {
   agentsError: string | null;
   selectedAgent: AgentId | null;
   model: string | null;
-  language: LanguageSetting | null;
   onOpenPreview: (filePath: string, line?: number | null, endLine?: number | null) => void;
   /** Fresh annotation pushed from the batch "Explain all changes" run for this symbol. */
   liveRecord?: { symbolId: string; record: AnnotationRecord; tick: number } | null;
@@ -68,10 +68,11 @@ function confidenceLabel(level: string): string {
 }
 
 function InputItem({ input }: { input: BriefInput }) {
+  const { t } = useI18n();
   return (
     <li className="review-input">
       <div className="review-input-head">
-        <code className="review-input-name">{input.name || "input"}</code>
+        <code className="review-input-name">{input.name || t("input")}</code>
         {input.source ? (
           <span className="review-input-source" title={input.source}>
             {input.source}
@@ -117,11 +118,11 @@ export function ChangePurpose({
   agentsError,
   selectedAgent,
   model,
-  language,
   onOpenPreview,
   liveRecord = null,
   onRecord,
 }: ChangePurposeProps) {
+  const { t, lang } = useI18n();
   const { subscribeExplain } = useAgentEvents();
   const [record, setRecord] = useState<AnnotationRecord | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
@@ -145,7 +146,8 @@ export function ChangePurpose({
     let alive = true;
     setPhase("loading");
     setLoadError(null);
-    getChangeAnnotation(worktreePath, symbol.id, language ?? null)
+    setRecord(null);
+    getChangeAnnotation(worktreePath, symbol.id, getUiLanguage())
       .then((rec) => {
         if (!alive) return;
         setRecord(rec ?? null);
@@ -161,7 +163,7 @@ export function ChangePurpose({
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [worktreePath, symbol.id, language, loadNonce]);
+  }, [worktreePath, symbol.id, lang, loadNonce]);
 
   // A batch "Explain all changes" run finished this symbol: show it immediately,
   // cancelling any local stream so the authoritative record wins.
@@ -242,7 +244,7 @@ export function ChangePurpose({
     activeRef.current = local;
     let finished = false;
     let rawAcc = "";
-    let status = "Reading the diff…";
+    let status = t("Reading the diff…");
     const startedAt = Date.now();
 
     setRaw("");
@@ -274,7 +276,7 @@ export function ChangePurpose({
               ...prevRun,
               running: false,
               status: "Failed",
-              error: message || "The agent returned an error.",
+              error: message || t("The agent returned an error."),
             }
           : prevRun,
       );
@@ -295,7 +297,7 @@ export function ChangePurpose({
       } else if (ev.type === "done") {
         if (ev.record) finishOk(ev.record);
       } else if (ev.type === "error") {
-        finishErr(ev.message?.trim() || "The agent run failed.");
+        finishErr(ev.message?.trim() || t("The agent run failed."));
       }
     });
 
@@ -305,7 +307,7 @@ export function ChangePurpose({
       symbolId: symbol.id,
       agent: selectedAgent,
       model: model ?? null,
-      language: language ?? null,
+      language: getUiLanguage(),
       force,
     })
       .then((rec) => {
@@ -329,17 +331,17 @@ export function ChangePurpose({
   };
 
   return (
-    <section className="review-block review-purpose-block" aria-label="Purpose">
+    <section className="review-block review-purpose-block" aria-label={t("Purpose")}>
       <div className="review-block-head">
-        <div className="section-label">Purpose</div>
+        <div className="section-label">{t("Purpose")}</div>
         <div className="review-block-tools">
           {record && brief ? (
             <span
               className={`review-confidence is-${brief.confidence}`}
-              title={`Model confidence: ${brief.confidence}`}
+              title={t("Model confidence: {level}", { level: t(brief.confidence) })}
             >
               <span className="review-confidence-dot" aria-hidden="true" />
-              {confidenceLabel(brief.confidence)} confidence
+              {t(`${confidenceLabel(brief.confidence)} confidence`)}
             </span>
           ) : null}
           {record ? (
@@ -348,8 +350,8 @@ export function ChangePurpose({
               className="icon-btn icon-btn--sm"
               onClick={() => startExplain(true)}
               disabled={!canExplain}
-              title={stale ? "Regenerate this explanation" : "Regenerate explanation"}
-              aria-label="Regenerate explanation"
+              title={stale ? t("Regenerate this explanation") : t("Regenerate explanation")}
+              aria-label={t("Regenerate explanation")}
             >
               <RefreshCw size={13} className={running ? "spin" : ""} />
             </button>
@@ -359,7 +361,7 @@ export function ChangePurpose({
 
       {phase === "loading" && !record && !run ? (
         <div className="review-explain-loading" role="status">
-          <LoaderCircle size={12} className="spin" /> Checking for a saved explanation…
+          <LoaderCircle size={12} className="spin" /> {t("Checking for a saved explanation…")}
         </div>
       ) : null}
 
@@ -367,9 +369,9 @@ export function ChangePurpose({
         <div className="review-explain-note" role="alert">
           <AlertTriangle size={13} aria-hidden="true" />
           <span>
-            Couldn’t check for a saved explanation: {loadError}.{" "}
+            {t("Couldn’t check for a saved explanation: {error}.", { error: loadError ?? "" })}{" "}
             <button type="button" className="link-btn" onClick={() => setLoadNonce((n) => n + 1)}>
-              Retry
+              {t("Retry")}
             </button>
           </span>
         </div>
@@ -381,7 +383,7 @@ export function ChangePurpose({
             <div className="review-explain-error-head">
               <AlertTriangle size={14} aria-hidden="true" />
               <div>
-                <strong>Explain failed</strong>
+                <strong>{t("Explain failed")}</strong>
                 <div className="review-explain-error-msg">{run.error}</div>
               </div>
             </div>
@@ -392,10 +394,10 @@ export function ChangePurpose({
                 onClick={() => startExplain(true)}
                 disabled={!selectedAgent}
               >
-                <RefreshCw size={12} /> Retry
+                <RefreshCw size={12} /> {t("Retry")}
               </button>
               <button type="button" className="btn btn-quiet btn-sm" onClick={dismissError}>
-                Dismiss
+                {t("Dismiss")}
               </button>
             </div>
           </div>
@@ -403,8 +405,8 @@ export function ChangePurpose({
           <div className="review-explain-run" role="status" aria-live="polite">
             <div className="review-run-row">
               <LoaderCircle size={14} className="spin" aria-hidden="true" />
-              <span className="review-run-status">{run.status || "Reading the diff…"}</span>
-              <span className="review-run-elapsed" title="Elapsed time">
+              <span className="review-run-status">{run.status || t("Reading the diff…")}</span>
+              <span className="review-run-elapsed" title={t("Elapsed time")}>
                 {elapsed}s
               </span>
               <button
@@ -412,12 +414,12 @@ export function ChangePurpose({
                 className="btn btn-quiet btn-sm review-run-cancel"
                 onClick={cancelRun}
               >
-                <Square size={10} aria-hidden="true" /> Cancel
+                <Square size={10} aria-hidden="true" /> {t("Cancel")}
               </button>
             </div>
             {raw ? (
               <details className="review-raw-details">
-                <summary>Show raw output</summary>
+                <summary>{t("Show raw output")}</summary>
                 <pre className="review-raw" ref={rawBoxRef}>
                   {raw}
                 </pre>
@@ -430,25 +432,27 @@ export function ChangePurpose({
       {stale && record ? (
         <div className="review-stale" role="status">
           <History size={13} aria-hidden="true" />
-          <span>The diff changed since this explanation was generated.</span>
+          <span>{t("The diff changed since this explanation was generated.")}</span>
           <button
             type="button"
             className="btn btn-ghost btn-sm review-stale-btn"
             onClick={() => startExplain(true)}
             disabled={!canExplain}
           >
-            <RefreshCw size={12} /> Regenerate
+            <RefreshCw size={12} /> {t("Regenerate")}
           </button>
         </div>
       ) : null}
 
       {record && brief ? (
         <div className="review-brief" key={`brief-${briefRev}`}>
-          <p className="review-purpose-text">{brief.purpose || "No purpose was provided."}</p>
+          <p className="review-purpose-text">
+            {brief.purpose || t("No purpose was provided.")}
+          </p>
 
           {brief.inputs.length > 0 ? (
             <div className="review-brief-group review-io-block">
-              <div className="review-subhead">Inputs</div>
+              <div className="review-subhead">{t("Inputs")}</div>
               <ul className="review-inputs">
                 {brief.inputs.slice(0, 4).map((inp, i) => (
                   <InputItem key={`${inp.name}-${i}`} input={inp} />
@@ -462,7 +466,7 @@ export function ChangePurpose({
                       className="review-disclosure-chev"
                       aria-hidden="true"
                     />
-                    <span>Show all {brief.inputs.length} inputs</span>
+                    <span>{t("Show all {n} inputs", { n: brief.inputs.length })}</span>
                   </summary>
                   <div className="review-disclosure-body">
                     <ul className="review-inputs">
@@ -478,14 +482,14 @@ export function ChangePurpose({
 
           {brief.outputs.trim().length > 0 ? (
             <div className="review-brief-group review-io-block">
-              <div className="review-subhead">Outputs</div>
+              <div className="review-subhead">{t("Outputs")}</div>
               <p className="review-outputs-text">{brief.outputs}</p>
             </div>
           ) : null}
 
           {brief.steps.length > 0 ? (
             <div className="review-brief-group">
-              <div className="review-subhead">Key changes</div>
+              <div className="review-subhead">{t("Key changes")}</div>
               <ol className="review-steps">
                 {brief.steps.map((step, i) => (
                   <li key={i} className="review-step">
@@ -502,7 +506,7 @@ export function ChangePurpose({
           {brief.caveats.length > 0 ? (
             brief.caveats.length <= 3 ? (
               <div className="review-brief-group">
-                <div className="review-subhead">Risks to watch</div>
+                <div className="review-subhead">{t("Risks to watch")}</div>
                 <ul className="review-risks">
                   {brief.caveats.map((caveat, i) => (
                     <li key={i} className="review-risk">
@@ -513,7 +517,7 @@ export function ChangePurpose({
                 </ul>
               </div>
             ) : (
-              <ReviewDisclosure title="Risks to watch" count={brief.caveats.length}>
+              <ReviewDisclosure title={t("Risks to watch")} count={brief.caveats.length}>
                 <ul className="review-risks">
                   {brief.caveats.map((caveat, i) => (
                     <li key={i} className="review-risk">
@@ -529,13 +533,13 @@ export function ChangePurpose({
           {brief.citations.length > 0 ? (
             brief.citations.length <= 4 ? (
               <div className="review-brief-group">
-                <div className="review-subhead">Citations</div>
+                <div className="review-subhead">{t("Citations")}</div>
                 <div className="review-citations">
                   <CitationList citations={brief.citations} onNavigate={handleCitation} compact />
                 </div>
               </div>
             ) : (
-              <ReviewDisclosure title="Citations" count={brief.citations.length}>
+              <ReviewDisclosure title={t("Citations")} count={brief.citations.length}>
                 <div className="review-citations">
                   <CitationList citations={brief.citations} onNavigate={handleCitation} compact />
                 </div>
@@ -545,7 +549,7 @@ export function ChangePurpose({
 
           <div className="review-brief-footer">
             <span>
-              Generated by <strong>{nameForAgent(record.agent)}</strong>
+              {t("Generated by")} <strong>{nameForAgent(record.agent)}</strong>
               {record.model ? (
                 <>
                   {" "}
@@ -563,7 +567,7 @@ export function ChangePurpose({
       {showEmptyCta ? (
         <div className="review-explain-empty">
           <p className="review-explain-helper">
-            Not sure why this changed? Ask your agent to explain the diff.
+            {t("Not sure why this changed? Ask your agent to explain the diff.")}
           </p>
           <div className="review-explain-cta">
             <button
@@ -573,8 +577,8 @@ export function ChangePurpose({
               disabled={!selectedAgent || agentsLoading}
               title={
                 selectedAgent
-                  ? `Explain this change using ${agentLabel}`
-                  : "Install a coding-agent CLI to explain changes"
+                  ? t("Explain this change using {agent}", { agent: agentLabel ?? "" })
+                  : t("Install a coding-agent CLI to explain changes")
               }
             >
               {agentsLoading && !selectedAgent ? (
@@ -582,11 +586,11 @@ export function ChangePurpose({
               ) : (
                 <Sparkles size={14} />
               )}
-              Explain this change
+              {t("Explain this change")}
             </button>
             {selectedAgent ? (
               <span className="review-agent-note">
-                Uses <strong>{agentLabel}</strong>
+                {t("Uses")} <strong>{agentLabel}</strong>
                 {model ? (
                   <>
                     {" "}
@@ -596,18 +600,18 @@ export function ChangePurpose({
               </span>
             ) : agentsLoading ? (
               <span className="review-agent-note">
-                <LoaderCircle size={11} className="spin" /> Looking for coding agents…
+                <LoaderCircle size={11} className="spin" /> {t("Looking for coding agents…")}
               </span>
             ) : (
               <span className="review-agent-note is-warn">
-                <AlertTriangle size={12} aria-hidden="true" /> No coding-agent CLI found — install
-                Claude Code, Codex, or opencode to explain changes.
+                <AlertTriangle size={12} aria-hidden="true" />{" "}
+                {t("No coding-agent CLI found — install Claude Code, Codex, or opencode to explain changes.")}
               </span>
             )}
           </div>
           {agentsError ? (
             <div className="review-explain-note">
-              <span>Agent detection failed: {agentsError}</span>
+              <span>{t("Agent detection failed: {error}", { error: agentsError })}</span>
             </div>
           ) : null}
         </div>

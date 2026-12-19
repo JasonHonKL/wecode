@@ -19,7 +19,8 @@ import {
 import { getAnnotation } from "../lib/ipc";
 import { agentDisplayName, errMsg, formatRelativeTime, formatTimestamp } from "../lib/format";
 import { normalizeBrief } from "../lib/brief";
-import { getModelForAgent, useAppSettings } from "../lib/appSettings";
+import { getModelForAgent, getUiLanguage, useAppSettings } from "../lib/appSettings";
+import { useI18n } from "../i18n";
 import {
   briefRunKey,
   cancelBriefRun,
@@ -48,8 +49,9 @@ interface BriefPanelProps {
 type Phase = "loading" | "empty" | "ready" | "error";
 
 function BriefSkeleton() {
+  const { t } = useI18n();
   return (
-    <div className="brief-skeleton" aria-label="Loading brief">
+    <div className="brief-skeleton" aria-label={t("Loading brief")}>
       <span className="skel skel-line" style={{ width: 64 }} />
       <span className="skel skel-line" style={{ width: "92%" }} />
       <span className="skel skel-line" style={{ width: "84%" }} />
@@ -62,12 +64,16 @@ function BriefSkeleton() {
 }
 
 function ConfidenceMeta({ level }: { level: string }) {
+  const { t } = useI18n();
   const conf = level === "high" || level === "medium" || level === "low" ? level : "low";
   const label = conf.charAt(0).toUpperCase() + conf.slice(1);
   return (
-    <span className={`brief-confidence brief-confidence--${conf}`} title={`Model confidence: ${conf}`}>
+    <span
+      className={`brief-confidence brief-confidence--${conf}`}
+      title={t("Model confidence: {level}", { level: t(conf) })}
+    >
       <span className="brief-confidence-dot" aria-hidden="true" />
-      {label} confidence
+      {t(`${label} confidence`)}
     </span>
   );
 }
@@ -113,6 +119,7 @@ export function BriefPanel({
   onRefreshAgents,
   onNavigateCitation,
 }: BriefPanelProps) {
+  const { t, lang } = useI18n();
   useAppSettings();
   const [record, setRecord] = useState<AnnotationRecord | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
@@ -122,7 +129,7 @@ export function BriefPanel({
   const rawBoxRef = useRef<HTMLPreElement | null>(null);
 
   // Runs live in the module-level store; this panel only reflects the run for its key.
-  const runKey = briefRunKey(targetKind, targetId);
+  const runKey = briefRunKey(targetKind, targetId, lang);
   const subscribeRun = useCallback(
     (listener: () => void) => subscribeBriefRun(runKey, listener),
     [runKey],
@@ -142,7 +149,9 @@ export function BriefPanel({
     let alive = true;
     setPhase("loading");
     setLoadError(null);
-    getAnnotation(targetKind, targetId)
+    // Drop the previous (maybe other-language) record so the right-language fetch wins.
+    setRecord(null);
+    getAnnotation(targetKind, targetId, getUiLanguage())
       .then((rec) => {
         if (!alive) return;
         setRecord(rec ?? null);
@@ -156,7 +165,7 @@ export function BriefPanel({
     return () => {
       alive = false;
     };
-  }, [targetKind, targetId, loadNonce]);
+  }, [targetKind, targetId, lang, loadNonce]);
 
   const effectiveRecord = runState?.record ?? record;
   const runRunning = Boolean(runState?.running);
@@ -193,6 +202,7 @@ export function BriefPanel({
       targetId,
       agent: selectedAgent,
       model: getModelForAgent(selectedAgent),
+      language: getUiLanguage(),
       force,
     });
   };
@@ -203,13 +213,13 @@ export function BriefPanel({
   );
   const canExplain = Boolean(selectedAgent) && !runRunning;
   const stale = effectiveRecord ? !effectiveRecord.fresh : false;
-  const targetWord = targetKind === "folder" ? "folder" : "symbol";
+  const targetWord = targetKind === "folder" ? t("folder") : t("symbol");
   const showSkeleton = phase === "loading" && !effectiveRecord && !runRunning && !runError;
   const showLoadError = phase === "error" && !effectiveRecord && !runRunning && !runError;
   const showEmpty = phase === "empty" && !effectiveRecord && !runRunning && !runError;
 
   return (
-    <section className="brief-panel" aria-label="Explain">
+    <section className="brief-panel" aria-label={t("Explain")}>
       <div className="brief-controls">
         <div className="brief-controls-left">
           <AgentSelect
@@ -224,11 +234,11 @@ export function BriefPanel({
               className="brief-model"
               title={
                 configuredModel
-                  ? `Model for ${agentLabel}: ${configuredModel}`
-                  : "Using the agent's default model"
+                  ? t("Model for {agent}: {model}", { agent: agentLabel ?? "", model: configuredModel })
+                  : t("Using the agent's default model")
               }
             >
-              {configuredModel ?? "Default model"}
+              {configuredModel ?? t("Default model")}
             </span>
           ) : null}
         </div>
@@ -238,8 +248,8 @@ export function BriefPanel({
             className="icon-btn icon-btn--sm"
             onClick={() => startExplain(true)}
             disabled={!canExplain}
-            title={stale ? "Source changed — regenerate this brief" : "Refresh this brief"}
-            aria-label={stale ? "Regenerate brief" : "Refresh brief"}
+            title={stale ? t("Source changed — regenerate this brief") : t("Refresh this brief")}
+            aria-label={stale ? t("Regenerate brief") : t("Refresh brief")}
           >
             {runRunning ? (
               <LoaderCircle size={13} className="spin" />
@@ -256,7 +266,7 @@ export function BriefPanel({
         <div className="brief-error" role="alert">
           <AlertTriangle size={15} />
           <div className="brief-error-main">
-            <strong>Couldn’t load the brief for {targetName}</strong>
+            <strong>{t("Couldn’t load the brief for {name}", { name: targetName })}</strong>
             <span>{loadError}</span>
           </div>
           <button
@@ -264,7 +274,7 @@ export function BriefPanel({
             className="btn btn-ghost btn-sm"
             onClick={() => setLoadNonce((n) => n + 1)}
           >
-            <RefreshCw size={12} /> Retry
+            <RefreshCw size={12} /> {t("Retry")}
           </button>
         </div>
       ) : null}
@@ -272,14 +282,15 @@ export function BriefPanel({
       {showEmpty ? (
         <div className="brief-empty">
           <p className="brief-empty-text">
-            Get a grounded explanation of this {targetWord} — what it does, how it works, and where
-            to look.
+            {t("Get a grounded explanation of this {target} — what it does, how it works, and where to look.", {
+              target: targetWord,
+            })}
           </p>
           {agentsError ? (
             <div className="inline-error">
-              Agent detection failed: {agentsError}.{" "}
+              {t("Agent detection failed: {error}.", { error: agentsError })}{" "}
               <button type="button" className="link-btn" onClick={onRefreshAgents}>
-                Re-scan
+                {t("Re-scan")}
               </button>
             </div>
           ) : null}
@@ -287,10 +298,10 @@ export function BriefPanel({
             <div className="agent-missing" role="status">
               <AlertTriangle size={14} aria-hidden="true" />
               <div>
-                <strong>No coding-agent CLI found.</strong> Install Claude Code, Codex, or opencode,
-                then re-scan — or choose an agent in Settings.{" "}
+                <strong>{t("No coding-agent CLI found.")}</strong>{" "}
+                {t("Install Claude Code, Codex, or opencode, then re-scan — or choose an agent in Settings.")}{" "}
                 <button type="button" className="link-btn" onClick={onRefreshAgents}>
-                  Re-scan
+                  {t("Re-scan")}
                 </button>
               </div>
             </div>
@@ -302,8 +313,8 @@ export function BriefPanel({
             disabled={!selectedAgent || agentsLoading}
             title={
               selectedAgent
-                ? `Generate a brief using ${agentLabel}`
-                : "Install a coding-agent CLI to enable Explain"
+                ? t("Generate a brief using {agent}", { agent: agentLabel ?? "" })
+                : t("Install a coding-agent CLI to enable Explain")
             }
           >
             {agentsLoading && !selectedAgent ? (
@@ -312,14 +323,14 @@ export function BriefPanel({
               <Sparkles size={15} />
             )}
             {agentsLoading && !selectedAgent
-              ? "Looking for coding agents…"
+              ? t("Looking for coding agents…")
               : selectedAgent
-                ? `Explain with ${agentLabel}`
-                : "Explain unavailable"}
+                ? t("Explain with {agent}", { agent: agentLabel ?? "" })
+                : t("Explain unavailable")}
           </button>
           {agentsLoading && !selectedAgent ? (
             <div className="brief-empty-note">
-              <LoaderCircle size={12} className="spin" /> Checking PATH for installed agents…
+              <LoaderCircle size={12} className="spin" /> {t("Checking PATH for installed agents…")}
             </div>
           ) : null}
         </div>
@@ -329,17 +340,17 @@ export function BriefPanel({
         <div className="run-panel" role="status" aria-live="polite">
           <div className="run-head">
             <LoaderCircle size={14} className="spin run-spin" aria-hidden="true" />
-            <span className="run-status">{runState?.status || "Working…"}</span>
-            <span className="run-elapsed" title="Elapsed time">
+            <span className="run-status">{runState?.status || t("Working…")}</span>
+            <span className="run-elapsed" title={t("Elapsed time")}>
               {elapsed}s
             </span>
             <button type="button" className="btn btn-quiet btn-sm run-cancel" onClick={cancelRun}>
-              <Square size={10} /> Cancel
+              <Square size={10} /> {t("Cancel")}
             </button>
           </div>
           {runStream ? (
             <details className="run-raw-details">
-              <summary>Show raw output</summary>
+              <summary>{t("Show raw output")}</summary>
               <pre className="run-raw" ref={rawBoxRef}>
                 {runStream}
               </pre>
@@ -351,7 +362,7 @@ export function BriefPanel({
           <div className="run-error-head">
             <AlertTriangle size={15} />
             <div>
-              <strong>Explain failed</strong>
+              <strong>{t("Explain failed")}</strong>
               <div className="run-error-msg">{runError}</div>
             </div>
           </div>
@@ -362,10 +373,10 @@ export function BriefPanel({
               onClick={() => startExplain(true)}
               disabled={!selectedAgent}
             >
-              <RefreshCw size={12} /> Retry
+              <RefreshCw size={12} /> {t("Retry")}
             </button>
             <button type="button" className="btn btn-quiet btn-sm" onClick={dismissError}>
-              Dismiss
+              {t("Dismiss")}
             </button>
           </div>
         </div>
@@ -376,14 +387,14 @@ export function BriefPanel({
           {stale ? (
             <div className="stale-banner" role="status">
               <History size={14} className="stale-icon" aria-hidden="true" />
-              <span className="stale-text">Source changed since this brief was generated.</span>
+              <span className="stale-text">{t("Source changed since this brief was generated.")}</span>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm stale-action"
                 onClick={() => startExplain(true)}
                 disabled={!canExplain}
               >
-                <RefreshCw size={12} /> Regenerate
+                <RefreshCw size={12} /> {t("Regenerate")}
               </button>
             </div>
           ) : null}
@@ -393,13 +404,13 @@ export function BriefPanel({
           </div>
 
           <section className="brief-section brief-purpose">
-            <div className="section-label">Purpose</div>
-            <p className="purpose-text">{brief.purpose || "No purpose was provided."}</p>
+            <div className="section-label">{t("Purpose")}</div>
+            <p className="purpose-text">{brief.purpose || t("No purpose was provided.")}</p>
           </section>
 
           {brief.steps.length > 0 ? (
             <section className="brief-section">
-              <div className="section-label">Steps</div>
+              <div className="section-label">{t("Steps")}</div>
               <ol className="brief-steps">
                 {brief.steps.map((s, i) => (
                   <li key={i}>
@@ -414,14 +425,14 @@ export function BriefPanel({
           ) : null}
 
           {brief.inputs.length > 0 ? (
-            <Disclosure title="Inputs" count={brief.inputs.length} defaultOpen={brief.inputs.length <= 3}>
+            <Disclosure title={t("Inputs")} count={brief.inputs.length} defaultOpen={brief.inputs.length <= 3}>
               <ul className="brief-inputs">
                 {brief.inputs.map((inp, i) => (
                   <li key={`${inp.name}-${i}`} className="brief-input">
                     <div className="brief-input-head">
-                      <code className="brief-input-name">{inp.name || "input"}</code>
+                      <code className="brief-input-name">{inp.name || t("input")}</code>
                       {inp.source ? (
-                        <span className="brief-input-source" title="Where this input comes from">
+                        <span className="brief-input-source" title={t("Where this input comes from")}>
                           {inp.source}
                         </span>
                       ) : null}
@@ -434,13 +445,13 @@ export function BriefPanel({
           ) : null}
 
           {brief.outputs ? (
-            <Disclosure title="Outputs" defaultOpen={brief.outputs.length <= 220}>
+            <Disclosure title={t("Outputs")} defaultOpen={brief.outputs.length <= 220}>
               <p className="brief-text">{brief.outputs}</p>
             </Disclosure>
           ) : null}
 
           {brief.sideEffects.length > 0 ? (
-            <Disclosure title="Side effects" count={brief.sideEffects.length}>
+            <Disclosure title={t("Side effects")} count={brief.sideEffects.length}>
               <ul className="brief-list brief-list--warn">
                 {brief.sideEffects.map((s, i) => (
                   <li key={i}>{s}</li>
@@ -450,7 +461,7 @@ export function BriefPanel({
           ) : null}
 
           {brief.caveats.length > 0 ? (
-            <Disclosure title="Caveats" count={brief.caveats.length}>
+            <Disclosure title={t("Caveats")} count={brief.caveats.length}>
               <ul className="brief-list brief-list--caveat">
                 {brief.caveats.map((s, i) => (
                   <li key={i}>{s}</li>
@@ -461,7 +472,7 @@ export function BriefPanel({
 
           {brief.citations.length > 0 ? (
             <Disclosure
-              title="Citations"
+              title={t("Citations")}
               count={brief.citations.length}
               defaultOpen={brief.citations.length <= 4}
             >
@@ -471,7 +482,7 @@ export function BriefPanel({
 
           <div className="brief-footer">
             <span>
-              Generated by{" "}
+              {t("Generated by")}{" "}
               <strong>{agentNames[effectiveRecord.agent] ?? agentDisplayName(effectiveRecord.agent)}</strong>
               {effectiveRecord.model ? (
                 <>

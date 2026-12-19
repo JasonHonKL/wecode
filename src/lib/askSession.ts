@@ -6,6 +6,7 @@ import { getCachedNodeDetail } from "./caches";
 import { fetchNodeDetail } from "./nodes";
 import { basename } from "./format";
 import { normalizeFolderPath } from "./tree";
+import { t } from "../i18n";
 import type { TargetKind } from "../types/wire";
 
 export const UNKNOWN_ANCHOR_FALLBACK = "previous symbol";
@@ -36,7 +37,7 @@ export function compactTargetLabel(kind: TargetKind, id: string, name?: string |
     if (p === ".") return clean || ".";
     return basename(p) || clean || p;
   }
-  return clean || "this symbol";
+  return clean || t("this symbol");
 }
 
 export function rememberTargetName(

@@ -5,10 +5,13 @@
 import { cancelExplain, explainTarget, onExplainEvent } from "./ipc";
 import { agentDisplayName, errMsg, genRequestId } from "./format";
 import { setBriefPresence } from "./caches";
+import { getUiLanguage } from "./appSettings";
+import { t } from "../i18n";
 import type {
   AgentId,
   AnnotationRecord,
   ExplainEvent,
+  LanguageSetting,
   TargetKind,
 } from "../types/wire";
 
@@ -24,6 +27,8 @@ export interface BriefRunState {
   record: AnnotationRecord | null;
   stream: string;
   lastRunAt: number;
+  /** Output language this run/record was generated for ("en" | "zh"). */
+  language: LanguageSetting;
 }
 
 export interface BriefRunOptions {
@@ -31,6 +36,7 @@ export interface BriefRunOptions {
   targetId: string;
   agent: AgentId;
   model?: string | null;
+  language?: LanguageSetting | null;
   force?: boolean;
 }
 
@@ -46,6 +52,7 @@ interface RunEntry {
   requestId: string;
   targetKind: TargetKind;
   targetId: string;
+  language: LanguageSetting;
   cancelled: boolean;
   settled: boolean;
   promise: Promise<BriefRunResult>;
@@ -61,8 +68,13 @@ const entriesByRequestId = new Map<string, RunEntry>();
 let explainListenerReady = false;
 let explainListenerPromise: Promise<void> | null = null;
 
-export function briefRunKey(targetKind: TargetKind, targetId: string): string {
-  return `${targetKind}:${targetId}`;
+export function briefRunKey(
+  targetKind: TargetKind,
+  targetId: string,
+  language?: LanguageSetting | null,
+): string {
+  const lang = language === "en" || language === "zh" ? language : getUiLanguage();
+  return `${targetKind}:${targetId}:${lang}`;
 }
 
 export function getBriefRunState(key: string): BriefRunState | undefined {
@@ -119,7 +131,8 @@ function settleSuccess(entry: RunEntry, record: AnnotationRecord): void {
     });
   }
   if (entry.targetKind === "node" && entry.targetId) {
-    setBriefPresence(entry.targetId, true);
+    // Presence is cached per language to match the language-qualified annotation cache.
+    setBriefPresence(`${entry.targetId}:${entry.language}`, true);
   }
   entry.resolve({ ok: true, record });
 }
@@ -129,12 +142,12 @@ function settleError(entry: RunEntry, message: string): void {
   if (entry.cancelled) {
     entry.settled = true;
     removeRunningEntry(entry);
-    entry.resolve({ ok: false, cancelled: true, error: "Cancelled" });
+    entry.resolve({ ok: false, cancelled: true, error: t("Cancelled") });
     return;
   }
   entry.settled = true;
   removeRunningEntry(entry);
-  const msg = message || "The agent returned an error.";
+  const msg = message || t("The agent returned an error.");
   const cur = states.get(entry.key);
   if (cur && cur.requestId === entry.requestId) {
     setState(entry.key, {
@@ -169,7 +182,7 @@ function handleExplainEvent(ev: ExplainEvent): void {
   } else if (ev.type === "done") {
     if (ev.record) settleSuccess(entry, ev.record);
   } else if (ev.type === "error") {
-    settleError(entry, ev.message?.trim() || "The agent run failed.");
+    settleError(entry, ev.message?.trim() || t("The agent run failed."));
   }
 }
 
@@ -189,7 +202,9 @@ function ensureExplainListener(): Promise<void> {
 }
 
 function beginRun(opts: BriefRunOptions): RunEntry {
-  const key = briefRunKey(opts.targetKind, opts.targetId);
+  const language: LanguageSetting =
+    opts.language === "en" || opts.language === "zh" ? opts.language : getUiLanguage();
+  const key = briefRunKey(opts.targetKind, opts.targetId, language);
   const existing = runningByKey.get(key);
   if (existing && !existing.settled) {
     if (!opts.force) return existing;
@@ -207,6 +222,7 @@ function beginRun(opts: BriefRunOptions): RunEntry {
     requestId,
     targetKind: opts.targetKind,
     targetId: opts.targetId,
+    language,
     cancelled: false,
     settled: false,
     promise,
@@ -221,7 +237,9 @@ function beginRun(opts: BriefRunOptions): RunEntry {
   const agentLabel = agentDisplayName(opts.agent);
   setState(key, {
     requestId,
-    status: agentLabel ? `Asking ${agentLabel}…` : "Starting agent…",
+    status: agentLabel
+      ? t("Asking {agent}…", { agent: agentLabel })
+      : t("Starting agent…"),
     startedAt,
     running: true,
     cancelled: false,
@@ -229,6 +247,7 @@ function beginRun(opts: BriefRunOptions): RunEntry {
     record: prev?.record ?? null,
     stream: "",
     lastRunAt: startedAt,
+    language,
   });
 
   const model = opts.model ?? null;
@@ -248,6 +267,7 @@ function beginRun(opts: BriefRunOptions): RunEntry {
         targetId: opts.targetId,
         agent: opts.agent,
         model,
+        language,
         force,
       });
       settleSuccess(entry, record);
@@ -279,7 +299,10 @@ export function waitForBriefRun(key: string): Promise<BriefRunResult> {
   const state = states.get(key);
   if (state?.record) return Promise.resolve({ ok: true, record: state.record });
   if (state?.error) return Promise.resolve({ ok: false, error: state.error });
-  return Promise.resolve({ ok: false, error: "No explanation run is active for this target." });
+  return Promise.resolve({
+    ok: false,
+    error: t("No explanation run is active for this target."),
+  });
 }
 
 /** Cancels the in-flight run for a key (if any). Never touches other targets. */
@@ -301,7 +324,7 @@ export function cancelBriefRun(key: string): void {
       lastRunAt: Date.now(),
     });
   }
-  entry.resolve({ ok: false, cancelled: true, error: "Cancelled" });
+  entry.resolve({ ok: false, cancelled: true, error: t("Cancelled") });
 }
 
 /** Clears a failed run's error from the store (record, if any, is kept). */
@@ -315,6 +338,7 @@ export function dismissBriefRunError(key: string): void {
 export function getLatestBriefRecord(
   targetKind: TargetKind,
   targetId: string,
+  language?: LanguageSetting | null,
 ): AnnotationRecord | null {
-  return states.get(briefRunKey(targetKind, targetId))?.record ?? null;
+  return states.get(briefRunKey(targetKind, targetId, language))?.record ?? null;
 }

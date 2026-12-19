@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { clamp } from "../../lib/format";
+import { useI18n } from "../../i18n";
 import type { FlowBounds } from "./flowPaths";
 
 /** Legible lower bounds for automatic "fit" (Focus follows one path, All the whole graph). */
@@ -98,6 +99,7 @@ export function FlowViewport({
   ariaLabel,
   children,
 }: FlowViewportProps) {
+  const { t } = useI18n();
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<ViewTransform | null>(null);
   const [view, setView] = useState<ViewTransform | null>(null);
@@ -434,8 +436,8 @@ export function FlowViewport({
           className="flow-vp-btn"
           onClick={() => zoomAtCenter(1 / ZOOM_STEP)}
           disabled={atMin}
-          title="Zoom out (−)"
-          aria-label="Zoom out"
+          title={t("Zoom out (−)")}
+          aria-label={t("Zoom out")}
         >
           <ZoomOut size={14} aria-hidden="true" />
         </button>
@@ -447,8 +449,8 @@ export function FlowViewport({
           className="flow-vp-btn"
           onClick={() => zoomAtCenter(ZOOM_STEP)}
           disabled={atMax}
-          title="Zoom in (+)"
-          aria-label="Zoom in"
+          title={t("Zoom in (+)")}
+          aria-label={t("Zoom in")}
         >
           <ZoomIn size={14} aria-hidden="true" />
         </button>
@@ -457,8 +459,8 @@ export function FlowViewport({
           type="button"
           className="flow-vp-btn"
           onClick={fitView}
-          title="Fit to view (0)"
-          aria-label="Fit to view"
+          title={t("Fit to view (0)")}
+          aria-label={t("Fit to view")}
         >
           <Maximize2 size={13} aria-hidden="true" />
         </button>

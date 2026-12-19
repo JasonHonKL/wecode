@@ -1,6 +1,7 @@
 // Pure helpers for review rules (Rules view + Create PR validation).
 
 import type { ReviewRule, ReviewRules, RuleKind, RuleResult } from "../types/wire";
+import { t } from "../i18n";
 
 /** Options for the pattern/path rule type segmented control. */
 export const PATTERN_KIND_OPTIONS: {
@@ -14,9 +15,9 @@ export const PATTERN_KIND_OPTIONS: {
 
 /** Quiet kind label shown on rule rows and validation results. */
 export function resultKindLabel(kind: RuleKind | string): string {
-  if (kind === "no_pattern") return "scans added lines";
-  if (kind === "agent") return "agent rule";
-  return "path rule";
+  if (kind === "no_pattern") return t("scans added lines");
+  if (kind === "agent") return t("agent rule");
+  return t("path rule");
 }
 
 /** Single-line title derived from an agent prompt (first ~80 chars). */
@@ -72,11 +73,11 @@ export function ruleDetail(rule: ReviewRule): string {
 export function builtinRuleHint(id: string): string {
   switch (id) {
     case "builtin-conflict-markers":
-      return "Fails when added lines contain merge conflict markers.";
+      return t("Fails when added lines contain merge conflict markers.");
     case "builtin-debug-leftovers":
-      return "Catches console.log, debugger and dbg! left in added lines.";
+      return t("Catches console.log, debugger and dbg! left in added lines.");
     case "builtin-secrets":
-      return "Flags cloud keys, API tokens and private key blocks in added lines.";
+      return t("Flags cloud keys, API tokens and private key blocks in added lines.");
     default:
       return "";
   }
@@ -107,17 +108,25 @@ export function summarizeValidation(results: RuleResult[] | null | undefined): V
 /** One-line summary: "X passed · Y failed · Z warnings". */
 export function validationSummaryLine(results: RuleResult[] | null | undefined): string {
   const c = summarizeValidation(results);
-  return `${c.passed} passed · ${c.failed} failed · ${c.warnings} warning${c.warnings === 1 ? "" : "s"}`;
+  const key =
+    c.warnings === 1
+      ? "{passed} passed · {failed} failed · {warnings} warning"
+      : "{passed} passed · {failed} failed · {warnings} warnings";
+  return t(key, { passed: c.passed, failed: c.failed, warnings: c.warnings });
 }
 
 /** Markdown checkbox line for a rule result in the PR description. */
 export function validationTicketLine(result: RuleResult): string {
   const title = result.title || result.id;
   const msg = (result.message ?? "").trim();
-  if (result.status === "pass") return `- [x] ${title} — pass`;
-  if (result.status === "warn") return `- [x] ${title} — warning${msg ? `: ${msg}` : ""}`;
-  if (result.status === "skipped") return `- [ ] ${title} — skipped${msg ? `: ${msg}` : ""}`;
-  return `- [ ] ${title} — fail${msg ? `: ${msg}` : ""}`;
+  if (result.status === "pass") return t("- [x] {title} — pass", { title });
+  if (result.status === "warn") {
+    return `${t("- [x] {title} — warning", { title })}${msg ? `: ${msg}` : ""}`;
+  }
+  if (result.status === "skipped") {
+    return `${t("- [ ] {title} — skipped", { title })}${msg ? `: ${msg}` : ""}`;
+  }
+  return `${t("- [ ] {title} — fail", { title })}${msg ? `: ${msg}` : ""}`;
 }
 
 /** Converts a simple glob (`*`, `**`, `?`) to an anchored RegExp. */

@@ -17,7 +17,8 @@ import {
   genRequestId,
   truncate,
 } from "../lib/format";
-import { getModelForAgent, useAppSettings } from "../lib/appSettings";
+import { getModelForAgent, getUiLanguage, useAppSettings } from "../lib/appSettings";
+import { useI18n } from "../i18n";
 import {
   UNKNOWN_ANCHOR_FALLBACK,
   compactTargetLabel,
@@ -129,6 +130,7 @@ export function AskPanel({
   active = true,
   onConversationActiveChange,
 }: AskPanelProps) {
+  const { t } = useI18n();
   const { subscribeAsk } = useAgentEvents();
   useAppSettings();
   const resolvedTargetId = normalizeTargetId(targetKind, targetId);
@@ -197,8 +199,9 @@ export function AskPanel({
 
   const nameMap = useMemo(() => agentNameMap(agents), [agents]);
   const nameFor = useCallback(
-    (id: string | null | undefined) => (id ? (nameMap[id] ?? agentDisplayName(id)) : "Agent"),
-    [nameMap],
+    (id: string | null | undefined) =>
+      id ? (nameMap[id] ?? agentDisplayName(id)) : t("Agent"),
+    [nameMap, t],
   );
 
   const buildChatTarget = useCallback(
@@ -525,7 +528,7 @@ export function AskPanel({
     setStreaming({
       requestId,
       content: "",
-      status: "Thinking…",
+      status: t("Thinking…"),
       startedAt,
       running: true,
       error: null,
@@ -576,20 +579,24 @@ export function AskPanel({
       settled = true;
       local.unsub?.();
       activeRunRef.current = null;
-      patch({ running: false, status: "Failed", error: message || "The agent returned an error." });
+      patch({
+        running: false,
+        status: t("Failed"),
+        error: message || t("The agent returned an error."),
+      });
     };
 
     local.unsub = subscribeAsk(requestId, (ev) => {
       if (activeRunRef.current !== local || local.cancelled) return;
       if (ev.type === "status") {
-        patch({ status: ev.message?.trim() || "Thinking…", running: true });
+        patch({ status: ev.message?.trim() || t("Thinking…"), running: true });
       } else if (ev.type === "chunk") {
         acc += ev.delta ?? "";
         patch({ content: acc });
       } else if (ev.type === "done") {
         if (ev.reply && (ev.thread || threadIdAtSend)) finalize(ev.thread ?? null, ev.reply);
       } else if (ev.type === "error") {
-        fail(ev.message?.trim() || "The agent run failed.");
+        fail(ev.message?.trim() || t("The agent run failed."));
       }
     });
 
@@ -601,6 +608,7 @@ export function AskPanel({
       question: rawQuestion,
       agent: selectedAgent,
       model: getModelForAgent(selectedAgent),
+      language: getUiLanguage(),
       ...(contextNodeId ? { contextNodeId } : {}),
     })
       .then((res) => {
@@ -620,7 +628,7 @@ export function AskPanel({
     void cancelExplain(a.requestId).catch(() => {});
     setStreaming((prev) =>
       prev && prev.requestId === a.requestId
-        ? { ...prev, running: false, cancelled: true, status: "Cancelled", error: null }
+        ? { ...prev, running: false, cancelled: true, status: t("Cancelled"), error: null }
         : prev,
     );
   };
@@ -657,68 +665,88 @@ export function AskPanel({
   const headName = conversationActive ? anchorDisplayName || currentDisplayName : currentDisplayName;
 
   const placeholder = !selectedAgent
-    ? "Install a coding-agent CLI to ask questions"
+    ? t("Install a coding-agent CLI to ask questions")
     : showContextBar
       ? targetKind === "node"
-        ? `Ask a follow-up — includes ${currentDisplayName} as context…`
-        : "Ask a follow-up about this chat…"
+        ? t("Ask a follow-up — includes {name} as context…", { name: currentDisplayName })
+        : t("Ask a follow-up about this chat…")
       : targetKind === "folder"
-        ? "Ask a follow-up about this folder…"
-        : "Ask a follow-up about this symbol…";
+        ? t("Ask a follow-up about this folder…")
+        : t("Ask a follow-up about this symbol…");
+
+  const shownHeadName = headName === UNKNOWN_ANCHOR_FALLBACK ? t("previous symbol") : headName;
+  const shownAnchorName =
+    anchorDisplayName === UNKNOWN_ANCHOR_FALLBACK ? t("previous symbol") : anchorDisplayName;
 
   return (
-    <section className="ask-panel" aria-label="Ask follow-up questions">
+    <section className="ask-panel" aria-label={t("Ask follow-up questions")}>
       <div className="ask-head">
         <span className="ask-head-note">
-          {conversationActive ? "Chat about " : "Follow-ups on "}
-          <strong title={headName}>{headName}</strong>
+          {conversationActive ? t("Chat about") : t("Follow-ups on")}{" "}
+          <strong title={shownHeadName}>{shownHeadName}</strong>
         </span>
         {selectedAgent ? (
           <span
             className="ask-head-model"
-            title={askModel ? `Model: ${askModel}` : "Using the agent's default model"}
+            title={
+              askModel
+                ? t("Model: {model}", { model: askModel })
+                : t("Using the agent's default model")
+            }
           >
-            {askModel ?? "Default model"}
+            {askModel ?? t("Default model")}
           </span>
         ) : null}
       </div>
 
       {threadsError ? (
         <div className="inline-error ask-inline-error">
-          <AlertTriangle size={13} /> Couldn’t load threads: {threadsError}
+          <AlertTriangle size={13} /> {t("Couldn’t load threads: {error}", { error: threadsError })}
           <button type="button" className="link-btn" onClick={() => setThreadsNonce((n) => n + 1)}>
-            Retry
+            {t("Retry")}
           </button>
         </div>
       ) : null}
 
       {showThreadBar ? (
         <div className="thread-bar">
-          <div className="thread-chips" role="tablist" aria-label="Conversation threads">
-            {visibleThreads.map((t) => {
-              const pinned = threadTargetKey(t) !== currentKey;
+          <div className="thread-chips" role="tablist" aria-label={t("Conversation threads")}>
+            {visibleThreads.map((th) => {
+              const pinned = threadTargetKey(th) !== currentKey;
               return (
                 <button
-                  key={t.id}
+                  key={th.id}
                   type="button"
                   role="tab"
-                  aria-selected={t.id === activeThreadId}
+                  aria-selected={th.id === activeThreadId}
                   aria-label={
                     pinned
-                      ? `Pinned chat about ${anchorDisplayName}: ${t.title || "Untitled thread"}`
+                      ? t("Pinned chat about {anchor}: {title}", {
+                          anchor: shownAnchorName,
+                          title: th.title || t("Untitled thread"),
+                        })
                       : undefined
                   }
-                  className={`thread-chip${t.id === activeThreadId ? " is-active" : ""}${
+                  className={`thread-chip${th.id === activeThreadId ? " is-active" : ""}${
                     pinned ? " thread-chip--pinned" : ""
                   }`}
-                  onClick={() => selectThread(t)}
+                  onClick={() => selectThread(th)}
                   disabled={busy}
-                  title={`${pinned ? `About ${anchorDisplayName} · ` : ""}${
-                    t.title || "Untitled thread"
-                  } · updated ${formatRelativeTime(t.updatedAt)}`}
+                  title={
+                    pinned
+                      ? t("About {anchor} · {title} · updated {time}", {
+                          anchor: shownAnchorName,
+                          title: th.title || t("Untitled thread"),
+                          time: formatRelativeTime(th.updatedAt),
+                        })
+                      : t("{title} · updated {time}", {
+                          title: th.title || t("Untitled thread"),
+                          time: formatRelativeTime(th.updatedAt),
+                        })
+                  }
                 >
                   {pinned ? <Pin size={10} aria-hidden="true" /> : null}
-                  {truncate(t.title || "Untitled thread", pinned ? 20 : 24)}
+                  {truncate(th.title || t("Untitled thread"), pinned ? 20 : 24)}
                 </button>
               );
             })}
@@ -727,23 +755,23 @@ export function AskPanel({
               className={`thread-chip thread-chip--new${activeThreadId === null ? " is-active" : ""}`}
               onClick={() => startNewChat({ clearInput: true })}
               disabled={busy}
-              title="Start a new question thread"
+              title={t("Start a new question thread")}
             >
-              <Plus size={11} /> New
+              <Plus size={11} /> {t("New")}
             </button>
           </div>
           {activeThreadId ? (
             <div className="thread-actions">
               {confirmDelete ? (
                 <span className="thread-confirm">
-                  Delete thread?
+                  {t("Delete thread?")}
                   <button
                     type="button"
                     className="link-btn link-btn--danger"
                     onClick={() => void deleteActiveThread()}
                     disabled={deleting}
                   >
-                    {deleting ? "Deleting…" : "Yes, delete"}
+                    {deleting ? t("Deleting…") : t("Yes, delete")}
                   </button>
                   <button
                     type="button"
@@ -751,15 +779,15 @@ export function AskPanel({
                     onClick={() => setConfirmDelete(false)}
                     disabled={deleting}
                   >
-                    Cancel
+                    {t("Cancel")}
                   </button>
                 </span>
               ) : (
                 <button
                   type="button"
                   className="icon-btn icon-btn--sm"
-                  title="Delete this thread"
-                  aria-label="Delete this thread"
+                  title={t("Delete this thread")}
+                  aria-label={t("Delete this thread")}
                   onClick={() => setConfirmDelete(true)}
                   disabled={busy}
                 >
@@ -772,25 +800,25 @@ export function AskPanel({
       ) : null}
       {deleteError ? (
         <div className="inline-error ask-inline-error">
-          <AlertTriangle size={13} /> Couldn’t delete thread: {deleteError}
+          <AlertTriangle size={13} /> {t("Couldn’t delete thread: {error}", { error: deleteError })}
         </div>
       ) : null}
 
       {showContextBar ? (
-        <div className="ask-context-bar" aria-label="Chat context">
+        <div className="ask-context-bar" aria-label={t("Chat context")}>
           <div className="ask-context-row">
             <div className="ask-context-text">
               <span className="ask-context-item">
-                Continuing chat about{" "}
-                <strong className="ask-context-name" title={anchorDisplayName}>
-                  {anchorDisplayName}
+                {t("Continuing chat about")}{" "}
+                <strong className="ask-context-name" title={shownAnchorName}>
+                  {shownAnchorName}
                 </strong>
               </span>
               <span className="ask-context-sep" aria-hidden="true">
                 ·
               </span>
               <span className="ask-context-item">
-                Now viewing{" "}
+                {t("Now viewing")}{" "}
                 <strong className="ask-context-name" title={currentDisplayName}>
                   {currentDisplayName}
                 </strong>
@@ -803,13 +831,13 @@ export function AskPanel({
               disabled={busy}
               title={
                 busy
-                  ? "Stop the current answer to start a new chat"
-                  : `Start a new chat anchored to ${currentDisplayName}`
+                  ? t("Stop the current answer to start a new chat")
+                  : t("Start a new chat anchored to {name}", { name: currentDisplayName })
               }
             >
               <Plus size={11} aria-hidden="true" />
               <span className="ask-new-chat-label">
-                New chat about{" "}
+                {t("New chat about")}{" "}
                 <strong className="ask-context-name" title={currentDisplayName}>
                   {currentDisplayName}
                 </strong>
@@ -819,19 +847,19 @@ export function AskPanel({
           <div className="ask-context-hint">
             {targetKind === "node" ? (
               <>
-                Your next message will include{" "}
+                {t("Your next message will include")}{" "}
                 <strong className="ask-context-inline" title={currentDisplayName}>
                   {currentDisplayName}
                 </strong>{" "}
-                as context.
+                {t("as context.")}
               </>
             ) : (
               <>
-                The chat stays about{" "}
-                <strong className="ask-context-inline" title={anchorDisplayName}>
-                  {anchorDisplayName}
+                {t("The chat stays about")}{" "}
+                <strong className="ask-context-inline" title={shownAnchorName}>
+                  {shownAnchorName}
                 </strong>{" "}
-                — folders aren’t added as context.
+                {t("— folders aren’t added as context.")}
               </>
             )}
           </div>
@@ -841,40 +869,40 @@ export function AskPanel({
       <div className="ask-messages" ref={messagesBoxRef}>
         {threadsLoading && !conversationActive ? (
           <div className="ask-state">
-            <LoaderCircle size={13} className="spin" /> Loading conversations…
+            <LoaderCircle size={13} className="spin" /> {t("Loading conversations…")}
           </div>
         ) : null}
 
         {messagesError ? (
           <div className="inline-error ask-inline-error">
-            <AlertTriangle size={13} /> Couldn’t load thread: {messagesError}
+            <AlertTriangle size={13} /> {t("Couldn’t load thread: {error}", { error: messagesError })}
             <button
               type="button"
               className="link-btn"
               onClick={() => void loadThreadData(activeThreadId, false)}
             >
-              Retry
+              {t("Retry")}
             </button>
           </div>
         ) : null}
 
         {messagesLoading && messages.length === 0 ? (
           <div className="ask-state">
-            <LoaderCircle size={13} className="spin" /> Loading thread…
+            <LoaderCircle size={13} className="spin" /> {t("Loading thread…")}
           </div>
         ) : null}
 
         {!conversationActive && !threadsLoading && !threadsError && !messagesError ? (
           <div className="ask-empty">
             <div className="ask-empty-title">
-              {visibleThreads.length > 0 ? "Start a new question" : "No questions yet"}
+              {visibleThreads.length > 0 ? t("Start a new question") : t("No questions yet")}
             </div>
             <p>
-              Ask about <strong title={currentDisplayName}>{currentDisplayName}</strong> — how it
-              works, why it exists, or what might break if you change it.
+              {t("Ask about")} <strong title={currentDisplayName}>{currentDisplayName}</strong>{" "}
+              {t("— how it works, why it exists, or what might break if you change it.")}
             </p>
             <p className="ask-empty-tip">
-              Tip: you can click other symbols while chatting — they’re added as context.
+              {t("Tip: you can click other symbols while chatting — they’re added as context.")}
             </p>
           </div>
         ) : null}
@@ -883,7 +911,7 @@ export function AskPanel({
           <MessageBubble
             key={m.id}
             message={m}
-            agentLabel={m.role === "assistant" ? threadAgentLabel : "You"}
+            agentLabel={m.role === "assistant" ? threadAgentLabel : t("You")}
             onNavigateCitation={onNavigateCitation}
           />
         ))}
@@ -897,9 +925,11 @@ export function AskPanel({
                   <LoaderCircle size={11} className="spin" /> {streaming.status} · {elapsed}s
                 </span>
               ) : null}
-              {streaming.cancelled ? <span className="stream-state">Cancelled</span> : null}
+              {streaming.cancelled ? (
+                <span className="stream-state">{t("Cancelled")}</span>
+              ) : null}
               {streaming.error ? (
-                <span className="stream-state stream-state--error">Failed</span>
+                <span className="stream-state stream-state--error">{t("Failed")}</span>
               ) : null}
             </div>
             {streaming.content ? (
@@ -923,12 +953,12 @@ export function AskPanel({
                   onClick={() => send(streaming.question, { retry: true })}
                   disabled={!selectedAgent}
                 >
-                  <RefreshCw size={12} /> Retry
+                  <RefreshCw size={12} /> {t("Retry")}
                 </button>
               </div>
             ) : null}
             {streaming.cancelled ? (
-              <div className="stream-note">Stopped — partial answer kept above.</div>
+              <div className="stream-note">{t("Stopped — partial answer kept above.")}</div>
             ) : null}
           </div>
         ) : null}
@@ -949,24 +979,24 @@ export function AskPanel({
             }
           }}
           disabled={!selectedAgent}
-          aria-label="Ask a follow-up question"
+          aria-label={t("Ask a follow-up question")}
         />
         <div className="ask-composer-row">
           <span className="ask-composer-hint">
             {busy
-              ? "Answering — Stop to cancel"
+              ? t("Answering — Stop to cancel")
               : selectedAgent
-                ? "Enter to send · Shift+Enter for a new line"
-                : "No coding-agent CLI available"}
+                ? t("Enter to send · Shift+Enter for a new line")
+                : t("No coding-agent CLI available")}
           </span>
           {busy ? (
             <button
               type="button"
               className="btn btn-ghost btn-sm ask-stop"
               onClick={cancelAsk}
-              title="Cancel this answer"
+              title={t("Cancel this answer")}
             >
-              <Square size={10} /> Stop
+              <Square size={10} /> {t("Stop")}
             </button>
           ) : (
             <button
@@ -975,14 +1005,14 @@ export function AskPanel({
               onClick={() => send()}
               disabled={!selectedAgent || !input.trim()}
             >
-              <Send size={12} /> Ask
+              <Send size={12} /> {t("Ask")}
             </button>
           )}
         </div>
       </div>
       {!selectedAgent && !busy ? (
         <div className="ask-agent-note">
-          No coding-agent CLI found — install Claude Code, Codex, or opencode to enable Ask.
+          {t("No coding-agent CLI found — install Claude Code, Codex, or opencode to enable Ask.")}
         </div>
       ) : null}
     </section>

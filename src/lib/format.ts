@@ -1,6 +1,8 @@
 // Small pure formatting / utility helpers shared across the UI.
 
 import type { IndexProgress, NodeKind } from "../types/wire";
+import { t } from "../i18n";
+import { getUiLanguage } from "./appSettings";
 
 export function errMsg(error: unknown): string {
   if (typeof error === "string") return error;
@@ -9,7 +11,7 @@ export function errMsg(error: unknown): string {
     const m = (error as { message?: unknown }).message;
     if (typeof m === "string" && m.trim()) return m;
   }
-  if (error === null || error === undefined) return "Unknown error";
+  if (error === null || error === undefined) return t("Unknown error");
   try {
     return JSON.stringify(error);
   } catch {
@@ -73,18 +75,22 @@ export function toMillis(ts: number | null | undefined): number | null {
   return ts > 1e12 ? ts : ts * 1000;
 }
 
+function locale(): string {
+  return getUiLanguage() === "zh" ? "zh-CN" : "en-US";
+}
+
 export function formatRelativeTime(ts: number | null | undefined, now: number = Date.now()): string {
   const ms = toMillis(ts);
-  if (ms == null) return "unknown";
+  if (ms == null) return t("unknown");
   const diff = now - ms;
-  if (diff < 45_000) return "just now";
+  if (diff < 45_000) return t("just now");
   const min = Math.floor(diff / 60_000);
-  if (min < 60) return `${min} min ago`;
+  if (min < 60) return t("{n} min ago", { n: min });
   const h = Math.floor(min / 60);
-  if (h < 24) return `${h} h ago`;
+  if (h < 24) return t("{n} h ago", { n: h });
   const d = Math.floor(h / 24);
-  if (d < 30) return `${d} d ago`;
-  return new Date(ms).toLocaleDateString("en-US", {
+  if (d < 30) return t("{n} d ago", { n: d });
+  return new Date(ms).toLocaleDateString(locale(), {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -93,8 +99,8 @@ export function formatRelativeTime(ts: number | null | undefined, now: number = 
 
 export function formatTimestamp(ts: number | null | undefined): string {
   const ms = toMillis(ts);
-  if (ms == null) return "unknown";
-  return new Date(ms).toLocaleString("en-US", {
+  if (ms == null) return t("unknown");
+  return new Date(ms).toLocaleString(locale(), {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -164,21 +170,23 @@ const KIND_LABELS: Record<string, string> = {
 };
 
 export function kindLabel(kind: NodeKind | string): string {
-  return KIND_LABELS[kind] ?? String(kind).replace(/_/g, " ");
+  const label = KIND_LABELS[kind];
+  if (label) return t(label);
+  return String(kind).replace(/_/g, " ");
 }
 
 export function phaseLabel(phase: IndexProgress["phase"] | string): string {
   switch (phase) {
     case "scanning":
-      return "Scanning files";
+      return t("Scanning files");
     case "extracting":
-      return "Extracting symbols";
+      return t("Extracting symbols");
     case "resolving":
-      return "Resolving references";
+      return t("Resolving references");
     case "done":
-      return "Finishing up";
+      return t("Finishing up");
     case "error":
-      return "Indexing failed";
+      return t("Indexing failed");
     default:
       return String(phase);
   }
@@ -191,7 +199,7 @@ const AGENT_NAMES: Record<string, string> = {
 };
 
 export function agentDisplayName(id: string | null | undefined, names?: Record<string, string>): string {
-  if (!id) return "Agent";
+  if (!id) return t("Agent");
   return names?.[id] ?? AGENT_NAMES[id] ?? id;
 }
 

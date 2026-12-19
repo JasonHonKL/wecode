@@ -5,6 +5,7 @@ import {
   resolveFocusOrder,
   type FlowFocus,
 } from "./flowPaths";
+import { tCount, useI18n } from "../../i18n";
 
 interface FlowPathBarProps {
   paths: string[][];
@@ -30,6 +31,7 @@ export function FlowPathBar({
   onSetAll,
   onPickNode,
 }: FlowPathBarProps) {
+  const { t } = useI18n();
   const pathCount = paths.length;
   if (pathCount === 0) return null;
 
@@ -73,7 +75,7 @@ export function FlowPathBar({
   return (
     <div className="flow-path-bar">
       {isAll ? (
-        <span className="flow-path-all-label">Every symbol &amp; connection</span>
+        <span className="flow-path-all-label">{t("Every symbol & connection")}</span>
       ) : (
         <>
           {focus.kind === "path" && pathCount > 1 ? (
@@ -82,20 +84,20 @@ export function FlowPathBar({
                 type="button"
                 className="flow-path-step"
                 onClick={() => stepPath(-1)}
-                aria-label="Previous path"
-                title="Previous path"
+                aria-label={t("Previous path")}
+                title={t("Previous path")}
               >
                 <ChevronLeft size={14} aria-hidden="true" />
               </button>
               <span className="flow-path-count" aria-live="polite">
-                Path {activePathIndex + 1} of {pathCount}
+                {t("Path {n} of {total}", { n: activePathIndex + 1, total: pathCount })}
               </span>
               <button
                 type="button"
                 className="flow-path-step"
                 onClick={() => stepPath(1)}
-                aria-label="Next path"
-                title="Next path"
+                aria-label={t("Next path")}
+                title={t("Next path")}
               >
                 <ChevronRight size={14} aria-hidden="true" />
               </button>
@@ -117,7 +119,7 @@ export function FlowPathBar({
                     type="button"
                     className={`flow-path-chip${isLast ? " is-current" : ""}`}
                     onClick={() => onPickNode(id)}
-                    title={`${name} — select and focus up to here`}
+                    title={t("{name} — select and focus up to here", { name })}
                   >
                     {name}
                   </button>
@@ -129,41 +131,41 @@ export function FlowPathBar({
                 type="button"
                 className="flow-path-full"
                 onClick={returnToFullPath}
-                title="Back to the full path"
+                title={t("Back to the full path")}
               >
-                Full path
+                {t("Full path")}
               </button>
             ) : null}
             {truncatedCount > 0 ? (
               <span
                 className="flow-path-more"
-                title={`Only the first ${pathCount} paths are listed`}
+                title={t("Only the first {n} paths are listed", { n: pathCount })}
               >
-                +{truncatedCount} more path{truncatedCount === 1 ? "" : "s"}
+                {tCount(truncatedCount, "+{n} more path", "+{n} more paths")}
               </span>
             ) : null}
           </div>
         </>
       )}
 
-      <div className="seg flow-focus-seg" role="group" aria-label="Graph focus">
+      <div className="seg flow-focus-seg" role="group" aria-label={t("Graph focus")}>
         <button
           type="button"
           className={`seg-btn${!isAll ? " is-active" : ""}`}
           aria-pressed={!isAll}
           onClick={() => onSetAll(false)}
-          title="Focus on one path at a time"
+          title={t("Focus on one path at a time")}
         >
-          Focus
+          {t("Focus")}
         </button>
         <button
           type="button"
           className={`seg-btn${isAll ? " is-active" : ""}`}
           aria-pressed={isAll}
           onClick={() => onSetAll(true)}
-          title="Show every symbol and connection"
+          title={t("Show every symbol and connection")}
         >
-          All
+          {t("All")}
         </button>
       </div>
     </div>

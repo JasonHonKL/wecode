@@ -1,7 +1,7 @@
 // Deterministic layered left → right layout for a branching call flow (CallFlowPayload).
 // Pure functions only — no React, no DOM — so it is easy to reason about and test.
 
-import { edgeColor, edgePriority } from "../../lib/kindMeta";
+import { edgeColor, edgeLabel, edgePriority } from "../../lib/kindMeta";
 import type { CallFlowPayload, EdgeInfo, EdgeKind, NodeRef } from "../../types/wire";
 
 // Compact cards + tighter columns so a 3–4 step path stays legible when fitted
@@ -23,7 +23,7 @@ const MIN_CANVAS_H = 164;
 /** Short pill text that fits inside FLOW_COL_GAP (full details live in the title). */
 function compactEdgeLabel(edges: EdgeInfo[]): string {
   const first = edges[0];
-  const base = first.kind === "calls" ? "calls" : String(first.kind);
+  const base = edgeLabel(first.kind);
   const line = first.line != null ? ` L${first.line}` : "";
   return edges.length > 1 ? `${base} ×${edges.length}` : `${base}${line}`;
 }

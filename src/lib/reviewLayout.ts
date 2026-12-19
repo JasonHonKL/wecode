@@ -3,7 +3,8 @@
 //  - All changes: all changed symbols grouped into file columns with subtle edges among them.
 // Pure functions only — no React, no DOM — so they are easy to reason about.
 
-import { edgeColor, edgePriority } from "./kindMeta";
+import { edgeColor, edgeLabel, edgePriority } from "./kindMeta";
+import { t } from "../i18n";
 import type {
   EdgeInfo,
   EdgeKind,
@@ -121,7 +122,7 @@ export function groupReviewEdges(edges: EdgeInfo[]): ReviewEdgeGroup[] {
 export function compactReviewEdgeLabel(edges: EdgeInfo[]): string {
   if (!edges || edges.length === 0) return "";
   const first = edges[0];
-  const base = first.kind === "calls" ? "calls" : String(first.kind);
+  const base = edgeLabel(first.kind);
   const count = edges.length > 1 ? ` ×${edges.length}` : "";
   const line = first.line != null ? ` · L${first.line}` : "";
   return `${base}${count}${line}`;
@@ -255,7 +256,7 @@ export function layoutFocusGraph(
       fileHeaders: [],
       moreNotes: [],
       emptyNote: {
-        text: "No callers or callees found in the graph.",
+        text: t("No callers or callees found in the graph."),
         x: 0,
         y: noteY,
         w: width,
@@ -321,9 +322,12 @@ export function layoutFocusGraph(
       y += REVIEW_NEIGHBOR_H + REVIEW_ROW_GAP;
     }
     if (hidden > 0) {
-      const word = side === "caller" ? "caller" : "callee";
+      const text =
+        side === "caller"
+          ? t(hidden === 1 ? "+{n} more caller" : "+{n} more callers", { n: hidden })
+          : t(hidden === 1 ? "+{n} more callee" : "+{n} more callees", { n: hidden });
       moreNotes.push({
-        text: `+${hidden} more ${word}${hidden === 1 ? "" : "s"}`,
+        text,
         x,
         y: y - REVIEW_ROW_GAP + 6,
         w: REVIEW_NEIGHBOR_W,
@@ -423,7 +427,7 @@ export function layoutAllChanges(symbols: SymbolChange[], edges: EdgeInfo[]): Re
       fileHeaders: [],
       moreNotes: [],
       emptyNote: {
-        text: "No changed symbols to show.",
+        text: t("No changed symbols to show."),
         x: 0,
         y: 44,
         w: width,
@@ -470,7 +474,10 @@ export function layoutAllChanges(symbols: SymbolChange[], edges: EdgeInfo[]): Re
   let extraH = 0;
   if (hiddenCount > 0) {
     moreNotes.push({
-      text: `Showing first ${shown.length} of ${sorted.length} changed symbols`,
+      text: t("Showing first {shown} of {total} changed symbols", {
+        shown: shown.length,
+        total: sorted.length,
+      }),
       x: REVIEW_PAD,
       y: REVIEW_PAD + maxColH + 8,
       w: width - REVIEW_PAD * 2,

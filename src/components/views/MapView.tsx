@@ -12,6 +12,7 @@ import { clamp, formatNumber, truncate } from "../../lib/format";
 import { layoutMap, mapEdgeTitle } from "../../lib/mapLayout";
 import { normalizeFolderPath } from "../../lib/tree";
 import { useElementSize } from "../../hooks/useElementSize";
+import { tCount, useI18n } from "../../i18n";
 import type { MapPayload } from "../../types/wire";
 import type { Selection } from "../../types/ui";
 
@@ -48,7 +49,8 @@ export function MapView({
   onSelectFolder,
   projectName,
 }: MapViewProps) {
-  const layout = useMemo(() => layoutMap(map), [map]);
+  const { t, lang } = useI18n();
+  const layout = useMemo(() => layoutMap(map), [map, lang]);
   const [containerRef, size] = useElementSize<HTMLDivElement>();
   const [transform, setTransform] = useState<Transform>({ x: 0, y: 0, k: 1 });
   const [dragging, setDragging] = useState(false);
@@ -175,8 +177,8 @@ export function MapView({
       <div className="map-canvas" ref={containerRef}>
         <div className="map-toolbar">
           <div className="map-toolbar-row">
-            <span className="map-toolbar-title">Module map</span>
-            <div className="seg" role="group" aria-label="Module depth">
+            <span className="map-toolbar-title">{t("Module map")}</span>
+            <div className="seg" role="group" aria-label={t("Module depth")}>
               {[1, 2, 3].map((d) => (
                 <button
                   key={d}
@@ -184,7 +186,7 @@ export function MapView({
                   className={`seg-btn${depth === d ? " is-active" : ""}`}
                   onClick={() => onDepthChange(d)}
                   aria-pressed={depth === d}
-                  title={`Folder depth ${d}`}
+                  title={t("Folder depth {n}", { n: d })}
                 >
                   d{d}
                 </button>
@@ -192,24 +194,27 @@ export function MapView({
             </div>
             {loading ? (
               <span className="map-toolbar-status">
-                <LoaderCircle size={12} className="spin" /> Loading…
+                <LoaderCircle size={12} className="spin" /> {t("Loading…")}
               </span>
             ) : null}
             {error && map ? (
               <span className="map-toolbar-status is-error">
                 <AlertTriangle size={12} /> {error}
                 <button type="button" className="link-btn" onClick={onRetry}>
-                  Retry
+                  {t("Retry")}
                 </button>
               </span>
             ) : null}
           </div>
           {map ? (
             <div className="map-toolbar-sub">
-              {formatNumber(layout.boxes.length)} modules · {formatNumber(layout.linkCount)} links ·{" "}
-              {formatNumber(map.totalFiles)} files
+              {tCount(layout.boxes.length, "{n} module", "{n} modules")} ·{" "}
+              {tCount(layout.linkCount, "{n} link", "{n} links")} ·{" "}
+              {tCount(map.totalFiles, "{n} file", "{n} files")}
               {map.excludedUncertain > 0
-                ? ` · ${formatNumber(map.excludedUncertain)} uncertain excluded`
+                ? ` · ${t("{n} uncertain excluded", {
+                    n: formatNumber(map.excludedUncertain),
+                  })}`
                 : ""}
             </div>
           ) : null}
@@ -218,17 +223,17 @@ export function MapView({
         {!map && loading ? (
           <div className="view-state">
             <LoaderCircle size={18} className="spin" />
-            <div className="view-state-title">Building module map…</div>
+            <div className="view-state-title">{t("Building module map…")}</div>
           </div>
         ) : null}
 
         {!map && error && !loading ? (
           <div className="view-state">
             <AlertTriangle size={20} className="view-state-icon view-state-icon--error" />
-            <div className="view-state-title">Couldn’t load the module map</div>
+            <div className="view-state-title">{t("Couldn’t load the module map")}</div>
             <div className="view-state-text">{error}</div>
             <button type="button" className="btn btn-ghost" onClick={onRetry}>
-              <RefreshCw size={13} /> Retry
+              <RefreshCw size={13} /> {t("Retry")}
             </button>
           </div>
         ) : null}
@@ -236,9 +241,11 @@ export function MapView({
         {showEmpty ? (
           <div className="view-state">
             <FolderSearch size={22} className="view-state-icon" />
-            <div className="view-state-title">No modules at depth {depth}</div>
+            <div className="view-state-title">
+              {t("No modules at depth {depth}", { depth })}
+            </div>
             <div className="view-state-text">
-              Try another folder depth, or reindex the project if files were added recently.
+              {t("Try another folder depth, or reindex the project if files were added recently.")}
             </div>
           </div>
         ) : null}
@@ -251,7 +258,7 @@ export function MapView({
             onPointerUp={endDrag}
             onPointerCancel={endDrag}
             role="application"
-            aria-label={`Module map for ${projectName}`}
+            aria-label={t("Module map for {name}", { name: projectName })}
           >
             <defs>
               {markerColors.map((color, i) => (
@@ -311,7 +318,7 @@ export function MapView({
                     transform={`translate(${box.x} ${box.y})`}
                     role="button"
                     tabIndex={0}
-                    aria-label={`Module ${box.label}`}
+                    aria-label={t("Module {label}", { label: box.label })}
                     onClick={() => onSelectFolder(box.module.path)}
                     onPointerDown={(ev) => ev.stopPropagation()}
                     onKeyDown={(ev) => {
@@ -322,7 +329,19 @@ export function MapView({
                     }}
                   >
                     <title>
-                      {`${box.module.path}\n${box.module.fileCount} files · ${box.module.symbolCount} symbols · ${box.module.dependents} dependents\nClick to select this folder and open its brief`}
+                      {t(
+                        "{path}\n{files} · {symbols} · {dependents}\nClick to select this folder and open its brief",
+                        {
+                          path: box.module.path,
+                          files: tCount(box.module.fileCount, "{n} file", "{n} files"),
+                          symbols: tCount(box.module.symbolCount, "{n} symbol", "{n} symbols"),
+                          dependents: tCount(
+                            box.module.dependents,
+                            "{n} dependent",
+                            "{n} dependents",
+                          ),
+                        },
+                      )}
                     </title>
                     <rect className="map-box" width={box.w} height={box.h} rx={3} />
                     <rect className="map-box-spine" width={3} height={box.h} rx={1.5} />
@@ -345,14 +364,25 @@ export function MapView({
         {layout.boxes.length > 0 ? (
           <>
             <div className="map-footnote">
-              Entries at top · dependencies flow downward · curves are back-edges · click a module for
-              its folder brief
+              {t("Entries at top · dependencies flow downward · curves are back-edges · click a module for its folder brief")}
             </div>
             <div className="map-zoom">
-              <button type="button" className="map-zoom-btn" onClick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in">
+              <button
+                type="button"
+                className="map-zoom-btn"
+                onClick={() => zoomBy(1.25)}
+                title={t("Zoom in")}
+                aria-label={t("Zoom in")}
+              >
                 <Plus size={14} />
               </button>
-              <button type="button" className="map-zoom-btn" onClick={() => zoomBy(0.8)} title="Zoom out" aria-label="Zoom out">
+              <button
+                type="button"
+                className="map-zoom-btn"
+                onClick={() => zoomBy(0.8)}
+                title={t("Zoom out")}
+                aria-label={t("Zoom out")}
+              >
                 <Minus size={14} />
               </button>
               <button
@@ -362,12 +392,12 @@ export function MapView({
                   userAdjustedRef.current = false;
                   fit();
                 }}
-                title="Fit to screen"
-                aria-label="Fit to screen"
+                title={t("Fit to screen")}
+                aria-label={t("Fit to screen")}
               >
                 <Maximize2 size={13} />
               </button>
-              <span className="map-zoom-pct" title="Zoom level">
+              <span className="map-zoom-pct" title={t("Zoom level")}>
                 {Math.round(transform.k * 100)}%
               </span>
             </div>

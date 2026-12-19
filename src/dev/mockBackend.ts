@@ -822,7 +822,21 @@ export function installMockBackend(): void {
   let project: ProjectInfo | null = null;
   let indexedAt: number | null = null;
   let revision = 0;
-  let settings: Settings = { defaultAgent: "claude" };
+  // Persist settings across reloads like the real backend does (dev convenience, e.g. UI language).
+  const MOCK_SETTINGS_KEY = "wecode.mock.settings";
+  const loadMockSettings = (): Settings => {
+    try {
+      const raw = window.localStorage.getItem(MOCK_SETTINGS_KEY);
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed as Settings;
+      }
+    } catch {
+      // ignore malformed / unavailable storage
+    }
+    return { defaultAgent: "claude" };
+  };
+  let settings: Settings = loadMockSettings();
   const annotations = new Map<string, AnnotationRecord>();
   const threads = new Map<string, { info: ThreadInfo; messages: ThreadMessage[] }>();
   const cancelled = new Set<string>();
@@ -3408,6 +3422,11 @@ export function useCamera(initial: CameraState): CameraState {
         case "set_settings": {
           const next = (args.settings ?? {}) as Settings;
           settings = { ...settings, ...next };
+          try {
+            window.localStorage.setItem(MOCK_SETTINGS_KEY, JSON.stringify(settings));
+          } catch {
+            // persistence is best-effort in the dev mock
+          }
           return settings;
         }
         case "get_annotation": {

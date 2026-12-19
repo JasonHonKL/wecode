@@ -3,11 +3,11 @@ import { Check, Code2, FileCode, Network } from "lucide-react";
 import { kindLabel } from "../../lib/format";
 import { fetchNodeDetail } from "../../lib/nodes";
 import { changeKindLabel } from "../../lib/prReview";
+import { useI18n } from "../../i18n";
 import type {
   AgentId,
   AgentInfo,
   AnnotationRecord,
-  LanguageSetting,
   SymbolChange,
 } from "../../types/wire";
 import { KindGlyph } from "../KindGlyph";
@@ -30,7 +30,6 @@ interface ReviewDetailProps {
   agentsError: string | null;
   selectedAgent: AgentId | null;
   model: string | null;
-  language: LanguageSetting | null;
   refreshTick: number;
   flash: boolean;
 }
@@ -53,10 +52,10 @@ export function ReviewDetail({
   agentsError,
   selectedAgent,
   model,
-  language,
   refreshTick,
   flash,
 }: ReviewDetailProps) {
+  const { t, lang } = useI18n();
   const node = symbol.node;
   const [mainIndex, setMainIndex] = useState<MainIndexState>("checking");
 
@@ -82,7 +81,7 @@ export function ReviewDetail({
   return (
     <section
       className={`review-detail${flash ? " is-flash" : ""}`}
-      aria-label={`Focused change: ${node.name}`}
+      aria-label={t("Focused change: {name}", { name: node.name })}
     >
       <header className="review-detail-head">
         <div className="review-detail-main">
@@ -129,17 +128,20 @@ export function ReviewDetail({
             className={`btn btn-ghost btn-sm review-mark-btn${reviewed ? " is-reviewed" : ""}`}
             aria-pressed={reviewed}
             onClick={onToggleReviewed}
-            title={reviewed ? "Mark as not reviewed" : "Mark this change as reviewed"}
+            title={
+              reviewed ? t("Mark as not reviewed") : t("Mark this change as reviewed")
+            }
           >
-            <Check size={13} aria-hidden="true" /> {reviewed ? "Reviewed" : "Mark reviewed"}
+            <Check size={13} aria-hidden="true" />{" "}
+            {reviewed ? t("Reviewed") : t("Mark reviewed")}
           </button>
           <button
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={openSymbol}
-            title={`Open ${node.filePath} in the file preview`}
+            title={t("Open {path} in the file preview", { path: node.filePath })}
           >
-            <FileCode size={13} aria-hidden="true" /> Open file
+            <FileCode size={13} aria-hidden="true" /> {t("Open file")}
           </button>
           {mainIndex === "available" ? (
             <>
@@ -147,27 +149,29 @@ export function ReviewDetail({
                 type="button"
                 className="btn btn-quiet btn-sm"
                 onClick={() => onOpenSymbol(node.id)}
-                title="Open this symbol in Symbol view (current checkout)"
+                title={t("Open this symbol in Symbol view (current checkout)")}
               >
-                <Code2 size={13} aria-hidden="true" /> Open in Symbol view
+                <Code2 size={13} aria-hidden="true" /> {t("Open in Symbol view")}
               </button>
               <button
                 type="button"
                 className="btn btn-quiet btn-sm"
                 onClick={() => onOpenInGraph(node.id)}
-                title="See this symbol in the full program graph"
+                title={t("See this symbol in the full program graph")}
               >
-                <Network size={13} aria-hidden="true" /> Open in full graph
+                <Network size={13} aria-hidden="true" /> {t("Open in full graph")}
               </button>
             </>
           ) : mainIndex === "missing" ? (
-            <span className="review-mainindex-note">Not in the main index yet — use Open file</span>
+            <span className="review-mainindex-note">
+              {t("Not in the main index yet — use Open file")}
+            </span>
           ) : null}
         </div>
       </header>
 
       <ChangePurpose
-        key={`${worktreePath}:${node.id}:${language ?? ""}`}
+        key={`${worktreePath}:${node.id}:${lang}`}
         worktreePath={worktreePath}
         symbol={node}
         agents={agents}
@@ -175,15 +179,14 @@ export function ReviewDetail({
         agentsError={agentsError}
         selectedAgent={selectedAgent}
         model={model}
-        language={language}
         onOpenPreview={onOpenPreview}
         liveRecord={liveRecord}
         onRecord={onRecord}
       />
 
-      <section className="review-block review-changes-block" aria-label="What changed">
+      <section className="review-block review-changes-block" aria-label={t("What changed")}>
         <div className="review-block-head">
-          <div className="section-label">What changed</div>
+          <div className="section-label">{t("What changed")}</div>
           <span className="review-stats">
             <span className="review-add">+{symbol.additions}</span>{" "}
             <span className="review-del">−{symbol.deletions}</span>
@@ -191,13 +194,13 @@ export function ReviewDetail({
         </div>
         {symbol.diff.length === 0 ? (
           <div className="review-diff-empty">
-            No line-level diff was captured for this symbol.
+            {t("No line-level diff was captured for this symbol.")}
           </div>
         ) : (
           <div
             className="review-difflines"
             role="region"
-            aria-label={`Diff for ${node.name}`}
+            aria-label={t("Diff for {name}", { name: node.name })}
             tabIndex={0}
           >
             <div className="review-difflines-inner">

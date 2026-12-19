@@ -11,6 +11,7 @@ import {
 import { AlertCircle, Check, ChevronDown, LoaderCircle } from "lucide-react";
 import { listAgentModels } from "../../lib/ipc";
 import { errMsg } from "../../lib/format";
+import { useI18n } from "../../i18n";
 import type { AgentId, Settings } from "../../types/wire";
 
 /** Successful model suggestion lists, cached per agent for the session. */
@@ -30,6 +31,7 @@ interface ModelComboboxProps {
 }
 
 export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings }: ModelComboboxProps) {
+  const { t } = useI18n();
   const [text, setText] = useState(storedValue);
   const [open, setOpen] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>(() => modelCache.get(agent) ?? []);
@@ -262,14 +264,14 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
     if (opt.kind === "default") {
       return (
         <span className="settings-combo-default-label">
-          CLI default <span className="settings-combo-option-dim">(no --model)</span>
+          {t("CLI default")} <span className="settings-combo-option-dim">{t("(no --model)")}</span>
         </span>
       );
     }
     if (opt.kind === "custom") {
       return (
         <>
-          <span className="settings-combo-custom-prefix">Use custom model:</span>{" "}
+          <span className="settings-combo-custom-prefix">{t("Use custom model:")}</span>{" "}
           <span className="settings-combo-model">{opt.value}</span>
         </>
       );
@@ -289,9 +291,9 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
             aria-controls={listId}
             aria-autocomplete="list"
             aria-activedescendant={open ? `${listId}-opt-${activeIndex}` : undefined}
-            aria-label={`Model for ${agentName}`}
+            aria-label={t("Model for {agent}", { agent: agentName })}
             value={text}
-            placeholder="CLI default"
+            placeholder={t("CLI default")}
             spellCheck={false}
             autoComplete="off"
             onChange={(ev) => {
@@ -320,7 +322,7 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
             role="listbox"
             id={listId}
             ref={listRef}
-            aria-label={`Suggested models for ${agentName}`}
+            aria-label={t("Suggested models for {agent}", { agent: agentName })}
           >
             {options.map((opt, idx) => {
               const key =
@@ -351,7 +353,7 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
                     if (idx !== activeIndex) setActiveIndex(idx);
                   }}
                   onClick={() => selectOption(opt)}
-                  title={opt.kind === "default" ? "Use the CLI's default model" : opt.value}
+                  title={opt.kind === "default" ? t("Use the CLI's default model") : opt.value}
                 >
                   <span className="settings-combo-option-label">{renderOptionLabel(opt)}</span>
                   {isCurrent ? (
@@ -362,12 +364,12 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
             })}
             {loading ? (
               <div className="settings-combo-state" role="status">
-                <LoaderCircle size={12} className="spin" /> Loading models…
+                <LoaderCircle size={12} className="spin" /> {t("Loading models…")}
               </div>
             ) : null}
             {!loading && loadError ? (
               <div className="settings-combo-state settings-combo-state--error">
-                Suggestions unavailable — type any model id.
+                {t("Suggestions unavailable — type any model id.")}
               </div>
             ) : null}
           </div>
@@ -376,16 +378,16 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
 
       <div className="settings-model-foot">
         <p className="settings-help">
-          Passed as --model to the CLI. Leave empty to use the agent&rsquo;s own default.
+          {t("Passed as --model to the CLI. Leave empty to use the agent’s own default.")}
         </p>
         <span className="settings-model-feedback" aria-live="polite">
           {saving ? (
             <span className="settings-model-status">
-              <LoaderCircle size={12} className="spin" /> Saving…
+              <LoaderCircle size={12} className="spin" /> {t("Saving…")}
             </span>
           ) : justSaved ? (
             <span className="settings-saved">
-              <Check size={13} /> Saved
+              <Check size={13} /> {t("Saved")}
             </span>
           ) : null}
         </span>
@@ -393,14 +395,15 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
 
       {loadError ? (
         <p className="settings-inline-note settings-inline-note--warn">
-          Couldn&rsquo;t load model suggestions ({loadError}). You can still type a model id and press
-          Enter.{" "}
+          {t("Couldn’t load model suggestions ({error}). You can still type a model id and press Enter.", {
+            error: loadError,
+          })}{" "}
           <button
             type="button"
             className="settings-link"
-            onClick={() => setReloadTick((t) => t + 1)}
+            onClick={() => setReloadTick((tick) => tick + 1)}
           >
-            Retry
+            {t("Retry")}
           </button>
         </p>
       ) : null}
@@ -408,7 +411,11 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
       {saveError ? (
         <div className="settings-inline-error" role="alert">
           <AlertCircle size={13} />
-          <span>Couldn&rsquo;t save model: {saveError}. Previous value restored — try again.</span>
+          <span>
+            {t("Couldn’t save model: {error}. Previous value restored — try again.", {
+              error: saveError,
+            })}
+          </span>
         </div>
       ) : null}
     </div>

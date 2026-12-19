@@ -16,6 +16,7 @@ import {
 import { basename, errMsg } from "../../lib/format";
 import { getReviewFile, getSource } from "../../lib/ipc";
 import { guessLanguageFromPath, statusLetter, statusWord } from "../../lib/prReview";
+import { useI18n } from "../../i18n";
 import type { WorktreeChangedFile } from "../../types/wire";
 import { CodeBlock } from "../CodeBlock";
 import { PathText } from "../PathText";
@@ -45,6 +46,7 @@ interface PreviewSource {
  * worktree via getReviewFile; deleted files fall back to the base checkout via getSource.
  */
 export function ReviewFilePreview({ worktreePath, target, onClose }: ReviewFilePreviewProps) {
+  const { t } = useI18n();
   const { path, status } = target;
   const isDeleted = status === "deleted";
   const [phase, setPhase] = useState<Phase>("loading");
@@ -132,7 +134,7 @@ export function ReviewFilePreview({ worktreePath, target, onClose }: ReviewFileP
         className="review-preview"
         role="dialog"
         aria-modal="true"
-        aria-label={`File preview: ${path}`}
+        aria-label={t("File preview: {path}", { path })}
         tabIndex={-1}
         ref={panelRef}
       >
@@ -156,8 +158,8 @@ export function ReviewFilePreview({ worktreePath, target, onClose }: ReviewFileP
             type="button"
             className="icon-btn icon-btn--sm"
             onClick={onClose}
-            title="Close preview"
-            aria-label="Close file preview"
+            title={t("Close preview")}
+            aria-label={t("Close file preview")}
           >
             <X size={15} />
           </button>
@@ -166,20 +168,22 @@ export function ReviewFilePreview({ worktreePath, target, onClose }: ReviewFileP
         {isDeleted ? (
           <div className="review-preview-note">
             <Info size={13} aria-hidden="true" />
-            <span>Deleted in this worktree — showing the base version.</span>
+            <span>{t("Deleted in this worktree — showing the base version.")}</span>
           </div>
         ) : null}
 
         <div className="review-preview-body">
           {phase === "loading" ? (
             <div className="review-preview-state" role="status">
-              <LoaderCircle size={14} className="spin" /> Opening file…
+              <LoaderCircle size={14} className="spin" /> {t("Opening file…")}
             </div>
           ) : phase === "error" ? (
             <div className="review-preview-error" role="alert">
               <AlertTriangle size={15} aria-hidden="true" />
               <div className="review-preview-error-main">
-                <strong>Couldn’t open {basename(path) || path}</strong>
+                <strong>
+                  {t("Couldn’t open {name}", { name: basename(path) || path })}
+                </strong>
                 <span>{error}</span>
               </div>
               <button
@@ -187,7 +191,7 @@ export function ReviewFilePreview({ worktreePath, target, onClose }: ReviewFileP
                 className="btn btn-ghost btn-sm"
                 onClick={() => setNonce((n) => n + 1)}
               >
-                <RefreshCw size={12} /> Retry
+                <RefreshCw size={12} /> {t("Retry")}
               </button>
             </div>
           ) : source ? (
@@ -197,7 +201,7 @@ export function ReviewFilePreview({ worktreePath, target, onClose }: ReviewFileP
               language={source.language}
               scrollKey={`${path}:${line ?? 1}:${nonce}:${status ?? ""}`}
               highlight={highlight}
-              emptyText="This file is empty."
+              emptyText={t("This file is empty.")}
             />
           ) : null}
         </div>

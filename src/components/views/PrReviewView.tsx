@@ -15,7 +15,8 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { getModelForAgent, useAppSettings } from "../../lib/appSettings";
+import { getModelForAgent, getUiLanguage, useAppSettings } from "../../lib/appSettings";
+import { t, tCount, useI18n } from "../../i18n";
 import { errMsg, genRequestId } from "../../lib/format";
 import {
   cancelExplain,
@@ -37,6 +38,7 @@ import {
   saveReviewedPaths,
   shortHash,
   statusLetter,
+  statusWord,
   symbolReviewId,
 } from "../../lib/prReview";
 import { layoutAllChanges, layoutFocusGraph, sortSymbolChanges } from "../../lib/reviewLayout";
@@ -92,17 +94,17 @@ interface BatchState {
 
 function batchSummaryText(state: BatchState): string {
   if (state.cancelled) {
-    const parts = [`Cancelled — ${state.explained} explained`];
-    if (state.failed.length > 0) parts.push(`${state.failed.length} failed`);
-    if (state.skipped > 0) parts.push(`${state.skipped} already cached`);
+    const parts = [t("Cancelled — {explained} explained", { explained: state.explained })];
+    if (state.failed.length > 0) parts.push(t("{n} failed", { n: state.failed.length }));
+    if (state.skipped > 0) parts.push(t("{n} already cached", { n: state.skipped }));
     return parts.join(" · ");
   }
   if (state.explained === 0 && state.failed.length === 0 && state.skipped > 0) {
-    return "All changes already explained";
+    return t("All changes already explained");
   }
-  const parts = [`${state.explained} explained`];
-  if (state.failed.length > 0) parts.push(`${state.failed.length} failed`);
-  if (state.skipped > 0) parts.push(`${state.skipped} already cached`);
+  const parts = [t("{n} explained", { n: state.explained })];
+  if (state.failed.length > 0) parts.push(t("{n} failed", { n: state.failed.length }));
+  if (state.skipped > 0) parts.push(t("{n} already cached", { n: state.skipped }));
   return parts.join(" · ");
 }
 
@@ -138,8 +140,8 @@ export function PrReviewView({
   onOpenInGraph,
   onOpenRules,
 }: PrReviewViewProps) {
-  const settings = useAppSettings();
-  const language = settings.ui?.language ?? null;
+  const { t, lang } = useI18n();
+  useAppSettings();
   const model = selectedAgent ? getModelForAgent(selectedAgent) : null;
 
   /* ------------------------------- worktrees ------------------------------- */
@@ -366,11 +368,11 @@ export function PrReviewView({
       focusSymbol && currentOverview
         ? layoutFocusGraph(focusSymbol, currentOverview.neighbors, currentOverview.edges)
         : null,
-    [focusSymbol, currentOverview],
+    [focusSymbol, currentOverview, lang],
   );
   const allLayout = useMemo(
     () => (currentOverview ? layoutAllChanges(orderedSymbols, currentOverview.edges) : null),
-    [currentOverview, orderedSymbols],
+    [currentOverview, orderedSymbols, lang],
   );
   const activeLayout = graphMode === "all" ? allLayout : focusLayout;
 
@@ -379,15 +381,15 @@ export function PrReviewView({
   const fitMinScale = graphMode === "all" ? MIN_ALL_FIT_SCALE : REVIEW_FOCUS_FIT_SCALE;
   const graphAriaLabel =
     graphMode === "all"
-      ? "All changed symbols grouped by file"
-      : `Callers and callees of ${focusSymbol?.node.name ?? "the focused change"}`;
+      ? t("All changed symbols grouped by file")
+      : t("Callers and callees of {name}", {
+          name: focusSymbol?.node.name ?? t("the focused change"),
+        });
 
   const busy = worktreesLoading || overviewLoading;
   const refreshing = overviewLoading && currentOverview !== null;
   const fileCount = currentOverview?.files.length ?? 0;
   const symbolCount = orderedSymbols.length;
-  const filesLabel = `${fileCount} file${fileCount === 1 ? "" : "s"}`;
-  const symbolsLabel = `${symbolCount} symbol${symbolCount === 1 ? "" : "s"}`;
   const batchRunning = batch?.status === "running";
 
   /* -------------------------------- actions -------------------------------- */
@@ -512,7 +514,7 @@ export function PrReviewView({
     const wtPath = selectedWorktree.path;
     const agent = selectedAgent;
     const modelArg = model ?? null;
-    const langArg = language ?? null;
+    const langArg = getUiLanguage();
 
     let processed = 0;
     let explained = 0;
@@ -650,10 +652,10 @@ export function PrReviewView({
     <div className="review-view">
       <div className="review-inner">
         <header className="review-header">
-          <div className="eyebrow">Review changes</div>
-          <h1 className="review-title">Review what changed, one change at a time</h1>
+          <div className="eyebrow">{t("Review changes")}</div>
+          <h1 className="review-title">{t("Review what changed, one change at a time")}</h1>
           <p className="review-sub">
-            Pick a worktree to review its changed symbols, how they connect, and why they changed.
+            {t("Pick a worktree to review its changed symbols, how they connect, and why they changed.")}
           </p>
         </header>
 
@@ -661,11 +663,12 @@ export function PrReviewView({
           <div className="review-section-head">
             <div className="review-section-copy">
               <div className="section-label" id="review-worktrees-heading">
-                Worktrees
+                {t("Worktrees")}
               </div>
               <p className="review-section-sub">
-                Linked worktrees under <code>.worktrees/</code> are compared with the base branch
-                (<code>main</code> or <code>master</code>).
+                {t("Linked worktrees under")} <code>.worktrees/</code>{" "}
+                {t("are compared with the base branch")} (<code>main</code> {t("or")}{" "}
+                <code>master</code>).
               </p>
             </div>
             <button
@@ -673,25 +676,31 @@ export function PrReviewView({
               className="btn btn-quiet btn-sm review-refresh"
               onClick={reload}
               disabled={busy}
-              title="Reload worktrees and review data"
+              title={t("Reload worktrees and review data")}
             >
               <RefreshCw size={13} className={busy ? "spin" : ""} />
-              {busy ? "Refreshing…" : "Refresh"}
+              {busy ? t("Refreshing…") : t("Refresh")}
             </button>
           </div>
 
           {worktreesError ? (
             <div className="banner banner--error review-banner" role="alert">
               <AlertTriangle size={15} />
-              <span className="banner-grow">Couldn’t list worktrees: {worktreesError}</span>
+              <span className="banner-grow">
+                {t("Couldn’t list worktrees: {error}", { error: worktreesError })}
+              </span>
               <button type="button" className="link-btn" onClick={reload}>
-                Retry
+                {t("Retry")}
               </button>
             </div>
           ) : null}
 
           {worktreesLoading && worktrees === null ? (
-            <div className="review-card review-skel-card" role="status" aria-label="Loading worktrees">
+            <div
+              className="review-card review-skel-card"
+              role="status"
+              aria-label={t("Loading worktrees")}
+            >
               {[0, 1].map((row) => (
                 <div key={row} className="review-skel-row">
                   <div className="review-skel-lines">
@@ -707,22 +716,27 @@ export function PrReviewView({
               <div className="review-empty-icon" aria-hidden="true">
                 <GitPullRequest size={20} />
               </div>
-              <div className="review-empty-title">No worktrees to review yet</div>
+              <div className="review-empty-title">{t("No worktrees to review yet")}</div>
               <p className="review-empty-text">
-                Review works on linked agent worktrees under <code>.worktrees/&lt;name&gt;</code> —
-                for example one created by another agent or with <code>git worktree add</code>.
-                Create a worktree, then refresh. After switching branches, reindex the project so
-                the graph reflects the current checkout.
+                {t("Review works on linked agent worktrees under")}{" "}
+                <code>.worktrees/&lt;name&gt;</code>{" "}
+                {t("— for example one created by another agent or with")}{" "}
+                <code>git worktree add</code>
+                {t(". Create a worktree, then refresh. After switching branches, reindex the project so the graph reflects the current checkout.")}
               </p>
               <button type="button" className="btn btn-ghost btn-sm" onClick={reload} disabled={busy}>
-                <RefreshCw size={13} className={busy ? "spin" : ""} /> Refresh
+                <RefreshCw size={13} className={busy ? "spin" : ""} /> {t("Refresh")}
               </button>
             </div>
           ) : linkedWorktrees.length > 0 ? (
-            <div className="review-worktrees" role="radiogroup" aria-label="Worktrees to review">
+            <div
+              className="review-worktrees"
+              role="radiogroup"
+              aria-label={t("Worktrees to review")}
+            >
               {linkedWorktrees.map((wt) => {
                 const selected = wt.path === selectedPath;
-                const branch = wt.branch?.trim() || "detached HEAD";
+                const branch = wt.branch?.trim() || t("detached HEAD");
                 const dirty = Number.isFinite(wt.dirtyFiles) ? wt.dirtyFiles : 0;
                 return (
                   <button
@@ -742,7 +756,7 @@ export function PrReviewView({
                         </span>
                         {dirty > 0 ? (
                           <span className="review-worktree-dirty">
-                            {dirty} uncommitted file{dirty === 1 ? "" : "s"}
+                            {tCount(dirty, "{n} uncommitted file", "{n} uncommitted files")}
                           </span>
                         ) : null}
                       </span>
@@ -766,16 +780,21 @@ export function PrReviewView({
             <div className="banner banner--error review-banner review-overview-error" role="alert">
               <AlertTriangle size={15} />
               <span className="banner-grow">
-                Couldn’t compare {selectedWorktree.branch || selectedWorktree.relativePath} with its
-                base branch: {overviewError}
+                {t("Couldn’t compare {branch} with its base branch: {error}", {
+                  branch: selectedWorktree.branch || selectedWorktree.relativePath,
+                  error: overviewError,
+                })}
               </span>
               <button type="button" className="link-btn" onClick={reload} disabled={busy}>
-                Retry
+                {t("Retry")}
               </button>
             </div>
           ) : currentOverview ? (
             <>
-              <section className="review-summary review-summary--compact" aria-label="Review summary">
+              <section
+                className="review-summary review-summary--compact"
+                aria-label={t("Review summary")}
+              >
                 <div className="review-summary-meta">
                   <span className="review-summary-branch">{branchLabel}</span>
                   <span className="review-worktree-head" title={`HEAD ${selectedWorktree.head}`}>
@@ -785,18 +804,27 @@ export function PrReviewView({
                     ·
                   </span>
                   <span>
-                    against <span className="review-summary-base">{currentOverview.base}</span>
+                    {t("against")}{" "}
+                    <span className="review-summary-base">{currentOverview.base}</span>
                   </span>
                   <span className="dot-sep" aria-hidden="true">
                     ·
                   </span>
                   <span className="review-summary-counts">
-                    {filesLabel} · {symbolsLabel}
+                    {tCount(fileCount, "{n} file", "{n} files")} ·{" "}
+                    {tCount(symbolCount, "{n} symbol", "{n} symbols")}
                   </span>
                   {orderedSymbols.length > 0 ? (
                     <span
                       className="review-change-counts"
-                      title={`${changeCounts.added} added · ${changeCounts.modified} modified · ${changeCounts.deleted} deleted symbols`}
+                      title={t(
+                        "{added} added · {modified} modified · {deleted} deleted symbols",
+                        {
+                          added: changeCounts.added,
+                          modified: changeCounts.modified,
+                          deleted: changeCounts.deleted,
+                        },
+                      )}
                     >
                       <span className="review-count-add">+{changeCounts.added}</span>
                       <span className="review-count-mod">~{changeCounts.modified}</span>
@@ -805,7 +833,7 @@ export function PrReviewView({
                   ) : null}
                   {refreshing ? (
                     <span className="review-refreshing">
-                      <LoaderCircle size={11} className="spin" /> Refreshing…
+                      <LoaderCircle size={11} className="spin" /> {t("Refreshing…")}
                     </span>
                   ) : null}
                 </div>
@@ -814,12 +842,15 @@ export function PrReviewView({
                   <div className="review-progress-inline">
                     <span className="review-progress-label">
                       {reviewItems.length === 0
-                        ? "Nothing to review"
-                        : `${reviewedCount} of ${reviewItems.length} reviewed`}
+                        ? t("Nothing to review")
+                        : t("{reviewed} of {total} reviewed", {
+                            reviewed: reviewedCount,
+                            total: reviewItems.length,
+                          })}
                     </span>
                     {allReviewed ? (
                       <span className="review-progress-done">
-                        <Check size={12} aria-hidden="true" /> All reviewed
+                        <Check size={12} aria-hidden="true" /> {t("All reviewed")}
                       </span>
                     ) : null}
                   </div>
@@ -827,11 +858,14 @@ export function PrReviewView({
                     <div
                       className="review-progress-track"
                       role="progressbar"
-                      aria-label="Review progress"
+                      aria-label={t("Review progress")}
                       aria-valuemin={0}
                       aria-valuemax={reviewItems.length}
                       aria-valuenow={reviewedCount}
-                      aria-valuetext={`${reviewedCount} of ${reviewItems.length} review items reviewed`}
+                      aria-valuetext={t("{reviewed} of {total} review items reviewed", {
+                        reviewed: reviewedCount,
+                        total: reviewItems.length,
+                      })}
                     >
                       <div
                         className="review-progress-fill"
@@ -849,20 +883,20 @@ export function PrReviewView({
                       disabled={reviewItems.length === 0 || allReviewed}
                       title={
                         allReviewed
-                          ? "Everything has been reviewed"
-                          : "Jump to the next change you haven’t reviewed"
+                          ? t("Everything has been reviewed")
+                          : t("Jump to the next change you haven’t reviewed")
                       }
                     >
-                      Next unreviewed <ArrowRight size={13} aria-hidden="true" />
+                      {t("Next unreviewed")} <ArrowRight size={13} aria-hidden="true" />
                     </button>
                     {allReviewed ? (
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
                         onClick={resetChecks}
-                        title="Clear all reviewed ticks for this worktree"
+                        title={t("Clear all reviewed ticks for this worktree")}
                       >
-                        <RotateCcw size={12} aria-hidden="true" /> Reset checks
+                        <RotateCcw size={12} aria-hidden="true" /> {t("Reset checks")}
                       </button>
                     ) : null}
                     <button
@@ -872,10 +906,10 @@ export function PrReviewView({
                       disabled={!selectedAgent || batchRunning || orderedSymbols.length === 0}
                       title={
                         !selectedAgent
-                          ? "Install a coding-agent CLI to explain changes"
+                          ? t("Install a coding-agent CLI to explain changes")
                           : batchRunning
-                            ? "Explanations are running…"
-                            : "Explain every changed symbol that isn’t explained yet"
+                            ? t("Explanations are running…")
+                            : t("Explain every changed symbol that isn’t explained yet")
                       }
                     >
                       {batchRunning ? (
@@ -883,25 +917,25 @@ export function PrReviewView({
                       ) : (
                         <Sparkles size={13} aria-hidden="true" />
                       )}
-                      Explain all changes
+                      {t("Explain all changes")}
                     </button>
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm review-create-pr-btn"
                       onClick={() => setCreatePrOpen(true)}
                       disabled={!currentOverview}
-                      title="Validate changes and open a pull request"
+                      title={t("Validate changes and open a pull request")}
                     >
-                      <GitPullRequest size={13} aria-hidden="true" /> Create PR
+                      <GitPullRequest size={13} aria-hidden="true" /> {t("Create PR")}
                     </button>
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
                       onClick={reload}
                       disabled={busy}
-                      title="Reload worktrees and review data"
+                      title={t("Reload worktrees and review data")}
                     >
-                      <RefreshCw size={13} className={busy ? "spin" : ""} /> Refresh
+                      <RefreshCw size={13} className={busy ? "spin" : ""} /> {t("Refresh")}
                     </button>
                   </div>
                 </div>
@@ -909,8 +943,7 @@ export function PrReviewView({
 
               {!selectedAgent && !agentsLoading && orderedSymbols.length > 0 ? (
                 <p className="review-agent-note is-warn review-explain-all-note">
-                  No coding agent found — install Claude Code, Codex, or opencode to explain
-                  changes.
+                  {t("No coding agent found — install Claude Code, Codex, or opencode to explain changes.")}
                 </p>
               ) : null}
 
@@ -926,7 +959,10 @@ export function PrReviewView({
                     <>
                       <LoaderCircle size={13} className="spin review-batch-icon" aria-hidden="true" />
                       <span className="review-batch-label">
-                        Explaining {Math.min(batch.processed + 1, batch.total)} of {batch.total}…
+                        {t("Explaining {current} of {total}…", {
+                          current: Math.min(batch.processed + 1, batch.total),
+                          total: batch.total,
+                        })}
                         {batch.currentName ? (
                           <span className="review-batch-current"> · {batch.currentName}</span>
                         ) : null}
@@ -934,7 +970,7 @@ export function PrReviewView({
                       <div
                         className="review-batch-track"
                         role="progressbar"
-                        aria-label="Explain all changes progress"
+                        aria-label={t("Explain all changes progress")}
                         aria-valuemin={0}
                         aria-valuemax={batch.total}
                         aria-valuenow={batch.processed}
@@ -955,7 +991,7 @@ export function PrReviewView({
                         className="btn btn-quiet btn-sm review-batch-cancel"
                         onClick={cancelExplanationBatch}
                       >
-                        <Square size={10} aria-hidden="true" /> Cancel
+                        <Square size={10} aria-hidden="true" /> {t("Cancel")}
                       </button>
                     </>
                   ) : (
@@ -980,15 +1016,15 @@ export function PrReviewView({
                             void runExplanationBatch(batch.failed.map((f) => f.symbolId))
                           }
                         >
-                          <RefreshCw size={12} aria-hidden="true" /> Retry failed
+                          <RefreshCw size={12} aria-hidden="true" /> {t("Retry failed")}
                         </button>
                       ) : null}
                       <button
                         type="button"
                         className="icon-btn icon-btn--sm review-batch-dismiss"
                         onClick={() => setBatch(null)}
-                        title="Dismiss"
-                        aria-label="Dismiss explanation summary"
+                        title={t("Dismiss")}
+                        aria-label={t("Dismiss explanation summary")}
                       >
                         <X size={13} />
                       </button>
@@ -998,7 +1034,7 @@ export function PrReviewView({
               ) : null}
 
               <ReviewPrPurpose
-                key={`${selectedWorktree.path}:${language ?? ""}`}
+                key={`${selectedWorktree.path}:${lang}`}
                 worktreePath={selectedWorktree.path}
                 base={currentOverview.base}
                 files={currentOverview.files}
@@ -1007,29 +1043,34 @@ export function PrReviewView({
                 agentsError={agentsError}
                 selectedAgent={selectedAgent}
                 model={model}
-                language={language}
                 onOpenPreview={openPreview}
               />
 
               {orderedSymbols.length === 0 ? (
                 <div className="review-empty review-empty--diff">
-                  <div className="review-empty-title">No changed symbols detected</div>
+                  <div className="review-empty-title">{t("No changed symbols detected")}</div>
                   <p className="review-empty-text">
-                    This worktree changes files but no indexed symbols were found. Open the changed
-                    files below to review them.
+                    {t("This worktree changes files but no indexed symbols were found. Open the changed files below to review them.")}
                   </p>
                 </div>
               ) : (
-                <section className="review-section review-graph-section" aria-label="Changed symbols graph">
+                <section
+                  className="review-section review-graph-section"
+                  aria-label={t("Changed symbols graph")}
+                >
                   <div className="review-graph-bar">
-                    <div className="seg review-graph-seg" role="group" aria-label="Graph scope">
+                    <div
+                      className="seg review-graph-seg"
+                      role="group"
+                      aria-label={t("Graph scope")}
+                    >
                       <button
                         type="button"
                         className={`seg-btn${graphMode === "focus" ? " is-active" : ""}`}
                         aria-pressed={graphMode === "focus"}
                         onClick={() => setGraphMode("focus")}
                       >
-                        Focus
+                        {t("Focus")}
                       </button>
                       <button
                         type="button"
@@ -1037,22 +1078,26 @@ export function PrReviewView({
                         aria-pressed={graphMode === "all"}
                         onClick={() => setGraphMode("all")}
                       >
-                        All changes
+                        {t("All changes")}
                       </button>
                     </div>
                     <span className="review-graph-caption">
                       {graphMode === "focus" && focusSymbol
-                        ? `Callers and callees around ${focusSymbol.node.name}`
-                        : `${orderedSymbols.length} changed symbol${
-                            orderedSymbols.length === 1 ? "" : "s"
-                          } by file`}
+                        ? t("Callers and callees around {name}", {
+                            name: focusSymbol.node.name,
+                          })
+                        : tCount(
+                            orderedSymbols.length,
+                            "{n} changed symbol by file",
+                            "{n} changed symbols by file",
+                          )}
                     </span>
                     <button
                       type="button"
                       className="icon-btn review-expand-btn"
                       onClick={() => setGraphExpanded(true)}
-                      title="Expand graph to full page"
-                      aria-label="Expand graph"
+                      title={t("Expand graph to full page")}
+                      aria-label={t("Expand graph")}
                     >
                       <Maximize2 size={15} aria-hidden="true" />
                     </button>
@@ -1079,10 +1124,10 @@ export function PrReviewView({
                     ) : null}
                   </div>
                   <p className="review-graph-hint">
-                    Drag to pan · scroll to zoom ·{" "}
+                    {t("Drag to pan · scroll to zoom ·")}{" "}
                     {graphMode === "all"
-                      ? "click a changed symbol to focus its change"
-                      : "click a neighbor to open it in Symbol view"}
+                      ? t("click a changed symbol to focus its change")
+                      : t("click a neighbor to open it in Symbol view")}
                   </p>
                 </section>
               )}
@@ -1090,28 +1135,35 @@ export function PrReviewView({
               {focusSymbol ? (
                 <>
                   <div className="review-stepper-row">
-                    <span className="review-stepper-caption">Changed symbol</span>
-                    <div className="review-stepper" role="group" aria-label="Changed symbols">
+                    <span className="review-stepper-caption">{t("Changed symbol")}</span>
+                    <div
+                      className="review-stepper"
+                      role="group"
+                      aria-label={t("Changed symbols")}
+                    >
                       <button
                         type="button"
                         className="review-stepper-btn"
                         onClick={() => stepFocus(-1)}
                         disabled={orderedSymbols.length <= 1}
-                        aria-label="Previous changed symbol"
-                        title="Previous changed symbol (wraps)"
+                        aria-label={t("Previous changed symbol")}
+                        title={t("Previous changed symbol (wraps)")}
                       >
                         <ChevronLeft size={14} aria-hidden="true" />
                       </button>
                       <span className="review-stepper-label" aria-live="polite">
-                        {Math.max(focusIdx, 0) + 1} of {orderedSymbols.length}
+                        {t("{current} of {total}", {
+                          current: Math.max(focusIdx, 0) + 1,
+                          total: orderedSymbols.length,
+                        })}
                       </span>
                       <button
                         type="button"
                         className="review-stepper-btn"
                         onClick={() => stepFocus(1)}
                         disabled={orderedSymbols.length <= 1}
-                        aria-label="Next changed symbol"
-                        title="Next changed symbol (wraps)"
+                        aria-label={t("Next changed symbol")}
+                        title={t("Next changed symbol (wraps)")}
                       >
                         <ChevronRight size={14} aria-hidden="true" />
                       </button>
@@ -1133,7 +1185,6 @@ export function PrReviewView({
                       agentsError={agentsError}
                       selectedAgent={selectedAgent}
                       model={model}
-                      language={language}
                       refreshTick={refreshTick}
                       flash={detailFlash > 0}
                     />
@@ -1146,10 +1197,10 @@ export function PrReviewView({
                   <div className="review-section-head">
                     <div className="review-section-copy">
                       <div className="section-label" id="review-other-heading">
-                        Other changed files
+                        {t("Other changed files")}
                       </div>
                       <p className="review-section-sub">
-                        Files with changes but no indexed symbols — open them to review.
+                        {t("Files with changes but no indexed symbols — open them to review.")}
                       </p>
                     </div>
                   </div>
@@ -1175,12 +1226,16 @@ export function PrReviewView({
                             aria-checked={isReviewed}
                             aria-label={
                               isReviewed
-                                ? `Mark ${file.path} as not reviewed`
-                                : `Mark ${file.path} as reviewed`
+                                ? t("Mark {path} as not reviewed", { path: file.path })
+                                : t("Mark {path} as reviewed", { path: file.path })
                             }
                             className={`review-check${isReviewed ? " is-checked" : ""}`}
                             onClick={() => toggleReviewed(itemId)}
-                            title={isReviewed ? "Reviewed — click to unmark" : "Mark as reviewed"}
+                            title={
+                              isReviewed
+                                ? t("Reviewed — click to unmark")
+                                : t("Mark as reviewed")
+                            }
                           >
                             {isReviewed ? <Check size={12} strokeWidth={2.5} /> : null}
                           </button>
@@ -1188,12 +1243,12 @@ export function PrReviewView({
                             type="button"
                             className="review-other-main"
                             onClick={() => openPreview(file.path)}
-                            title={`Preview ${file.path}`}
+                            title={t("Preview {path}", { path: file.path })}
                           >
                             <span
                               className={`review-status is-${file.status}`}
-                              title={file.status}
-                              aria-label={file.status}
+                              title={statusWord(file.status)}
+                              aria-label={statusWord(file.status)}
                             >
                               {statusLetter(file.status)}
                             </span>
@@ -1205,7 +1260,10 @@ export function PrReviewView({
                           </button>
                           <span
                             className="review-stats review-other-stats"
-                            aria-label={`${file.additions} added, ${file.deletions} deleted`}
+                            aria-label={t("{added} added, {deleted} deleted", {
+                              added: file.additions,
+                              deleted: file.deletions,
+                            })}
                           >
                             <span className="review-add">+{file.additions}</span>{" "}
                             <span className="review-del">−{file.deletions}</span>
@@ -1214,9 +1272,11 @@ export function PrReviewView({
                             type="button"
                             className="btn btn-ghost btn-sm review-open-btn"
                             onClick={() => openPreview(file.path)}
-                            title={`Open ${file.path} in the file preview`}
+                            title={t("Open {path} in the file preview", {
+                              path: file.path,
+                            })}
                           >
-                            <FileCode size={12} aria-hidden="true" /> Open file
+                            <FileCode size={12} aria-hidden="true" /> {t("Open file")}
                           </button>
                         </li>
                       );
@@ -1229,11 +1289,10 @@ export function PrReviewView({
             <div className="review-overview-loading" role="status" aria-live="polite">
               <div className="review-loading-row">
                 <LoaderCircle size={15} className="spin" aria-hidden="true" />
-                <span>Reading changes in this worktree…</span>
+                <span>{t("Reading changes in this worktree…")}</span>
               </div>
               <p className="review-loading-sub">
-                Indexing the worktree and comparing its symbols with the base branch. This can take
-                a few seconds.
+                {t("Indexing the worktree and comparing its symbols with the base branch. This can take a few seconds.")}
               </p>
               <div className="review-loading-skel" aria-hidden="true">
                 <span className="skel skel-line" style={{ width: "42%", height: 10 }} />
@@ -1256,7 +1315,6 @@ export function PrReviewView({
             agentsError={agentsError}
             selectedAgent={selectedAgent}
             model={model}
-            language={language}
             onClose={() => setCreatePrOpen(false)}
             onOpenRules={() => {
               setCreatePrOpen(false);

@@ -25,6 +25,8 @@ import {
 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { agentDisplayName, errMsg, genRequestId } from "../../lib/format";
+import { getUiLanguage } from "../../lib/appSettings";
+import { tCount, useI18n } from "../../i18n";
 import {
   cancelExplain,
   commitAndPushWorktree,
@@ -47,7 +49,6 @@ import {
 import type {
   AgentId,
   AgentInfo,
-  LanguageSetting,
   ReviewRule,
   ReviewValidation,
   RuleResult,
@@ -68,7 +69,6 @@ interface ReviewCreatePrProps {
   agentsError: string | null;
   selectedAgent: AgentId | null;
   model: string | null;
-  language: LanguageSetting | null;
   onClose: () => void;
   onOpenRules: () => void;
   onDone: () => void;
@@ -120,7 +120,11 @@ function RuleResultRow({ result }: { result: RuleResult }) {
             ))}
             {hits.length > shown.length ? (
               <li className="review-wiz-hit-more">
-                +{hits.length - shown.length} more hit{hits.length - shown.length === 1 ? "" : "s"}
+                {tCount(
+                  hits.length - shown.length,
+                  "+{n} more hit",
+                  "+{n} more hits",
+                )}
               </li>
             ) : null}
           </ul>
@@ -145,11 +149,11 @@ export function ReviewCreatePr({
   agentsError,
   selectedAgent,
   model,
-  language,
   onClose,
   onOpenRules,
   onDone,
 }: ReviewCreatePrProps) {
+  const { t } = useI18n();
   const branch = worktree.branch?.trim() || worktree.relativePath || "worktree";
   const filesCount = overview.files.length;
   const symbolCount = symbols.length;
@@ -291,7 +295,7 @@ export function ReviewCreatePr({
       baseBranch: overview.base,
       agent: selectedAgent,
       model: model ?? null,
-      language: language ?? null,
+      language: getUiLanguage(),
     })
       .then((res) => {
         if (
@@ -372,19 +376,19 @@ export function ReviewCreatePr({
   const actionLabel = isDirty
     ? push
       ? prRequested
-        ? "Commit, push & create PR"
-        : "Commit & push"
-      : "Commit changes"
+        ? t("Commit, push & create PR")
+        : t("Commit & push")
+      : t("Commit changes")
     : prRequested
-      ? "Push & create PR"
+      ? t("Push & create PR")
       : push
-        ? "Push branch"
-        : "Commit changes";
+        ? t("Push branch")
+        : t("Commit changes");
 
   const handleSubmit = async () => {
     if (submitting) return;
     if (prRequested && !prTitle.trim()) {
-      setFormError("Add a PR title");
+      setFormError(t("Add a PR title"));
       return;
     }
     setFormError(null);
@@ -437,13 +441,6 @@ export function ReviewCreatePr({
     }
   };
 
-  const ruleCountText =
-    enabledRuleCount === null
-      ? "rules"
-      : `${enabledRuleCount} rule${enabledRuleCount === 1 ? "" : "s"}`;
-
-  const fileWord = filesCount === 1 ? "file" : "files";
-  const symbolWord = symbolCount === 1 ? "symbol" : "symbols";
   const prUrl = result?.prUrl ?? null;
 
   return (
@@ -466,13 +463,13 @@ export function ReviewCreatePr({
             <div className="review-wiz-title-row">
               <GitPullRequest size={16} className="review-wiz-title-icon" aria-hidden="true" />
               <h2 id="review-wiz-title" className="review-wiz-title">
-                Create pull request
+                {t("Create pull request")}
               </h2>
               <span className="review-wiz-branch" title={branch}>
                 {branch}
               </span>
             </div>
-            <div className="review-wiz-steps" aria-label="Create PR steps">
+            <div className="review-wiz-steps" aria-label={t("Create PR steps")}>
               {STEP_ITEMS.map((item, idx) => {
                 const n = idx + 1;
                 const state =
@@ -495,7 +492,7 @@ export function ReviewCreatePr({
                       <span className="review-wiz-step-num" aria-hidden="true">
                         {state === "done" ? <Check size={10} /> : item.num}
                       </span>
-                      <span>{item.label}</span>
+                      <span>{t(item.label)}</span>
                     </span>
                   </Fragment>
                 );
@@ -507,8 +504,8 @@ export function ReviewCreatePr({
             className="icon-btn icon-btn--sm"
             onClick={handleClose}
             disabled={submitting}
-            title="Close"
-            aria-label="Close create PR dialog"
+            title={t("Close")}
+            aria-label={t("Close create PR dialog")}
           >
             <X size={15} />
           </button>
@@ -526,19 +523,27 @@ export function ReviewCreatePr({
                   </span>
                   <ArrowRight size={13} className="review-wiz-arrow" aria-hidden="true" />
                   <span className="review-wiz-base">
-                    against <strong>{overview.base}</strong>
+                    {t("against")} <strong>{overview.base}</strong>
                   </span>
                 </div>
                 <div className="review-wiz-count-line">
                   <span>
-                    {filesCount} {fileWord} changed · {symbolCount} {symbolWord} changed
+                    {tCount(filesCount, "{n} file changed", "{n} files changed")} ·{" "}
+                    {tCount(symbolCount, "{n} symbol changed", "{n} symbols changed")}
                   </span>
                   <span className="dot-sep" aria-hidden="true">
                     ·
                   </span>
                   <span
                     className="review-change-counts"
-                    title={`${changeCounts.added} added · ${changeCounts.modified} modified · ${changeCounts.deleted} deleted symbols`}
+                    title={t(
+                      "{added} added · {modified} modified · {deleted} deleted symbols",
+                      {
+                        added: changeCounts.added,
+                        modified: changeCounts.modified,
+                        deleted: changeCounts.deleted,
+                      },
+                    )}
                   >
                     <span className="review-count-add">+{changeCounts.added}</span>
                     <span className="review-count-mod">~{changeCounts.modified}</span>
@@ -547,17 +552,20 @@ export function ReviewCreatePr({
                 </div>
                 <div className="review-wiz-progress-line">
                   <span className="review-progress-label">
-                    {reviewedCount} of {reviewedTotal} reviewed
+                    {t("{reviewed} of {total} reviewed", {
+                      reviewed: reviewedCount,
+                      total: reviewedTotal,
+                    })}
                   </span>
                   <span className="review-wiz-hint">
-                    Optional — you can create the PR before reviewing everything.
+                    {t("Optional — you can create the PR before reviewing everything.")}
                   </span>
                 </div>
               </div>
 
               {symbols.length > 0 ? (
                 <div className="review-wiz-symbols-block">
-                  <div className="review-subhead">Changed symbols</div>
+                  <div className="review-subhead">{t("Changed symbols")}</div>
                   <ul className="review-wiz-symbol-grid">
                     {symbols.slice(0, 8).map((s) => (
                       <li key={s.node.id} className="review-wiz-symbol">
@@ -576,8 +584,11 @@ export function ReviewCreatePr({
                   </ul>
                   {symbols.length > 8 ? (
                     <div className="review-wiz-more">
-                      +{symbols.length - 8} more changed symbol
-                      {symbols.length - 8 === 1 ? "" : "s"}
+                      {tCount(
+                        symbols.length - 8,
+                        "+{n} more changed symbol",
+                        "+{n} more changed symbols",
+                      )}
                     </div>
                   ) : null}
                 </div>
@@ -593,15 +604,24 @@ export function ReviewCreatePr({
                   <LoaderCircle size={15} className="spin" aria-hidden="true" />
                   <span className="review-wiz-validating-text">
                     {deterministicMode
-                      ? "Running deterministic checks…"
-                      : `Checking ${ruleCountText} with ${agentLabel ?? "your agent"}…`}
+                      ? t("Running deterministic checks…")
+                      : enabledRuleCount === null
+                        ? t("Checking rules with {agent}…", {
+                            agent: agentLabel ?? t("your agent"),
+                          })
+                        : tCount(
+                            enabledRuleCount,
+                            "Checking {n} rule with {agent}…",
+                            "Checking {n} rules with {agent}…",
+                            { agent: agentLabel ?? t("your agent") },
+                          )}
                   </span>
                   <button
                     type="button"
                     className="btn btn-quiet btn-sm review-wiz-cancel-run"
                     onClick={cancelCurrentValidation}
                   >
-                    <Square size={10} aria-hidden="true" /> Cancel
+                    <Square size={10} aria-hidden="true" /> {t("Cancel")}
                   </button>
                 </div>
               ) : null}
@@ -609,13 +629,15 @@ export function ReviewCreatePr({
               {validateError && !validating ? (
                 <div className="banner banner--error review-wiz-error" role="alert">
                   <AlertTriangle size={15} aria-hidden="true" />
-                  <span className="banner-grow">Validation failed: {validateError}</span>
+                  <span className="banner-grow">
+                    {t("Validation failed: {error}", { error: validateError })}
+                  </span>
                   <button
                     type="button"
                     className="link-btn"
                     onClick={() => beginValidateRun(selectedAgent ? "full" : "deterministic")}
                   >
-                    Retry
+                    {t("Retry")}
                   </button>
                 </div>
               ) : null}
@@ -624,17 +646,18 @@ export function ReviewCreatePr({
                 <div className="review-wiz-note review-wiz-note--agent">
                   <Info size={15} aria-hidden="true" />
                   <div className="review-wiz-note-body">
-                    <strong>Agent rules can’t run without a coding agent.</strong>
+                    <strong>{t("Agent rules can’t run without a coding agent.")}</strong>
                     <p>
-                      Install Claude Code, Codex, or opencode to include them — or run the
-                      deterministic checks only.
+                      {t("Install Claude Code, Codex, or opencode to include them — or run the deterministic checks only.")}
                     </p>
                     {agentsError ? (
-                      <p className="review-wiz-hint">Agent detection failed: {agentsError}</p>
+                      <p className="review-wiz-hint">
+                        {t("Agent detection failed: {error}", { error: agentsError })}
+                      </p>
                     ) : null}
                     {validateCancelled ? (
                       <p className="review-wiz-hint">
-                        Validation cancelled. Re-run when you’re ready.
+                        {t("Validation cancelled. Re-run when you’re ready.")}
                       </p>
                     ) : null}
                     <button
@@ -642,7 +665,8 @@ export function ReviewCreatePr({
                       className="btn btn-ghost btn-sm"
                       onClick={() => beginValidateRun("deterministic")}
                     >
-                      <ShieldCheck size={13} aria-hidden="true" /> Run deterministic checks only
+                      <ShieldCheck size={13} aria-hidden="true" />{" "}
+                      {t("Run deterministic checks only")}
                     </button>
                   </div>
                 </div>
@@ -652,7 +676,7 @@ export function ReviewCreatePr({
                 <div className="review-wiz-note">
                   <Info size={14} aria-hidden="true" />
                   <div className="review-wiz-note-body">
-                    <p>Validation cancelled. Use Re-run when you’re ready.</p>
+                    <p>{t("Validation cancelled. Use Re-run when you’re ready.")}</p>
                   </div>
                 </div>
               ) : null}
@@ -661,13 +685,12 @@ export function ReviewCreatePr({
                 <div className="review-wiz-note">
                   <Info size={14} aria-hidden="true" />
                   <div className="review-wiz-note-body">
-                    <strong>No rules are enabled for this project.</strong>
+                    <strong>{t("No rules are enabled for this project.")}</strong>
                     <p>
-                      Validation has nothing to check. Enable built-in checks or add your own rules
-                      in the Rules tab.
+                      {t("Validation has nothing to check. Enable built-in checks or add your own rules in the Rules tab.")}
                     </p>
                     <button type="button" className="link-btn" onClick={onOpenRules}>
-                      Open Rules
+                      {t("Open Rules")}
                     </button>
                   </div>
                 </div>
@@ -681,18 +704,20 @@ export function ReviewCreatePr({
                       title={validationSummaryLine(validation.results)}
                     >
                       {validationSummaryLine(validation.results)}
-                      {counts.skipped > 0 ? ` · ${counts.skipped} skipped` : ""}
+                      {counts.skipped > 0
+                        ? ` · ${t("{n} skipped", { n: counts.skipped })}`
+                        : ""}
                     </span>
                     <span
                       className={`review-wiz-chip ${validation.passed ? "is-pass" : "is-fail"}`}
                     >
                       {validation.passed ? (
                         <>
-                          <Check size={12} aria-hidden="true" /> Passed
+                          <Check size={12} aria-hidden="true" /> {t("Passed")}
                         </>
                       ) : (
                         <>
-                          <XCircle size={12} aria-hidden="true" /> Needs attention
+                          <XCircle size={12} aria-hidden="true" /> {t("Needs attention")}
                         </>
                       )}
                     </span>
@@ -708,7 +733,7 @@ export function ReviewCreatePr({
               {validation && blocked ? (
                 <div className="review-wiz-override">
                   <p className="review-wiz-override-note">
-                    Some checks failed. Fix them and re-run, or override to create the PR anyway.
+                    {t("Some checks failed. Fix them and re-run, or override to create the PR anyway.")}
                   </p>
                   <label className="review-wiz-checkbox">
                     <input
@@ -717,7 +742,7 @@ export function ReviewCreatePr({
                       onChange={(e) => setOverride(e.target.checked)}
                       disabled={validating}
                     />
-                    <span>I understand — create the PR anyway</span>
+                    <span>{t("I understand — create the PR anyway")}</span>
                   </label>
                 </div>
               ) : null}
@@ -729,7 +754,7 @@ export function ReviewCreatePr({
             <div className="review-wiz-form">
               {isDirty ? (
                 <label className="review-wiz-field" htmlFor="review-wiz-commit-msg">
-                  <span className="review-wiz-label">Commit message</span>
+                  <span className="review-wiz-label">{t("Commit message")}</span>
                   <input
                     id="review-wiz-commit-msg"
                     className="review-wiz-input"
@@ -741,33 +766,37 @@ export function ReviewCreatePr({
                     spellCheck={false}
                   />
                   <span className="review-wiz-help">
-                    {dirtyCount} uncommitted file{dirtyCount === 1 ? "" : "s"} in this worktree.
-                    Leave empty to use the suggested message.
+                    {t(
+                      dirtyCount === 1
+                        ? "{n} uncommitted file in this worktree. Leave empty to use the suggested message."
+                        : "{n} uncommitted files in this worktree. Leave empty to use the suggested message.",
+                      { n: dirtyCount },
+                    )}
                   </span>
                 </label>
               ) : null}
 
               <fieldset className="review-wiz-fieldset">
-                <legend className="section-label review-wiz-legend">Pull request</legend>
+                <legend className="section-label review-wiz-legend">{t("Pull request")}</legend>
                 <label className="review-wiz-field" htmlFor="review-wiz-pr-title">
-                  <span className="review-wiz-label">PR title</span>
+                  <span className="review-wiz-label">{t("PR title")}</span>
                   <input
                     id="review-wiz-pr-title"
                     className="review-wiz-input"
                     value={prTitle}
                     onChange={(e) => {
                       setPrTitle(e.target.value);
-                      if (formError === "Add a PR title") setFormError(null);
+                      if (formError === t("Add a PR title")) setFormError(null);
                     }}
                     placeholder={defaultPrTitle(branch)}
                     disabled={submitting || !prRequested}
-                    aria-invalid={formError === "Add a PR title" ? true : undefined}
+                    aria-invalid={formError === t("Add a PR title") ? true : undefined}
                     autoComplete="off"
                     spellCheck={false}
                   />
                 </label>
                 <label className="review-wiz-field" htmlFor="review-wiz-pr-body">
-                  <span className="review-wiz-label">Description</span>
+                  <span className="review-wiz-label">{t("Description")}</span>
                   <textarea
                     id="review-wiz-pr-body"
                     className="review-wiz-textarea"
@@ -792,7 +821,7 @@ export function ReviewCreatePr({
                     }}
                     disabled={submitting}
                   />
-                  <span>Push branch to origin</span>
+                  <span>{t("Push branch to origin")}</span>
                 </label>
                 <label className={`review-wiz-checkbox${push ? "" : " is-disabled"}`}>
                   <input
@@ -801,10 +830,10 @@ export function ReviewCreatePr({
                     onChange={(e) => setCreatePr(e.target.checked && push)}
                     disabled={submitting || !push}
                   />
-                  <span>Create a pull request with gh</span>
+                  <span>{t("Create a pull request with gh")}</span>
                 </label>
                 <span className="review-wiz-help review-wiz-help--indent">
-                  Uses the GitHub CLI (gh) in the worktree.
+                  {t("Uses the GitHub CLI (gh) in the worktree.")}
                 </span>
               </div>
 
@@ -825,27 +854,27 @@ export function ReviewCreatePr({
                   <Check size={20} />
                 </span>
                 <div className="review-wiz-done-copy">
-                  <div className="review-wiz-done-title">Worktree synced</div>
+                  <div className="review-wiz-done-title">{t("Worktree synced")}</div>
                   <p className="review-wiz-done-summary">{result.summary}</p>
                 </div>
               </div>
 
               <dl className="review-wiz-facts">
                 <div className="review-wiz-fact">
-                  <dt>Branch</dt>
+                  <dt>{t("Branch")}</dt>
                   <dd className="review-wiz-fact-mono">{result.branch}</dd>
                 </div>
                 {result.commitHash ? (
                   <div className="review-wiz-fact">
-                    <dt>Commit</dt>
+                    <dt>{t("Commit")}</dt>
                     <dd className="review-wiz-fact-mono" title={result.commitHash}>
                       {shortHash(result.commitHash)}
                     </dd>
                   </div>
                 ) : null}
                 <div className="review-wiz-fact">
-                  <dt>Pushed</dt>
-                  <dd>{result.pushed ? "Pushed to origin" : "Not pushed"}</dd>
+                  <dt>{t("Pushed")}</dt>
+                  <dd>{result.pushed ? t("Pushed to origin") : t("Not pushed")}</dd>
                 </div>
               </dl>
 
@@ -856,7 +885,7 @@ export function ReviewCreatePr({
                     className="btn btn-primary btn-sm review-wiz-open-pr"
                     onClick={() => void handleOpenPr()}
                   >
-                    <ExternalLink size={13} aria-hidden="true" /> Open PR on GitHub
+                    <ExternalLink size={13} aria-hidden="true" /> {t("Open PR on GitHub")}
                   </button>
                   <div className="review-wiz-pr-url-wrap">
                     <code className="review-wiz-pr-url" tabIndex={0}>
@@ -868,8 +897,9 @@ export function ReviewCreatePr({
                       <Info size={13} aria-hidden="true" />
                       <div className="review-wiz-note-body">
                         <p>
-                          Couldn’t open your browser automatically: {openUrlError}. Copy the URL
-                          above or use the button again.
+                          {t("Couldn’t open your browser automatically: {error}. Copy the URL above or use the button again.", {
+                            error: openUrlError,
+                          })}
                         </p>
                       </div>
                     </div>
@@ -882,8 +912,7 @@ export function ReviewCreatePr({
                   <Info size={13} aria-hidden="true" />
                   <div className="review-wiz-note-body">
                     <p>
-                      A pull request wasn’t opened automatically. The GitHub CLI (gh) may not be
-                      available in this worktree — check the summary above.
+                      {t("A pull request wasn’t opened automatically. The GitHub CLI (gh) may not be available in this worktree — check the summary above.")}
                     </p>
                   </div>
                 </div>
@@ -893,7 +922,7 @@ export function ReviewCreatePr({
                 <div className="review-wiz-note">
                   <Info size={13} aria-hidden="true" />
                   <div className="review-wiz-note-body">
-                    <p>Nothing to commit or push.</p>
+                    <p>{t("Nothing to commit or push.")}</p>
                   </div>
                 </div>
               ) : null}
@@ -902,7 +931,7 @@ export function ReviewCreatePr({
                 <div className="review-wiz-note">
                   <Info size={13} aria-hidden="true" />
                   <div className="review-wiz-note-body">
-                    <p>No pull request was requested for this run.</p>
+                    <p>{t("No pull request was requested for this run.")}</p>
                   </div>
                 </div>
               ) : null}
@@ -914,20 +943,20 @@ export function ReviewCreatePr({
           {step === "summary" ? (
             <>
               <button type="button" className="btn btn-quiet btn-sm" onClick={onClose}>
-                Cancel
+                {t("Cancel")}
               </button>
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
                 onClick={enterValidateStep}
               >
-                Next: Validate <ArrowRight size={13} aria-hidden="true" />
+                {t("Next: Validate")} <ArrowRight size={13} aria-hidden="true" />
               </button>
             </>
           ) : step === "validate" ? (
             <>
               <button type="button" className="btn btn-quiet btn-sm" onClick={goBackToSummary}>
-                <ArrowLeft size={13} aria-hidden="true" /> Back
+                <ArrowLeft size={13} aria-hidden="true" /> {t("Back")}
               </button>
               <div className="review-wiz-foot-right">
                 <button
@@ -941,7 +970,7 @@ export function ReviewCreatePr({
                     className={validating ? "spin" : ""}
                     aria-hidden="true"
                   />{" "}
-                  Re-run
+                  {t("Re-run")}
                 </button>
                 <button
                   type="button"
@@ -950,11 +979,11 @@ export function ReviewCreatePr({
                   disabled={!canProceed || validating}
                   title={
                     canProceed
-                      ? "Continue to create the pull request"
-                      : "Run validation and resolve failures (or override) to continue"
+                      ? t("Continue to create the pull request")
+                      : t("Run validation and resolve failures (or override) to continue")
                   }
                 >
-                  Next: Create PR <ArrowRight size={13} aria-hidden="true" />
+                  {t("Next: Create PR")} <ArrowRight size={13} aria-hidden="true" />
                 </button>
               </div>
             </>
@@ -966,7 +995,7 @@ export function ReviewCreatePr({
                 onClick={() => setStep("validate")}
                 disabled={submitting}
               >
-                <ArrowLeft size={13} aria-hidden="true" /> Back
+                <ArrowLeft size={13} aria-hidden="true" /> {t("Back")}
               </button>
               <div className="review-wiz-foot-right">
                 <button
@@ -975,7 +1004,7 @@ export function ReviewCreatePr({
                   onClick={handleClose}
                   disabled={submitting}
                 >
-                  Cancel
+                  {t("Cancel")}
                 </button>
                 <button
                   type="button"
@@ -988,13 +1017,13 @@ export function ReviewCreatePr({
                   ) : (
                     <GitPullRequest size={13} aria-hidden="true" />
                   )}
-                  {submitting ? "Running git…" : actionLabel}
+                  {submitting ? t("Running git…") : actionLabel}
                 </button>
               </div>
             </>
           ) : (
             <button type="button" className="btn btn-primary btn-sm" onClick={onDone}>
-              Done
+              {t("Done")}
             </button>
           )}
         </footer>

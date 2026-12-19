@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { searchNodes } from "../lib/ipc";
 import { errMsg, formatNumber, kindLabel } from "../lib/format";
+import { tCount, useI18n } from "../i18n";
 import {
   compactTreeNodes,
   filterTreeNodes,
@@ -57,6 +58,7 @@ function TreeRow({
   onSelectFolder,
   onOpenFile,
 }: TreeRowProps) {
+  const { t } = useI18n();
   const isDir = node.isDir;
   const isOpen = isDir && expanded.has(node.path);
   const segSelected = (segPath: string) =>
@@ -75,7 +77,7 @@ function TreeRow({
             type="button"
             className="tree-chevron"
             onClick={() => onToggleDir(node.path)}
-            aria-label={isOpen ? `Collapse ${chainLabel}` : `Expand ${chainLabel}`}
+            aria-label={isOpen ? t("Collapse {name}", { name: chainLabel }) : t("Expand {name}", { name: chainLabel })}
             aria-expanded={isOpen}
           >
             {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -112,7 +114,7 @@ function TreeRow({
                       type="button"
                       className={`tree-seg${last ? " is-last" : ""}${segSel ? " is-selected" : ""}`}
                       onClick={() => onSelectFolder(seg.path)}
-                      title={`Select folder ${seg.path} (folder brief)`}
+                      title={t("Select folder {path} (folder brief)", { path: seg.path })}
                       aria-pressed={segSel}
                     >
                       {seg.name}
@@ -122,7 +124,10 @@ function TreeRow({
               })}
             </span>
             {node.nodeCount > 0 ? (
-              <span className="tree-count" title={`${node.nodeCount} indexed symbols`}>
+              <span
+                className="tree-count"
+                title={tCount(node.nodeCount, "{n} indexed symbol", "{n} indexed symbols")}
+              >
                 {node.nodeCount}
               </span>
             ) : null}
@@ -137,7 +142,10 @@ function TreeRow({
             <FileCode size={13} className="tree-icon tree-icon--file" />
             <span className="tree-name">{node.name}</span>
             {node.nodeCount > 0 ? (
-              <span className="tree-count" title={`${node.nodeCount} indexed symbols`}>
+              <span
+                className="tree-count"
+                title={tCount(node.nodeCount, "{n} indexed symbol", "{n} indexed symbols")}
+              >
                 {node.nodeCount}
               </span>
             ) : null}
@@ -188,13 +196,14 @@ export function Sidebar({
   onSelectNode,
   onCollapse,
 }: SidebarProps) {
+  const { t } = useI18n();
   const { width, dragging, handleProps } = useResizablePanel({
     storageKey: "wecode.sidebarWidth",
     defaultWidth: 260,
     min: 200,
     max: 520,
     edge: "right",
-    label: "Resize sidebar",
+    label: t("Resize sidebar"),
   });
 
   const [tab, setTab] = useState<"files" | "symbols">("files");
@@ -333,9 +342,9 @@ export function Sidebar({
   const busy = searching || (pending && q.length > 0);
 
   return (
-    <aside className="sidebar" aria-label="Explorer" style={{ width, flex: "0 0 auto" }}>
+    <aside className="sidebar" aria-label={t("Explorer")} style={{ width, flex: "0 0 auto" }}>
       <div className="sidebar-head">
-        <div className="sidebar-tabs" role="tablist" aria-label="Sidebar sections">
+        <div className="sidebar-tabs" role="tablist" aria-label={t("Sidebar sections")}>
           <button
             type="button"
             role="tab"
@@ -343,7 +352,7 @@ export function Sidebar({
             className={`sidebar-tab${tab === "files" ? " is-active" : ""}`}
             onClick={() => setTab("files")}
           >
-            Explorer
+            {t("Explorer")}
           </button>
           <button
             type="button"
@@ -352,15 +361,15 @@ export function Sidebar({
             className={`sidebar-tab${tab === "symbols" ? " is-active" : ""}`}
             onClick={() => setTab("symbols")}
           >
-            Symbols
+            {t("Symbols")}
           </button>
         </div>
         <button
           type="button"
           className="icon-btn icon-btn--sm"
           onClick={onCollapse}
-          title="Hide sidebar"
-          aria-label="Hide sidebar"
+          title={t("Hide sidebar")}
+          aria-label={t("Hide sidebar")}
         >
           <PanelLeftClose size={14} />
         </button>
@@ -373,7 +382,7 @@ export function Sidebar({
             <input
               ref={filterInputRef}
               className="sidebar-filter-input"
-              placeholder="Filter files…"
+              placeholder={t("Filter files…")}
               value={fileFilter}
               onChange={(e) => {
                 setFileFilter(e.target.value);
@@ -388,7 +397,7 @@ export function Sidebar({
               }}
               spellCheck={false}
               autoComplete="off"
-              aria-label="Filter files"
+              aria-label={t("Filter files")}
             />
             {fileFilter ? (
               <button
@@ -399,8 +408,8 @@ export function Sidebar({
                   setFilterCollapsed(new Set());
                   filterInputRef.current?.focus();
                 }}
-                aria-label="Clear file filter"
-                title="Clear filter"
+                aria-label={t("Clear file filter")}
+                title={t("Clear filter")}
               >
                 <X size={12} />
               </button>
@@ -415,7 +424,7 @@ export function Sidebar({
                 type="button"
                 className="tree-label is-dir"
                 onClick={() => onSelectFolder(".")}
-                title="Select project root folder (folder brief)"
+                title={t("Select project root folder (folder brief)")}
               >
                 <FolderOpen size={14} className="tree-icon tree-icon--dir" />
                 <span className="tree-name">{root.name}</span>
@@ -425,12 +434,14 @@ export function Sidebar({
             {compactedChildren.length === 0 ? (
               loading && root.children.length === 0 ? (
                 <div className="sidebar-state">
-                  <LoaderCircle size={13} className="spin" /> Loading file tree…
+                  <LoaderCircle size={13} className="spin" /> {t("Loading file tree…")}
                 </div>
               ) : filtering ? (
-                <div className="sidebar-state">No files match “{trimmedFilter}”.</div>
+                <div className="sidebar-state">
+                  {t("No files match “{query}”.", { query: trimmedFilter })}
+                </div>
               ) : (
-                <div className="sidebar-state">No indexed files yet.</div>
+                <div className="sidebar-state">{t("No indexed files yet.")}</div>
               )
             ) : (
               <div className="tree-children">
@@ -451,11 +462,11 @@ export function Sidebar({
           </div>
           <div className="sidebar-summary">
             <div className="sidebar-summary-title">
-              <span>Symbols by kind</span>
+              <span>{t("Symbols by kind")}</span>
               {stats ? <span className="sidebar-summary-total">{formatNumber(stats.nodes)}</span> : null}
             </div>
             {kindCounts.length === 0 ? (
-              <div className="sidebar-empty-note">No symbols indexed yet.</div>
+              <div className="sidebar-empty-note">{t("No symbols indexed yet.")}</div>
             ) : (
               <div className="kind-chips kind-chips--compact">
                 {kindCounts.map(([kind, count]) => (
@@ -463,7 +474,7 @@ export function Sidebar({
                     key={kind}
                     type="button"
                     className="kind-chip"
-                    title={`Find ${kindLabel(kind)} symbols`}
+                    title={t("Find {kind} symbols", { kind: kindLabel(kind) })}
                     onClick={() => {
                       setTab("symbols");
                       setKindFilter(new Set([kind as NodeKind]));
@@ -485,12 +496,12 @@ export function Sidebar({
             <input
               ref={searchInputRef}
               className="sidebar-search-input"
-              placeholder="Filter symbols…"
+              placeholder={t("Filter symbols…")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               spellCheck={false}
               autoComplete="off"
-              aria-label="Search symbols"
+              aria-label={t("Search symbols")}
             />
             {busy ? (
               <LoaderCircle size={12} className="spin sidebar-search-spin" />
@@ -502,7 +513,7 @@ export function Sidebar({
                   setQuery("");
                   searchInputRef.current?.focus();
                 }}
-                aria-label="Clear search"
+                aria-label={t("Clear search")}
               >
                 <X size={12} />
               </button>
@@ -514,7 +525,7 @@ export function Sidebar({
               className={`kind-chip${kindFilter.size === 0 ? " is-active" : ""}`}
               onClick={() => setKindFilter(new Set())}
             >
-              All
+              {t("All")}
             </button>
             {kindCounts.map(([kind, count]) => (
               <button
@@ -522,7 +533,7 @@ export function Sidebar({
                 type="button"
                 className={`kind-chip${kindFilter.has(kind as NodeKind) ? " is-active" : ""}`}
                 onClick={() => toggleKind(kind as NodeKind)}
-                title={`Filter by ${kindLabel(kind)}`}
+                title={t("Filter by {kind}", { kind: kindLabel(kind) })}
               >
                 {kindLabel(kind)}
                 <span className="kind-chip-count">{formatNumber(count)}</span>
@@ -536,18 +547,24 @@ export function Sidebar({
               </div>
             ) : !q ? (
               <div className="sidebar-hint">
-                <p>Search symbols across the project. Use the kind filters to narrow the list.</p>
+                <p>{t("Search symbols across the project. Use the kind filters to narrow the list.")}</p>
                 <p className="sidebar-hint-dim">
-                  Tip: press {typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K"} for the full search palette, or open a symbol to read its brief.
+                  {t("Tip: press {shortcut} for the full search palette, or open a symbol to read its brief.", {
+                    shortcut:
+                      typeof navigator !== "undefined" &&
+                      /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
+                        ? "⌘K"
+                        : "Ctrl K",
+                  })}
                 </p>
               </div>
             ) : searched && !searching && results.length === 0 ? (
-              <div className="sidebar-state">No symbols match “{q}”.</div>
+              <div className="sidebar-state">{t("No symbols match “{query}”.", { query: q })}</div>
             ) : searched && !searching && filtered.length === 0 ? (
               <div className="sidebar-state">
-                No symbols of the selected kind match “{q}”.{" "}
+                {t("No symbols of the selected kind match “{query}”.", { query: q })}{" "}
                 <button type="button" className="link-btn" onClick={() => setKindFilter(new Set())}>
-                  Clear filter
+                  {t("Clear filter")}
                 </button>
               </div>
             ) : (
@@ -578,7 +595,9 @@ export function Sidebar({
                   </button>
                 ))}
                 {filtered.length > 60 ? (
-                  <div className="sidebar-state">Showing first 60 of {filtered.length} matches.</div>
+                  <div className="sidebar-state">
+                    {t("Showing first 60 of {total} matches.", { total: filtered.length })}
+                  </div>
                 ) : null}
               </div>
             )}

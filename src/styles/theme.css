@@ -10,11 +10,11 @@
 :root {
   /* Typography */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI",
-    system-ui, sans-serif;
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
   --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "New York",
-    Georgia, ui-serif, serif;
+    Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", ui-serif, serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono",
-    monospace;
+    "PingFang SC", "Microsoft YaHei", monospace;
 
   /* Type scale / spacing scale (overridden by html[data-text-size]) */
   --ui-size: 14px;
@@ -259,6 +259,19 @@ html[data-text-size="large"] {
   --row-h-sm: 29px;
   --control-h: 36px;
   --control-h-sm: 30px;
+}
+
+/* Chinese typography: keep tracked uppercase labels calm (no synthetic tracking). */
+html[lang="zh-CN"] .eyebrow,
+html[lang="zh-CN"] .section-label,
+html[lang="zh-CN"] .view-tab,
+html[lang="zh-CN"] .flow-run-eyebrow,
+html[lang="zh-CN"] .inspector-rail-label,
+html[lang="zh-CN"] .settings-row-label,
+html[lang="zh-CN"] .settings-seg-btn,
+html[lang="zh-CN"] .seg-btn {
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 /* Reduced motion: disable animations/transitions and smooth scrolling globally.

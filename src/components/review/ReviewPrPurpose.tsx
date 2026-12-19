@@ -24,12 +24,13 @@ import {
   getPrOverviewAnnotation,
 } from "../../lib/ipc";
 import { normReviewPath } from "../../lib/prReview";
+import { getUiLanguage } from "../../lib/appSettings";
+import { useI18n } from "../../i18n";
 import type {
   AgentId,
   AgentInfo,
   AnnotationRecord,
   Citation,
-  LanguageSetting,
   WorktreeChangedFile,
 } from "../../types/wire";
 import { CitationList } from "../Citations";
@@ -44,7 +45,6 @@ interface ReviewPrPurposeProps {
   agentsError: string | null;
   selectedAgent: AgentId | null;
   model: string | null;
-  language: LanguageSetting | null;
   onOpenPreview: (filePath: string, line?: number | null, endLine?: number | null) => void;
 }
 
@@ -83,9 +83,9 @@ export function ReviewPrPurpose({
   agentsError,
   selectedAgent,
   model,
-  language,
   onOpenPreview,
 }: ReviewPrPurposeProps) {
+  const { t, lang } = useI18n();
   const { subscribeExplain } = useAgentEvents();
   const [record, setRecord] = useState<AnnotationRecord | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
@@ -110,7 +110,8 @@ export function ReviewPrPurpose({
     let alive = true;
     setPhase("loading");
     setLoadError(null);
-    getPrOverviewAnnotation(worktreePath, null, language ?? null)
+    setRecord(null);
+    getPrOverviewAnnotation(worktreePath, null, getUiLanguage())
       .then((rec) => {
         if (!alive) return;
         setRecord(rec ?? null);
@@ -124,7 +125,7 @@ export function ReviewPrPurpose({
     return () => {
       alive = false;
     };
-  }, [worktreePath, base, language, refreshToken, loadNonce]);
+  }, [worktreePath, base, lang, refreshToken, loadNonce]);
 
   // Cancel an active stream if the card unmounts (worktree/language change, leaving Review).
   useEffect(
@@ -185,7 +186,7 @@ export function ReviewPrPurpose({
     activeRef.current = local;
     let finished = false;
     let rawAcc = "";
-    let status = "Reading the change set…";
+    let status = t("Reading the change set…");
     const startedAt = Date.now();
 
     setOpenPanel(null);
@@ -217,7 +218,7 @@ export function ReviewPrPurpose({
               ...prevRun,
               running: false,
               status: "Failed",
-              error: message || "The agent returned an error.",
+              error: message || t("The agent returned an error."),
             }
           : prevRun,
       );
@@ -238,7 +239,7 @@ export function ReviewPrPurpose({
       } else if (ev.type === "done") {
         if (ev.record) finishOk(ev.record);
       } else if (ev.type === "error") {
-        finishErr(ev.message?.trim() || "The agent run failed.");
+        finishErr(ev.message?.trim() || t("The agent run failed."));
       }
     });
 
@@ -247,7 +248,7 @@ export function ReviewPrPurpose({
       worktreePath,
       agent: selectedAgent,
       model: model ?? null,
-      language: language ?? null,
+      language: getUiLanguage(),
       force,
     })
       .then((rec) => {
@@ -281,20 +282,20 @@ export function ReviewPrPurpose({
   const riskCount = brief ? brief.caveats.length + brief.sideEffects.length : 0;
 
   return (
-    <section className="review-pr-purpose" aria-label="PR purpose">
+    <section className="review-pr-purpose" aria-label={t("PR purpose")}>
       <div className="review-pr-head">
         <div className="review-pr-label-row">
           <Sparkles size={12} className="review-pr-label-icon" aria-hidden="true" />
-          <span className="section-label">PR purpose</span>
+          <span className="section-label">{t("PR purpose")}</span>
         </div>
         <div className="review-block-tools">
           {freshRecord && brief ? (
             <span
               className={`review-confidence is-${brief.confidence}`}
-              title={`Model confidence: ${brief.confidence}`}
+              title={t("Model confidence: {level}", { level: t(brief.confidence) })}
             >
               <span className="review-confidence-dot" aria-hidden="true" />
-              {confidenceLabel(brief.confidence)} confidence
+              {t(`${confidenceLabel(brief.confidence)} confidence`)}
             </span>
           ) : null}
           {freshRecord ? (
@@ -303,8 +304,8 @@ export function ReviewPrPurpose({
               className="icon-btn icon-btn--sm"
               onClick={() => startExplain(true)}
               disabled={!canExplain}
-              title="Regenerate PR explanation"
-              aria-label="Regenerate PR explanation"
+              title={t("Regenerate PR explanation")}
+              aria-label={t("Regenerate PR explanation")}
             >
               <RefreshCw size={13} className={running ? "spin" : ""} />
             </button>
@@ -314,7 +315,7 @@ export function ReviewPrPurpose({
 
       {phase === "loading" && !record && !run ? (
         <div className="review-explain-loading" role="status">
-          <LoaderCircle size={12} className="spin" /> Checking PR purpose…
+          <LoaderCircle size={12} className="spin" /> {t("Checking PR purpose…")}
         </div>
       ) : null}
 
@@ -322,9 +323,11 @@ export function ReviewPrPurpose({
         <div className="review-explain-note" role="alert">
           <AlertTriangle size={13} aria-hidden="true" />
           <span>
-            Couldn’t check for a saved PR explanation: {loadError}.{" "}
+            {t("Couldn’t check for a saved PR explanation: {error}.", {
+              error: loadError ?? "",
+            })}{" "}
             <button type="button" className="link-btn" onClick={() => setLoadNonce((n) => n + 1)}>
-              Retry
+              {t("Retry")}
             </button>
           </span>
         </div>
@@ -336,7 +339,7 @@ export function ReviewPrPurpose({
             <div className="review-explain-error-head">
               <AlertTriangle size={14} aria-hidden="true" />
               <div>
-                <strong>Explain failed</strong>
+                <strong>{t("Explain failed")}</strong>
                 <div className="review-explain-error-msg">{run.error}</div>
               </div>
             </div>
@@ -347,10 +350,10 @@ export function ReviewPrPurpose({
                 onClick={() => startExplain(true)}
                 disabled={!selectedAgent}
               >
-                <RefreshCw size={12} /> Retry
+                <RefreshCw size={12} /> {t("Retry")}
               </button>
               <button type="button" className="btn btn-quiet btn-sm" onClick={dismissError}>
-                Dismiss
+                {t("Dismiss")}
               </button>
             </div>
           </div>
@@ -358,8 +361,10 @@ export function ReviewPrPurpose({
           <div className="review-explain-run" role="status" aria-live="polite">
             <div className="review-run-row">
               <LoaderCircle size={14} className="spin" aria-hidden="true" />
-              <span className="review-run-status">{run.status || "Reading the change set…"}</span>
-              <span className="review-run-elapsed" title="Elapsed time">
+              <span className="review-run-status">
+                {run.status || t("Reading the change set…")}
+              </span>
+              <span className="review-run-elapsed" title={t("Elapsed time")}>
                 {elapsed}s
               </span>
               <button
@@ -367,12 +372,12 @@ export function ReviewPrPurpose({
                 className="btn btn-quiet btn-sm review-run-cancel"
                 onClick={cancelRun}
               >
-                <Square size={10} aria-hidden="true" /> Cancel
+                <Square size={10} aria-hidden="true" /> {t("Cancel")}
               </button>
             </div>
             {raw ? (
               <details className="review-raw-details">
-                <summary>Show raw output</summary>
+                <summary>{t("Show raw output")}</summary>
                 <pre className="review-raw" ref={rawBoxRef}>
                   {raw}
                 </pre>
@@ -385,14 +390,14 @@ export function ReviewPrPurpose({
       {stale && !running ? (
         <div className="review-stale" role="status">
           <History size={13} aria-hidden="true" />
-          <span>This explanation was generated from an older change set.</span>
+          <span>{t("This explanation was generated from an older change set.")}</span>
           <button
             type="button"
             className="btn btn-ghost btn-sm review-stale-btn"
             onClick={() => startExplain(true)}
             disabled={!canExplain}
           >
-            <RefreshCw size={12} /> Regenerate
+            <RefreshCw size={12} /> {t("Regenerate")}
           </button>
         </div>
       ) : null}
@@ -400,11 +405,15 @@ export function ReviewPrPurpose({
       {freshRecord && brief ? (
         <div className="review-pr-brief" key={`pr-brief-${briefRev}`}>
           <p className="review-pr-purpose-text">
-            {brief.purpose || "No purpose was provided."}
+            {brief.purpose || t("No purpose was provided.")}
           </p>
 
           {brief.steps.length > 0 || riskCount > 0 || brief.citations.length > 0 ? (
-            <div className="review-pr-toggles" role="group" aria-label="PR purpose details">
+            <div
+              className="review-pr-toggles"
+              role="group"
+              aria-label={t("PR purpose details")}
+            >
               {brief.steps.length > 0 ? (
                 <button
                   type="button"
@@ -417,7 +426,7 @@ export function ReviewPrPurpose({
                     className="review-pr-toggle-chev"
                     aria-hidden="true"
                   />
-                  Main changes{" "}
+                  {t("Main changes")}{" "}
                   <span className="review-pr-toggle-count">{brief.steps.length}</span>
                 </button>
               ) : null}
@@ -433,7 +442,7 @@ export function ReviewPrPurpose({
                     className="review-pr-toggle-chev"
                     aria-hidden="true"
                   />
-                  Risks &amp; testing{" "}
+                  {t("Risks & testing")}{" "}
                   <span className="review-pr-toggle-count">{riskCount}</span>
                 </button>
               ) : null}
@@ -449,7 +458,7 @@ export function ReviewPrPurpose({
                     className="review-pr-toggle-chev"
                     aria-hidden="true"
                   />
-                  Citations{" "}
+                  {t("Citations")}{" "}
                   <span className="review-pr-toggle-count">{brief.citations.length}</span>
                 </button>
               ) : null}
@@ -485,7 +494,7 @@ export function ReviewPrPurpose({
               ) : null}
               {brief.sideEffects.length > 0 ? (
                 <div className="review-pr-sideeffects">
-                  <div className="review-subhead">Side effects</div>
+                  <div className="review-subhead">{t("Side effects")}</div>
                   <ul className="review-risks review-risks--side">
                     {brief.sideEffects.map((effect, i) => (
                       <li key={i} className="review-risk">
@@ -509,7 +518,7 @@ export function ReviewPrPurpose({
 
           <div className="review-brief-footer">
             <span>
-              Generated by <strong>{nameForAgent(freshRecord.agent)}</strong>
+              {t("Generated by")} <strong>{nameForAgent(freshRecord.agent)}</strong>
               {freshRecord.model ? (
                 <>
                   {" "}
@@ -526,7 +535,7 @@ export function ReviewPrPurpose({
 
       {showEmptyCta ? (
         <div className="review-pr-empty">
-          <p className="review-explain-helper">What is this PR trying to do?</p>
+          <p className="review-explain-helper">{t("What is this PR trying to do?")}</p>
           <div className="review-explain-cta">
             <button
               type="button"
@@ -535,16 +544,16 @@ export function ReviewPrPurpose({
               disabled={!selectedAgent}
               title={
                 selectedAgent
-                  ? `Explain this PR using ${agentLabel}`
-                  : "Install a coding-agent CLI to explain this PR"
+                  ? t("Explain this PR using {agent}", { agent: agentLabel ?? "" })
+                  : t("Install a coding-agent CLI to explain this PR")
               }
             >
               <Sparkles size={14} aria-hidden="true" />
-              Explain this PR
+              {t("Explain this PR")}
             </button>
             {selectedAgent ? (
               <span className="review-agent-note">
-                Uses <strong>{agentLabel}</strong>
+                {t("Uses")} <strong>{agentLabel}</strong>
                 {model ? (
                   <>
                     {" "}
@@ -554,14 +563,14 @@ export function ReviewPrPurpose({
               </span>
             ) : (
               <span className="review-agent-note is-warn">
-                <AlertTriangle size={12} aria-hidden="true" /> No coding-agent CLI found —
-                install Claude Code, Codex, or opencode to explain this PR.
+                <AlertTriangle size={12} aria-hidden="true" />{" "}
+                {t("No coding-agent CLI found — install Claude Code, Codex, or opencode to explain this PR.")}
               </span>
             )}
           </div>
           {agentsError ? (
             <div className="review-explain-note">
-              <span>Agent detection failed: {agentsError}</span>
+              <span>{t("Agent detection failed: {error}", { error: agentsError })}</span>
             </div>
           ) : null}
         </div>

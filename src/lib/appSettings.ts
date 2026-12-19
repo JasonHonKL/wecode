@@ -3,9 +3,11 @@
 // model for an agent synchronously; components subscribe via useAppSettings().
 
 import { useSyncExternalStore } from "react";
-import type { AgentId, Settings, ThemeSetting, UiSettings } from "../types/wire";
+import type { AgentId, LanguageSetting, Settings, ThemeSetting, UiSettings } from "../types/wire";
 
 export type ResolvedTheme = "dark" | "light";
+
+export type UiLanguage = LanguageSetting;
 
 let snapshot: Settings = {};
 const listeners = new Set<() => void>();
@@ -35,6 +37,41 @@ function resolveTheme(pref: ThemeSetting): ResolvedTheme {
 let themePref: ThemeSetting = "dark";
 let resolvedTheme: ResolvedTheme = "dark";
 let systemQuery: MediaQueryList | null = null;
+
+function normalizeLanguagePref(value: unknown): UiLanguage | null {
+  return value === "en" || value === "zh" ? value : null;
+}
+
+function browserLanguage(): UiLanguage {
+  try {
+    if (typeof navigator !== "undefined") {
+      const raw =
+        navigator.language ||
+        (Array.isArray(navigator.languages) && navigator.languages.length > 0
+          ? navigator.languages[0]
+          : "");
+      if (typeof raw === "string" && raw.toLowerCase().startsWith("zh")) return "zh";
+    }
+  } catch {
+    // navigator may be unavailable — fall back to English.
+  }
+  return "en";
+}
+
+function resolveLanguage(ui: UiSettings | undefined): UiLanguage {
+  return normalizeLanguagePref(ui?.language) ?? browserLanguage();
+}
+
+let uiLanguage: UiLanguage = browserLanguage();
+
+if (typeof document !== "undefined") {
+  document.documentElement.lang = uiLanguage === "zh" ? "zh-CN" : "en";
+}
+
+/** Active UI + agent-output language: saved preference, else browser language (zh* → zh), else en. */
+export function getUiLanguage(): UiLanguage {
+  return uiLanguage;
+}
 
 function onSystemSchemeChange(): void {
   // Only react while the user preference is "system"; applyUiSettings re-reads the snapshot.
@@ -90,6 +127,10 @@ export function applyUiSettings(ui: UiSettings | undefined): void {
   const themeChanged = resolved !== resolvedTheme;
   resolvedTheme = resolved;
 
+  const lang = resolveLanguage(ui);
+  const langChanged = lang !== uiLanguage;
+  uiLanguage = lang;
+
   if (typeof document !== "undefined") {
     const el = document.documentElement;
     const size = ui?.textSize === "compact" || ui?.textSize === "large" ? ui.textSize : "comfortable";
@@ -97,10 +138,11 @@ export function applyUiSettings(ui: UiSettings | undefined): void {
     el.setAttribute("data-reduce-motion", ui?.reduceMotion ? "true" : "false");
     el.dataset.theme = resolved;
     el.dataset.themePref = pref;
+    el.lang = lang === "zh" ? "zh-CN" : "en";
   }
 
-  // Theme-dependent consumers (syntax highlighting, etc.) re-read on notification.
-  if (themeChanged) notifyListeners();
+  // Theme/language-dependent consumers re-read on notification.
+  if (themeChanged || langChanged) notifyListeners();
 }
 
 export function setSettingsSnapshot(next: Settings | null | undefined): void {

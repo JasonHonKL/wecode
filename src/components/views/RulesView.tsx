@@ -9,6 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { errMsg } from "../../lib/format";
+import { useI18n } from "../../i18n";
 import { getReviewRules, setReviewRules } from "../../lib/ipc";
 import {
   builtinRuleHint,
@@ -60,8 +61,9 @@ function ToggleSwitch({ checked, onToggle, label, disabled = false }: SwitchProp
 }
 
 function RulesSkeleton() {
+  const { t } = useI18n();
   return (
-    <div className="rules-skeleton" role="status" aria-label="Loading rules">
+    <div className="rules-skeleton" role="status" aria-label={t("Loading rules")}>
       {[0, 1].map((section) => (
         <div key={section} className="rules-section">
           <span className="skel skel-line" style={{ width: 140, height: 12 }} />
@@ -87,6 +89,7 @@ function RulesSkeleton() {
 
 /** Rules view: configure deterministic and agent checks that validate a worktree before a PR. */
 export function RulesView() {
+  const { t } = useI18n();
   const [rules, setRules] = useState<ReviewRule[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -320,11 +323,13 @@ export function RulesView() {
       <div
         className="rules-form"
         role="group"
-        aria-label={form.mode === "edit" ? "Edit rule" : "Add rule"}
+        aria-label={form.mode === "edit" ? t("Edit rule") : t("Add rule")}
       >
         <div className="rules-form-head">
-          <div className="section-label">{form.mode === "edit" ? "Edit rule" : "New rule"}</div>
-          <div className="seg rules-form-seg" role="group" aria-label="Rule type">
+          <div className="section-label">
+            {form.mode === "edit" ? t("Edit rule") : t("New rule")}
+          </div>
+          <div className="seg rules-form-seg" role="group" aria-label={t("Rule type")}>
             {PATTERN_KIND_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
@@ -334,14 +339,14 @@ export function RulesView() {
                 onClick={() => patchForm({ kind: opt.value })}
                 disabled={savingFormDisabled}
               >
-                {opt.label}
+                {t(opt.label)}
               </button>
             ))}
           </div>
         </div>
 
         <label className="rules-field" htmlFor="rules-form-title">
-          <span className="rules-field-label">Title</span>
+          <span className="rules-field-label">{t("Title")}</span>
           <input
             id="rules-form-title"
             className="rules-input"
@@ -355,10 +360,10 @@ export function RulesView() {
             }}
             placeholder={
               isPattern
-                ? "No console.log in added lines"
+                ? t("No console.log in added lines")
                 : form.kind === "forbid_path"
-                  ? "Don’t change generated fixtures"
-                  : "Include a test file"
+                  ? t("Don’t change generated fixtures")
+                  : t("Include a test file")
             }
             autoComplete="off"
             spellCheck={false}
@@ -369,7 +374,7 @@ export function RulesView() {
 
         {isPattern ? (
           <label className="rules-field" htmlFor="rules-form-pattern">
-            <span className="rules-field-label">Pattern (regex)</span>
+            <span className="rules-field-label">{t("Pattern (regex)")}</span>
             <input
               id="rules-form-pattern"
               className="rules-input rules-input--mono"
@@ -386,11 +391,11 @@ export function RulesView() {
               spellCheck={false}
               disabled={savingFormDisabled}
             />
-            <span className="rules-field-help">Matched against added lines of the diff.</span>
+            <span className="rules-field-help">{t("Matched against added lines of the diff.")}</span>
           </label>
         ) : (
           <label className="rules-field" htmlFor="rules-form-paths">
-            <span className="rules-field-label">Paths (comma-separated globs)</span>
+            <span className="rules-field-label">{t("Paths (comma-separated globs)")}</span>
             <input
               id="rules-form-paths"
               className="rules-input rules-input--mono"
@@ -409,8 +414,8 @@ export function RulesView() {
             />
             <span className="rules-field-help">
               {form.kind === "forbid_path"
-                ? "Fail when changed files match any of these globs."
-                : "Fail when none of the changed files match these globs."}
+                ? t("Fail when changed files match any of these globs.")
+                : t("Fail when none of the changed files match these globs.")}
             </span>
           </label>
         )}
@@ -420,10 +425,10 @@ export function RulesView() {
             <ToggleSwitch
               checked={form.enabled}
               onToggle={() => patchForm({ enabled: !form.enabled })}
-              label="Rule enabled"
+              label={t("Rule enabled")}
               disabled={savingFormDisabled}
             />
-            <span className="rules-field-label">Enabled</span>
+            <span className="rules-field-label">{t("Enabled")}</span>
           </div>
           <div className="rules-form-actions">
             <button
@@ -432,7 +437,7 @@ export function RulesView() {
               onClick={cancelForm}
               disabled={savingFormDisabled}
             >
-              Cancel
+              {t("Cancel")}
             </button>
             <button
               type="button"
@@ -445,7 +450,7 @@ export function RulesView() {
               ) : (
                 <Check size={13} aria-hidden="true" />
               )}
-              {formSaving ? "Saving…" : "Save"}
+              {formSaving ? t("Saving…") : t("Save")}
             </button>
           </div>
         </div>
@@ -466,30 +471,31 @@ export function RulesView() {
       <div
         className="rules-form"
         role="group"
-        aria-label={form.mode === "edit" ? "Edit agent rule" : "Add agent rule"}
+        aria-label={
+          form.mode === "edit" ? t("Edit agent rule") : t("Add agent rule")
+        }
       >
         <div className="rules-form-head">
           <div className="section-label">
-            {form.mode === "edit" ? "Edit agent rule" : "New agent rule"}
+            {form.mode === "edit" ? t("Edit agent rule") : t("New agent rule")}
           </div>
         </div>
 
         <label className="rules-field" htmlFor="rules-form-prompt">
-          <span className="rules-field-label">What should the agent check?</span>
+          <span className="rules-field-label">{t("What should the agent check?")}</span>
           <textarea
             id="rules-form-prompt"
             className="rules-textarea"
             rows={3}
             value={form.prompt}
             onChange={(e) => patchForm({ prompt: e.target.value })}
-            placeholder="e.g. Every new exported function has a test, and no breaking API changes without a note"
+            placeholder={t("e.g. Every new exported function has a test, and no breaking API changes without a note")}
             spellCheck={false}
             disabled={savingFormDisabled}
             autoFocus
           />
           <span className="rules-field-help">
-            The first line becomes the rule title; the full text is the prompt sent to your local
-            coding agent during validation.
+            {t("The first line becomes the rule title; the full text is the prompt sent to your local coding agent during validation.")}
           </span>
         </label>
 
@@ -498,10 +504,10 @@ export function RulesView() {
             <ToggleSwitch
               checked={form.enabled}
               onToggle={() => patchForm({ enabled: !form.enabled })}
-              label="Rule enabled"
+              label={t("Rule enabled")}
               disabled={savingFormDisabled}
             />
-            <span className="rules-field-label">Enabled</span>
+            <span className="rules-field-label">{t("Enabled")}</span>
           </div>
           <div className="rules-form-actions">
             <button
@@ -510,7 +516,7 @@ export function RulesView() {
               onClick={cancelForm}
               disabled={savingFormDisabled}
             >
-              Cancel
+              {t("Cancel")}
             </button>
             <button
               type="button"
@@ -523,7 +529,7 @@ export function RulesView() {
               ) : (
                 <Check size={13} aria-hidden="true" />
               )}
-              {formSaving ? "Saving…" : "Save"}
+              {formSaving ? t("Saving…") : t("Save")}
             </button>
           </div>
         </div>
@@ -543,25 +549,23 @@ export function RulesView() {
       <div className="rules-inner">
         <header className="rules-header">
           <div className="rules-head-copy">
-            <div className="eyebrow">Rules</div>
-            <h1 className="rules-title">What must be true before a PR</h1>
+            <div className="eyebrow">{t("Rules")}</div>
+            <h1 className="rules-title">{t("What must be true before a PR")}</h1>
             <p className="rules-sub">
-              Deterministic checks scan added lines and changed paths in seconds. Agent rules ask
-              your local coding agent to judge the change — rules run on the Validate step when
-              creating a PR.
+              {t("Deterministic checks scan added lines and changed paths in seconds. Agent rules ask your local coding agent to judge the change — rules run on the Validate step when creating a PR.")}
             </p>
           </div>
           <div className="rules-save" role="status" aria-live="polite">
             {saveState === "saving" ? (
               <>
-                <LoaderCircle size={12} className="spin" aria-hidden="true" /> Saving…
+                <LoaderCircle size={12} className="spin" aria-hidden="true" /> {t("Saving…")}
               </>
             ) : saveState === "saved" ? (
               <>
-                <Check size={12} aria-hidden="true" /> Saved
+                <Check size={12} aria-hidden="true" /> {t("Saved")}
               </>
             ) : saveState === "error" ? (
-              <span className="rules-save-error">Not saved</span>
+              <span className="rules-save-error">{t("Not saved")}</span>
             ) : null}
           </div>
         </header>
@@ -570,10 +574,12 @@ export function RulesView() {
           <div className="banner banner--error rules-banner" role="alert">
             <AlertTriangle size={15} aria-hidden="true" />
             <span className="banner-grow">
-              Couldn’t save rules: {saveError}. Your edits are still here — fix them and try again.
+              {t("Couldn’t save rules: {error}. Your edits are still here — fix them and try again.", {
+                error: saveError,
+              })}
             </span>
             <button type="button" className="link-btn" onClick={retrySave}>
-              Retry
+              {t("Retry")}
             </button>
           </div>
         ) : null}
@@ -581,13 +587,15 @@ export function RulesView() {
         {loadError && !rules ? (
           <div className="banner banner--error rules-banner rules-load-banner" role="alert">
             <AlertTriangle size={15} aria-hidden="true" />
-            <span className="banner-grow">Couldn’t load rules: {loadError}</span>
+            <span className="banner-grow">
+              {t("Couldn’t load rules: {error}", { error: loadError })}
+            </span>
             <button
               type="button"
               className="link-btn"
               onClick={() => setLoadNonce((n) => n + 1)}
             >
-              Retry
+              {t("Retry")}
             </button>
           </div>
         ) : loading && !rules ? (
@@ -599,16 +607,15 @@ export function RulesView() {
               <div className="rules-section-head">
                 <div className="rules-section-copy">
                   <div className="section-label" id="rules-builtin-heading">
-                    Built-in checks
+                    {t("Built-in checks")}
                   </div>
                   <p className="rules-section-sub">
-                    Fast deterministic checks included with WeCode. Disable any you don’t want to
-                    run before a PR.
+                    {t("Fast deterministic checks included with WeCode. Disable any you don’t want to run before a PR.")}
                   </p>
                 </div>
               </div>
               {builtinRules.length === 0 ? (
-                <div className="rules-empty">No built-in checks available.</div>
+                <div className="rules-empty">{t("No built-in checks available.")}</div>
               ) : (
                 <div className="rules-list">
                   {builtinRules.map((rule) => {
@@ -622,7 +629,9 @@ export function RulesView() {
                         <ToggleSwitch
                           checked={rule.enabled}
                           onToggle={() => toggleRule(rule)}
-                          label={`${rule.enabled ? "Disable" : "Enable"} ${rule.title}`}
+                          label={t(rule.enabled ? "Disable {name}" : "Enable {name}", {
+                            name: rule.title,
+                          })}
                         />
                         <div className="rules-row-main">
                           <div className="rules-row-title-line">
@@ -655,10 +664,10 @@ export function RulesView() {
               <div className="rules-section-head">
                 <div className="rules-section-copy">
                   <div className="section-label" id="rules-custom-heading">
-                    Pattern &amp; path rules
+                    {t("Pattern & path rules")}
                   </div>
                   <p className="rules-section-sub">
-                    Your own deterministic checks on added lines or changed files.
+                    {t("Your own deterministic checks on added lines or changed files.")}
                   </p>
                 </div>
                 <button
@@ -667,7 +676,7 @@ export function RulesView() {
                   onClick={openAddRule}
                   disabled={formSaving}
                 >
-                  <Plus size={13} aria-hidden="true" /> Add rule
+                  <Plus size={13} aria-hidden="true" /> {t("Add rule")}
                 </button>
               </div>
 
@@ -675,8 +684,7 @@ export function RulesView() {
 
               {customRules.length === 0 ? (
                 <div className="rules-empty">
-                  No pattern or path rules yet. Add one to check added lines or changed files
-                  before a PR.
+                  {t("No pattern or path rules yet. Add one to check added lines or changed files before a PR.")}
                 </div>
               ) : (
                 <div className="rules-list">
@@ -690,11 +698,15 @@ export function RulesView() {
                         <ToggleSwitch
                           checked={rule.enabled}
                           onToggle={() => toggleRule(rule)}
-                          label={`${rule.enabled ? "Disable" : "Enable"} ${rule.title || "rule"}`}
+                          label={t(rule.enabled ? "Disable {name}" : "Enable {name}", {
+                            name: rule.title || t("rule"),
+                          })}
                         />
                         <div className="rules-row-main">
                           <div className="rules-row-title-line">
-                            <span className="rules-row-title">{rule.title || "Untitled rule"}</span>
+                            <span className="rules-row-title">
+                              {rule.title || t("Untitled rule")}
+                            </span>
                           </div>
                           <div className="rules-row-detail">
                             <span className="rules-kind-tag">{resultKindLabel(rule.kind)}</span>
@@ -702,7 +714,7 @@ export function RulesView() {
                               ·
                             </span>
                             <span className="rules-detail-label">
-                              {rule.kind === "no_pattern" ? "Pattern:" : "Paths:"}
+                              {rule.kind === "no_pattern" ? t("Pattern:") : t("Paths:")}
                             </span>
                             <code className="rules-pattern" title={detail}>
                               {detail || "—"}
@@ -714,8 +726,8 @@ export function RulesView() {
                             type="button"
                             className="rules-icon-btn"
                             onClick={() => openEditRule(rule)}
-                            title={`Edit ${rule.title || "rule"}`}
-                            aria-label={`Edit ${rule.title || "rule"}`}
+                            title={t("Edit {name}", { name: rule.title || t("rule") })}
+                            aria-label={t("Edit {name}", { name: rule.title || t("rule") })}
                             disabled={formSaving}
                           >
                             <Pencil size={13} aria-hidden="true" />
@@ -724,8 +736,8 @@ export function RulesView() {
                             type="button"
                             className="rules-icon-btn is-danger"
                             onClick={() => deleteRule(rule)}
-                            title={`Delete ${rule.title || "rule"}`}
-                            aria-label={`Delete ${rule.title || "rule"}`}
+                            title={t("Delete {name}", { name: rule.title || t("rule") })}
+                            aria-label={t("Delete {name}", { name: rule.title || t("rule") })}
                             disabled={formSaving}
                           >
                             <Trash2 size={13} aria-hidden="true" />
@@ -743,10 +755,10 @@ export function RulesView() {
               <div className="rules-section-head">
                 <div className="rules-section-copy">
                   <div className="section-label" id="rules-agent-heading">
-                    Agent rules
+                    {t("Agent rules")}
                   </div>
                   <p className="rules-section-sub">
-                    Judged by your local coding agent during validation.
+                    {t("Judged by your local coding agent during validation.")}
                   </p>
                 </div>
                 <button
@@ -755,7 +767,7 @@ export function RulesView() {
                   onClick={openAddAgentRule}
                   disabled={formSaving}
                 >
-                  <Plus size={13} aria-hidden="true" /> Add agent rule
+                  <Plus size={13} aria-hidden="true" /> {t("Add agent rule")}
                 </button>
               </div>
 
@@ -763,13 +775,13 @@ export function RulesView() {
 
               {agentRules.length === 0 ? (
                 <div className="rules-empty">
-                  No agent rules yet. Add one to have your local coding agent judge the change.
+                  {t("No agent rules yet. Add one to have your local coding agent judge the change.")}
                 </div>
               ) : (
                 <div className="rules-list">
                   {agentRules.map((rule) => {
-                    const text = rule.prompt || rule.title || "Untitled agent rule";
-                    const label = titleFromPrompt(text, 60) || "agent rule";
+                    const text = rule.prompt || rule.title || t("Untitled agent rule");
+                    const label = titleFromPrompt(text, 60) || t("agent rule");
                     return (
                       <div
                         key={rule.id}
@@ -778,7 +790,9 @@ export function RulesView() {
                         <ToggleSwitch
                           checked={rule.enabled}
                           onToggle={() => toggleRule(rule)}
-                          label={`${rule.enabled ? "Disable" : "Enable"} ${label}`}
+                          label={t(rule.enabled ? "Disable {name}" : "Enable {name}", {
+                            name: label,
+                          })}
                         />
                         <div className="rules-row-main">
                           <div className="rules-row-title-line">
@@ -794,8 +808,8 @@ export function RulesView() {
                               type="button"
                               className="rules-icon-btn"
                               onClick={() => openEditRule(rule)}
-                              title={`Edit ${label}`}
-                              aria-label={`Edit ${label}`}
+                              title={t("Edit {name}", { name: label })}
+                              aria-label={t("Edit {name}", { name: label })}
                               disabled={formSaving}
                             >
                               <Pencil size={13} aria-hidden="true" />
@@ -804,8 +818,8 @@ export function RulesView() {
                               type="button"
                               className="rules-icon-btn is-danger"
                               onClick={() => deleteRule(rule)}
-                              title={`Delete ${label}`}
-                              aria-label={`Delete ${label}`}
+                              title={t("Delete {name}", { name: label })}
+                              aria-label={t("Delete {name}", { name: label })}
                               disabled={formSaving}
                             >
                               <Trash2 size={13} aria-hidden="true" />
@@ -822,8 +836,7 @@ export function RulesView() {
             <div className="rules-footnote">
               <Info size={13} aria-hidden="true" />
               <span>
-                Rules apply to every PR you create in this project. They’re stored with this
-                project’s workspace data.
+                {t("Rules apply to every PR you create in this project. They’re stored with this project’s workspace data.")}
               </span>
             </div>
           </div>

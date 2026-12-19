@@ -1,7 +1,8 @@
 import { useId, useMemo } from "react";
 import { FileCode, Sparkles } from "lucide-react";
 import { kindLabel, shortenPath } from "../../lib/format";
-import { edgeColor } from "../../lib/kindMeta";
+import { edgeColor, edgeLabel } from "../../lib/kindMeta";
+import { t, useI18n } from "../../i18n";
 import { changeKindLabel } from "../../lib/prReview";
 import type { ReviewGraphLayout, ReviewLayoutEdge, ReviewLayoutNode } from "../../lib/reviewLayout";
 import { KindGlyph } from "../KindGlyph";
@@ -25,11 +26,11 @@ function safeIdPart(value: string): string {
 
 function neighborTitle(item: ReviewLayoutNode): string {
   const node = item.node;
-  const side = item.side === "caller" ? "Caller" : "Callee";
+  const side = item.side === "caller" ? t("Caller") : t("Callee");
   return [
     `${node.qualifiedName || node.name} — ${side}`,
     `${node.filePath}:${node.startLine}`,
-    "Click to open in Symbol view",
+    t("Click to open in Symbol view"),
   ].join("\n");
 }
 
@@ -38,7 +39,7 @@ function changedTitle(item: ReviewLayoutNode): string {
   return [
     `${node.qualifiedName || node.name} — ${changeKindLabel(item.change ?? "modified")}`,
     `${node.filePath}:${node.startLine}`,
-    "Click to focus this change",
+    t("Click to focus this change"),
   ].join("\n");
 }
 
@@ -53,6 +54,7 @@ export function ReviewGraph({
   explainedIds,
   onSeeAllChanges,
 }: ReviewGraphProps) {
+  const { t: tr } = useI18n();
   const rawUid = useId();
   const uid = useMemo(() => `review-${safeIdPart(rawUid)}`, [rawUid]);
   const markerKinds = useMemo(
@@ -68,7 +70,9 @@ export function ReviewGraph({
       style={{ width: layout.width, height: layout.height }}
       role="group"
       aria-label={
-        isFocus ? "Focused change and its direct neighbors" : "All changed symbols grouped by file"
+        isFocus
+          ? tr("Focused change and its direct neighbors")
+          : tr("All changed symbols grouped by file")
       }
     >
       <svg
@@ -117,7 +121,11 @@ export function ReviewGraph({
           {layout.edges.map((edge) => {
             if (!edge.label) return null;
             const title = edge.edges
-              .map((e) => `${e.kind}${e.line != null ? ` at line ${e.line}` : ""}`)
+              .map((e) =>
+                e.line != null
+                  ? tr("{kind} at line {line}", { kind: edgeLabel(e.kind), line: e.line })
+                  : edgeLabel(e.kind),
+              )
               .join("\n");
             return (
               <span
@@ -174,7 +182,7 @@ export function ReviewGraph({
               className="btn btn-ghost btn-sm review-gempty-btn"
               onClick={onSeeAllChanges}
             >
-              See all changes
+              {tr("See all changes")}
             </button>
           ) : null}
         </div>
@@ -193,14 +201,17 @@ export function ReviewGraph({
               className="review-gnode review-gnode--focus"
               style={{ left: item.x, top: item.y, width: item.w, height: item.h }}
               role="group"
-              aria-label={`Focused change: ${node.name}, ${changeKindLabel(change)}`}
+              aria-label={tr("Focused change: {name}, {change}", {
+                name: node.name,
+                change: changeKindLabel(change),
+              })}
               title={[node.qualifiedName || node.name, loc].join("\n")}
             >
               <div className="review-gnode-top">
                 <span className="review-gnode-tags">
                   <span className={`review-gbadge is-${change}`}>{changeKindLabel(change)}</span>
                   {explained ? (
-                    <span className="review-explained-dot" title="Explanation ready">
+                    <span className="review-explained-dot" title={tr("Explanation ready")}>
                       <Sparkles size={9} aria-hidden="true" />
                     </span>
                   ) : null}
@@ -236,7 +247,7 @@ export function ReviewGraph({
               style={{ left: item.x, top: item.y, width: item.w, height: item.h }}
               onClick={() => onOpenNeighbor(node.id)}
               title={neighborTitle(item)}
-              aria-label={`Open ${node.name} in Symbol view`}
+              aria-label={tr("Open {name} in Symbol view", { name: node.name })}
             >
               <span className="review-gnode-row">
                 <KindGlyph kind={node.kind} size="xs" />
@@ -265,13 +276,16 @@ export function ReviewGraph({
             style={{ left: item.x, top: item.y, width: item.w, height: item.h }}
             onClick={() => onFocusSymbol(node.id)}
             title={changedTitle(item)}
-            aria-label={`Focus the ${changeKindLabel(change)} symbol ${node.name}`}
+            aria-label={tr("Focus the {change} symbol {name}", {
+              change: changeKindLabel(change),
+              name: node.name,
+            })}
           >
             <span className="review-gnode-top">
               <span className="review-gnode-tags">
                 <span className={`review-gbadge is-${change}`}>{changeKindLabel(change)}</span>
                 {explained ? (
-                  <span className="review-explained-dot" title="Explanation ready">
+                  <span className="review-explained-dot" title={tr("Explanation ready")}>
                     <Sparkles size={9} aria-hidden="true" />
                   </span>
                 ) : null}

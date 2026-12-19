@@ -8,6 +8,7 @@ import { getCachedFileNodeId } from "./lib/caches";
 import { errMsg } from "./lib/format";
 import { fetchNodeDetail, resolveFileNodeId } from "./lib/nodes";
 import { normalizeFolderPath, normalizeTree } from "./lib/tree";
+import { useI18n } from "./i18n";
 import type { AgentId, Citation, NodeRef } from "./types/wire";
 import type { ToastItem, ToastKind, ViewId } from "./types/ui";
 import { BootErrorScreen, BootSplash, Landing } from "./components/Landing";
@@ -49,6 +50,7 @@ export default function App() {
 }
 
 function AppRoot() {
+  const { t } = useI18n();
   const ctrl = useProject();
   const {
     boot,
@@ -291,12 +293,17 @@ function AppRoot() {
         try {
           id = await resolveFileNodeId(filePath);
         } catch (e) {
-          pushToast("error", `Couldn’t locate the file node: ${errMsg(e)}`);
+          pushToast("error", t("Couldn’t locate the file node: {error}", { error: errMsg(e) }));
           return;
         }
       }
       if (!id) {
-        pushToast("info", `No file node found for ${filePath}. Reindex the project and try again.`);
+        pushToast(
+          "info",
+          t("No file node found for {path}. Reindex the project and try again.", {
+            path: filePath,
+          }),
+        );
         return;
       }
       selectNode(id, { view: "symbol" });
@@ -330,11 +337,11 @@ function AppRoot() {
           }
         }
         if (seq === citationSeqRef.current) {
-          pushToast("info", "That citation couldn’t be located in the current graph.");
+          pushToast("info", t("That citation couldn’t be located in the current graph."));
         }
       } catch (e) {
         if (seq === citationSeqRef.current) {
-          pushToast("error", `Couldn’t open citation: ${errMsg(e)}`);
+          pushToast("error", t("Couldn’t open citation: {error}", { error: errMsg(e) }));
         }
       }
     },
@@ -344,14 +351,17 @@ function AppRoot() {
   const handleOpenAnother = useCallback(async () => {
     const res = await openFolder();
     if (!res.ok && !res.canceled) {
-      pushToast("error", `Couldn’t open folder: ${res.error ?? "unknown error"}`);
+      pushToast(
+        "error",
+        t("Couldn’t open folder: {error}", { error: res.error ?? t("unknown error") }),
+      );
     }
   }, [openFolder, pushToast]);
 
   const handleChooseAgent = useCallback(
     async (id: AgentId) => {
       const err = await chooseAgent(id);
-      if (err) pushToast("error", `Couldn’t save agent preference: ${err}`);
+      if (err) pushToast("error", t("Couldn’t save agent preference: {error}", { error: err }));
     },
     [chooseAgent, pushToast],
   );
@@ -546,9 +556,11 @@ function AppRoot() {
           {!indexing && indexError ? (
             <div className="banner banner--error banner--strip" role="alert">
               <AlertCircle size={14} />
-              <span className="banner-grow">Indexing failed: {indexError}</span>
+              <span className="banner-grow">
+                {t("Indexing failed: {error}", { error: indexError })}
+              </span>
               <button type="button" className="link-btn" onClick={clearIndexError}>
-                Dismiss
+                {t("Dismiss")}
               </button>
             </div>
           ) : null}
@@ -558,9 +570,11 @@ function AppRoot() {
           {dataError ? (
             <div className="banner banner--warn banner--strip" role="status">
               <AlertTriangle size={14} />
-              <span className="banner-grow">Couldn’t refresh graph data: {dataError}</span>
+              <span className="banner-grow">
+                {t("Couldn’t refresh graph data: {error}", { error: dataError })}
+              </span>
               <button type="button" className="link-btn" onClick={reloadData}>
-                Retry
+                {t("Retry")}
               </button>
             </div>
           ) : null}
@@ -615,12 +629,12 @@ function AppRoot() {
               type="button"
               className="inspector-rail"
               onClick={() => setInspectorCollapsed(false)}
-              title="Show inspector"
-              aria-label="Show inspector"
+              title={t("Show inspector")}
+              aria-label={t("Show inspector")}
             >
               <PanelRightOpen size={15} aria-hidden="true" />
               <span className="inspector-rail-label" aria-hidden="true">
-                Inspector
+                {t("Inspector")}
               </span>
             </button>
           ) : null}
@@ -633,7 +647,7 @@ function AppRoot() {
     <div className="app">
       {boot === "loading" ? <BootSplash /> : null}
       {boot === "error" ? (
-        <BootErrorScreen message={bootError ?? "Unknown error"} onRetry={retryBoot} />
+        <BootErrorScreen message={bootError ?? t("Unknown error")} onRetry={retryBoot} />
       ) : null}
       {landingVisible ? (
         <Landing

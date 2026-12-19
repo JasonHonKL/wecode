@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { findPath, getCallFlow, getEntryPaths, getEntryPoints } from "../../lib/ipc";
 import { errMsg, kindLabel, shortenPath } from "../../lib/format";
-import { edgeColor } from "../../lib/kindMeta";
+import { edgeColor, edgeLabel } from "../../lib/kindMeta";
+import { tCount, useI18n } from "../../i18n";
 import { edgeSummary } from "../../lib/citations";
 import { getCachedNodeDetail } from "../../lib/caches";
 import { fetchNodeDetail } from "../../lib/nodes";
@@ -135,10 +136,11 @@ function ensureFlowSession(key: string): FlowSessionState {
 }
 
 function FlowRunSkeleton({ startName }: { startName: string }) {
+  const { t } = useI18n();
   return (
     <div className="flow-loading flow-loading--graph" role="status">
       <div className="flow-loading-head">
-        <LoaderCircle size={14} className="spin" /> Following calls from {startName}…
+        <LoaderCircle size={14} className="spin" /> {t("Following calls from {name}…", { name: startName })}
       </div>
       <div className="flow-graph-skel" aria-hidden="true">
         {[0, 1, 2].map((col) => (
@@ -183,13 +185,14 @@ function StartFlowResult({
   onReroot,
   onSeeCallers,
 }: StartFlowResultProps) {
+  const { t, lang } = useI18n();
   const nodeCount = payload.nodes?.length ?? 0;
   const callCount = (payload.edges ?? []).filter((e) => e.source !== e.target).length;
   const isLeaf = nodeCount <= 1 || callCount === 0;
   const prev = history.length > 0 ? history[history.length - 1] : null;
   const payloadDepth = Number.isFinite(payload.depth) ? payload.depth : depth;
 
-  const layout = useMemo(() => layoutCallFlow(payload), [payload]);
+  const layout = useMemo(() => layoutCallFlow(payload), [payload, lang]);
   const pathSet = useMemo(() => computeFlowPaths(layout), [layout]);
   const paths = pathSet.paths;
   const nameById = useMemo(() => {
@@ -282,15 +285,15 @@ function StartFlowResult({
       <div className="flow-run-head">
         <div className="flow-run-head-main">
           <div className="flow-run-crumb-row">
-            <span className="flow-run-eyebrow">Flow from</span>
+            <span className="flow-run-eyebrow">{t("Flow from")}</span>
             {prev ? (
               <button
                 type="button"
                 className="flow-crumb-back"
                 onClick={onBack}
-                title={`Back to ${prev.name}`}
+                title={t("Back to {name}", { name: prev.name })}
               >
-                <ArrowLeft size={11} aria-hidden="true" /> Back to <strong>{prev.name}</strong>
+                <ArrowLeft size={11} aria-hidden="true" /> {t("Back to")} <strong>{prev.name}</strong>
               </button>
             ) : null}
           </div>
@@ -309,8 +312,9 @@ function StartFlowResult({
               </span>
             </span>
             <span className="flow-run-stats">
-              {nodeCount} symbol{nodeCount === 1 ? "" : "s"} · {callCount} call
-              {callCount === 1 ? "" : "s"} · depth {payloadDepth}
+              {tCount(nodeCount, "{n} symbol", "{n} symbols")} ·{" "}
+              {tCount(callCount, "{n} call", "{n} calls")} ·{" "}
+              {t("depth {n}", { n: payloadDepth })}
             </span>
           </div>
         </div>
@@ -318,9 +322,13 @@ function StartFlowResult({
         <div className="flow-run-controls">
           <div className="flow-depth">
             <span className="flow-depth-label" aria-hidden="true">
-              Depth
+              {t("Depth")}
             </span>
-            <div className="seg flow-depth-seg" role="group" aria-label="How many calls deep to follow">
+            <div
+              className="seg flow-depth-seg"
+              role="group"
+              aria-label={t("How many calls deep to follow")}
+            >
               {DEPTH_OPTIONS.map((d) => (
                 <button
                   key={d}
@@ -328,7 +336,7 @@ function StartFlowResult({
                   className={`seg-btn${depth === d ? " is-active" : ""}`}
                   aria-pressed={depth === d}
                   onClick={() => onDepthChange(d)}
-                  title={`Show calls up to ${d} steps from the start`}
+                  title={t("Show calls up to {n} steps from the start", { n: d })}
                 >
                   {d}
                 </button>
@@ -339,9 +347,9 @@ function StartFlowResult({
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={onChangeStart}
-            title="Pick a different starting point"
+            title={t("Pick a different starting point")}
           >
-            <Route size={13} aria-hidden="true" /> Change start
+            <Route size={13} aria-hidden="true" /> {t("Change start")}
           </button>
         </div>
       </div>
@@ -364,18 +372,17 @@ function StartFlowResult({
             <CornerDownRight size={18} />
           </div>
           <div className="flow-leaf-copy">
-            <div className="flow-leaf-title">Nothing else is called from here</div>
+            <div className="flow-leaf-title">{t("Nothing else is called from here")}</div>
             <p className="flow-leaf-text">
-              <strong>{start.name}</strong> is a leaf in the resolved call graph — it doesn’t call
-              any other resolved symbol yet. Try starting from an entry point, or see where this
-              symbol is called from.
+              <strong>{start.name}</strong>{" "}
+              {t("is a leaf in the resolved call graph — it doesn’t call any other resolved symbol yet. Try starting from an entry point, or see where this symbol is called from.")}
             </p>
             <div className="flow-leaf-actions">
               <button type="button" className="btn btn-ghost btn-sm" onClick={onChangeStart}>
-                Pick a different start
+                {t("Pick a different start")}
               </button>
               <button type="button" className="btn btn-ghost btn-sm" onClick={onSeeCallers}>
-                <LogIn size={13} aria-hidden="true" /> Where is this called from?
+                <LogIn size={13} aria-hidden="true" /> {t("Where is this called from?")}
               </button>
             </div>
           </div>
@@ -390,7 +397,7 @@ function StartFlowResult({
               fitTarget={fitTarget}
               fitTargetKey={fitTargetKey}
               fitMinScale={fitMinScale}
-              ariaLabel={`Call flow diagram from ${start.name}`}
+              ariaLabel={t("Call flow diagram from {name}", { name: start.name })}
             >
               <CallFlowGraph
                 layout={layout}
@@ -402,9 +409,11 @@ function StartFlowResult({
             </FlowViewport>
           </div>
           <p className="flow-canvas-hint">
-            Drag to pan · scroll to zoom · click a card to inspect
+            {t("Drag to pan · scroll to zoom · click a card to inspect")}
             {payload.truncated
-              ? ` · More calls exist beyond depth ${payloadDepth} — raise depth or start from a card.`
+              ? ` · ${t("More calls exist beyond depth {depth} — raise depth or start from a card.", {
+                  depth: payloadDepth,
+                })}`
               : ""}
           </p>
         </>
@@ -421,6 +430,7 @@ export function FlowView({
   launch = null,
   sessionKey = "",
 }: FlowViewProps) {
+  const { t } = useI18n();
   const session = ensureFlowSession(sessionKey);
   const launchOnMount = launch?.mode === "entries";
   const [mode, setMode] = useState<FlowMode>(() => (launchOnMount ? "entries" : session.mode));
@@ -573,7 +583,7 @@ export function FlowView({
     getCallFlow(start.id, flowDepth)
       .then((res) => {
         if (flowSeqRef.current !== seq) return;
-        if (!res || !res.root) throw new Error("Empty call flow result");
+        if (!res || !res.root) throw new Error(t("Empty call flow result"));
         setFlow(res);
       })
       .catch((e) => {
@@ -744,7 +754,7 @@ export function FlowView({
   // canvas keeps the vertical space; the big intro heading stays on the picker.
   const compactHead = mode === "start" && !!start;
   const modeSwitch = (
-    <div className="seg flow-mode-seg" role="group" aria-label="Flow mode">
+    <div className="seg flow-mode-seg" role="group" aria-label={t("Flow mode")}>
       {FLOW_MODES.map((m) => (
         <button
           key={m.id}
@@ -753,7 +763,7 @@ export function FlowView({
           aria-pressed={mode === m.id}
           onClick={() => chooseMode(m.id)}
         >
-          {m.label}
+          {t(m.label)}
         </button>
       ))}
     </div>
@@ -764,20 +774,20 @@ export function FlowView({
       <div className={`flow-inner${compactHead ? " flow-inner--result" : ""}`}>
         {compactHead ? (
           <div className="flow-compact-head">
-            <span className="eyebrow">{modeCopy.eyebrow}</span>
+            <span className="eyebrow">{t(modeCopy.eyebrow)}</span>
             {modeSwitch}
           </div>
         ) : (
           <>
             <div className="flow-header">
-              <div className="eyebrow">{modeCopy.eyebrow}</div>
-              <h2 className="flow-title">{modeCopy.title}</h2>
-              <p className="flow-sub">{modeCopy.sub}</p>
+              <div className="eyebrow">{t(modeCopy.eyebrow)}</div>
+              <h2 className="flow-title">{t(modeCopy.title)}</h2>
+              <p className="flow-sub">{t(modeCopy.sub)}</p>
             </div>
 
             <div className="flow-mode-bar">
               {modeSwitch}
-              <span className="flow-mode-hint">{modeCopy.hint}</span>
+              <span className="flow-mode-hint">{t(modeCopy.hint)}</span>
             </div>
           </>
         )}
@@ -788,16 +798,18 @@ export function FlowView({
               {flowError ? (
                 <div className="banner banner--error flow-banner flow-run-error" role="alert">
                   <AlertTriangle size={15} />
-                  <span className="banner-grow">Flow lookup failed: {flowError}</span>
+                  <span className="banner-grow">
+                    {t("Flow lookup failed: {error}", { error: flowError })}
+                  </span>
                   <button
                     type="button"
                     className="link-btn"
                     onClick={() => setFlowNonce((n) => n + 1)}
                   >
-                    Retry
+                    {t("Retry")}
                   </button>
                   <button type="button" className="link-btn" onClick={changeStart}>
-                    Change start
+                    {t("Change start")}
                   </button>
                 </div>
               ) : flow && flow.root.id === start.id ? (
@@ -834,10 +846,10 @@ export function FlowView({
           <>
             <div className="flow-form">
               <SymbolField
-                label="From"
+                label={t("From")}
                 value={from}
                 onChange={handleFrom}
-                placeholder="Search start symbol…"
+                placeholder={t("Search start symbol…")}
                 selectedNode={selectedRef}
                 onUseSelected={useSelectedAsFrom}
               />
@@ -846,16 +858,16 @@ export function FlowView({
                 className="flow-swap"
                 onClick={swap}
                 disabled={!from && !to}
-                title="Swap start and destination"
-                aria-label="Swap start and destination"
+                title={t("Swap start and destination")}
+                aria-label={t("Swap start and destination")}
               >
                 <ArrowLeftRight size={15} />
               </button>
               <SymbolField
-                label="To"
+                label={t("To")}
                 value={to}
                 onChange={handleTo}
-                placeholder="Search destination symbol…"
+                placeholder={t("Search destination symbol…")}
                 selectedNode={selectedRef}
                 onUseSelected={useSelectedAsTo}
               />
@@ -869,12 +881,12 @@ export function FlowView({
                 disabled={!from || !to || sameSymbol || loading}
               >
                 {loading ? <LoaderCircle size={14} className="spin" /> : <Route size={14} />}
-                {loading ? "Finding path…" : "Find path"}
+                {loading ? t("Finding path…") : t("Find path")}
               </button>
               <span className="flow-actions-hint">
                 {sameSymbol
-                  ? "Start and destination are the same symbol — pick a different destination."
-                  : "Directed path · up to 8 hops"}
+                  ? t("Start and destination are the same symbol — pick a different destination.")
+                  : t("Directed path · up to 8 hops")}
               </span>
             </div>
 
@@ -882,7 +894,7 @@ export function FlowView({
               {loading ? (
                 <div className="flow-loading" role="status">
                   <div className="flow-loading-head">
-                    <LoaderCircle size={14} className="spin" /> Searching for a path…
+                    <LoaderCircle size={14} className="spin" /> {t("Searching for a path…")}
                   </div>
                   <div className="flow-skeleton-strip">
                     {[0, 1, 2].map((i) => (
@@ -900,18 +912,20 @@ export function FlowView({
               ) : error ? (
                 <div className="banner banner--error flow-banner" role="alert">
                   <AlertTriangle size={15} />
-                  <span className="banner-grow">Path search failed: {error}</span>
+                  <span className="banner-grow">
+                    {t("Path search failed: {error}", { error })}
+                  </span>
                   <button type="button" className="link-btn" onClick={() => void run()}>
-                    Retry
+                    {t("Retry")}
                   </button>
                 </div>
               ) : result ? (
                 <div className="flow-result">
                   <div className="flow-result-head">
-                    <span className="flow-result-title">Path found</span>
+                    <span className="flow-result-title">{t("Path found")}</span>
                     <span className="flow-result-meta">
-                      {result.nodes.length} step{result.nodes.length === 1 ? "" : "s"} ·{" "}
-                      {edgeItems.length} edge{edgeItems.length === 1 ? "" : "s"} · {result.from.name}{" "}
+                      {tCount(result.nodes.length, "{n} step", "{n} steps")} ·{" "}
+                      {tCount(edgeItems.length, "{n} edge", "{n} edges")} · {result.from.name}{" "}
                       → {result.to.name}
                     </span>
                   </div>
@@ -926,8 +940,12 @@ export function FlowView({
                                 className="flow-edge-label"
                                 title={
                                   edge
-                                    ? `${edge.kind}${edge.line != null ? ` · line ${edge.line}` : ""}`
-                                    : "step"
+                                    ? `${edgeLabel(edge.kind)}${
+                                        edge.line != null
+                                          ? ` · ${t("line {line}", { line: edge.line })}`
+                                          : ""
+                                      }`
+                                    : t("step")
                                 }
                               >
                                 <span
@@ -947,7 +965,7 @@ export function FlowView({
                             type="button"
                             className={`flow-card${selection?.kind === "node" && selection.id === n.id ? " is-selected" : ""}`}
                             onClick={() => onSelectNode(n.id)}
-                            title={`${n.qualifiedName || n.name}\n${n.filePath}:${n.startLine}\nClick to select`}
+                            title={`${n.qualifiedName || n.name}\n${n.filePath}:${n.startLine}\n${t("Click to select")}`}
                           >
                             <div className="flow-card-top">
                               <KindGlyph kind={n.kind} size="sm" />
@@ -955,7 +973,7 @@ export function FlowView({
                             </div>
                             <div className="flow-card-kind">
                               {kindLabel(n.kind)}
-                              {n.isExported ? " · exported" : ""}
+                              {n.isExported ? ` · ${t("exported")}` : ""}
                             </div>
                             {n.signature ? (
                               <div className="flow-card-sig">{n.signature}</div>
@@ -975,15 +993,16 @@ export function FlowView({
                     <Route size={18} />
                   </div>
                   <div>
-                    <div className="flow-noresult-title">No path found within 8 hops</div>
+                    <div className="flow-noresult-title">{t("No path found within 8 hops")}</div>
                     <div className="flow-noresult-text">
-                      There is no directed chain from <strong>{from?.name}</strong> to{" "}
-                      <strong>{to?.name}</strong>. Try swapping the direction, or pick a symbol that
-                      is called from the other side.
+                      {t("There is no directed chain from")}{" "}
+                      <strong>{from?.name}</strong> {t("to")}{" "}
+                      <strong>{to?.name}</strong>
+                      {t(". Try swapping the direction, or pick a symbol that is called from the other side.")}
                     </div>
                     <div className="flow-noresult-actions">
                       <button type="button" className="btn btn-ghost btn-sm" onClick={swap}>
-                        <ArrowLeftRight size={13} /> Swap and try again
+                        <ArrowLeftRight size={13} /> {t("Swap and try again")}
                       </button>
                     </div>
                   </div>
@@ -992,26 +1011,27 @@ export function FlowView({
                 <div className="flow-intro">
                   <div className="flow-intro-diagram" aria-hidden="true">
                     <div className="flow-intro-node">
-                      <span className="fin-dot fin-dot--from" /> Start
+                      <span className="fin-dot fin-dot--from" /> {t("Start")}
                     </div>
                     <div className="flow-intro-edge">
-                      <span>calls</span>
+                      <span>{t("calls")}</span>
                       <span className="flow-intro-line" />
                     </div>
                     <div className="flow-intro-node">
                       <span className="fin-dot" /> …
                     </div>
                     <div className="flow-intro-edge">
-                      <span>calls</span>
+                      <span>{t("calls")}</span>
                       <span className="flow-intro-line" />
                     </div>
                     <div className="flow-intro-node">
-                      <span className="fin-dot fin-dot--to" /> Destination
+                      <span className="fin-dot fin-dot--to" /> {t("Destination")}
                     </div>
                   </div>
                   <p>
-                    Pick a start and a destination above, then run <strong>Find path</strong>. We
-                    show the shortest chain of calls, imports, and references between them.
+                    {t("Pick a start and a destination above, then run")}{" "}
+                    <strong>{t("Find path")}</strong>
+                    {t(". We show the shortest chain of calls, imports, and references between them.")}
                   </p>
                 </div>
               )}
@@ -1021,10 +1041,10 @@ export function FlowView({
           <>
             <div className="flow-form flow-form--entries">
               <SymbolField
-                label="Target"
+                label={t("Target")}
                 value={entryTarget}
                 onChange={handleEntryTarget}
-                placeholder="Search target symbol…"
+                placeholder={t("Search target symbol…")}
                 selectedNode={selectedRef}
                 onUseSelected={useSelectedAsEntryTarget}
               />
@@ -1036,17 +1056,17 @@ export function FlowView({
                 className="btn btn-ghost btn-sm"
                 onClick={retryEntryPaths}
                 disabled={!entryTarget || entryBusy}
-                title="Re-run the entry path search"
+                title={t("Re-run the entry path search")}
               >
                 {entryBusy ? (
                   <LoaderCircle size={13} className="spin" />
                 ) : (
                   <Route size={13} />
                 )}
-                {entryBusy ? "Tracing…" : "Refresh paths"}
+                {entryBusy ? t("Tracing…") : t("Refresh paths")}
               </button>
               <span className="flow-actions-hint">
-                Auto-runs when the target changes · up to 6 shortest entry → target chains
+                {t("Auto-runs when the target changes · up to 6 shortest entry → target chains")}
               </span>
             </div>
 
@@ -1055,32 +1075,32 @@ export function FlowView({
                 <div className="flow-intro">
                   <div className="flow-intro-diagram" aria-hidden="true">
                     <div className="flow-intro-node">
-                      <span className="fin-dot fin-dot--from" /> Entry
+                      <span className="fin-dot fin-dot--from" /> {t("Entry")}
                     </div>
                     <div className="flow-intro-edge">
-                      <span>calls</span>
+                      <span>{t("calls")}</span>
                       <span className="flow-intro-line" />
                     </div>
                     <div className="flow-intro-node">
                       <span className="fin-dot" /> …
                     </div>
                     <div className="flow-intro-edge">
-                      <span>calls</span>
+                      <span>{t("calls")}</span>
                       <span className="flow-intro-line" />
                     </div>
                     <div className="flow-intro-node">
-                      <span className="fin-dot fin-dot--to" /> Target
+                      <span className="fin-dot fin-dot--to" /> {t("Target")}
                     </div>
                   </div>
                   <p>
-                    Pick a <strong>Target</strong> symbol above — or select a node in the graph — to
-                    see the shortest call chains that reach it from upstream entries.
+                    {t("Pick a")} <strong>{t("Target")}</strong>{" "}
+                    {t("symbol above — or select a node in the graph — to see the shortest call chains that reach it from upstream entries.")}
                   </p>
                 </div>
               ) : entryBusy ? (
                 <div className="flow-loading" role="status">
                   <div className="flow-loading-head">
-                    <LoaderCircle size={14} className="spin" /> Tracing upstream entry paths…
+                    <LoaderCircle size={14} className="spin" /> {t("Tracing upstream entry paths…")}
                   </div>
                   {[0, 1].map((row) => (
                     <div
@@ -1103,9 +1123,11 @@ export function FlowView({
               ) : epError ? (
                 <div className="banner banner--error flow-banner" role="alert">
                   <AlertTriangle size={15} />
-                  <span className="banner-grow">Entry path search failed: {epError}</span>
+                  <span className="banner-grow">
+                    {t("Entry path search failed: {error}", { error: epError })}
+                  </span>
                   <button type="button" className="link-btn" onClick={retryEntryPaths}>
-                    Retry
+                    {t("Retry")}
                   </button>
                 </div>
               ) : epPaths.length === 0 ? (
@@ -1114,10 +1136,10 @@ export function FlowView({
                     <LogIn size={18} />
                   </div>
                   <div>
-                    <div className="flow-noresult-title">No upstream entry found</div>
+                    <div className="flow-noresult-title">{t("No upstream entry found")}</div>
                     <div className="flow-noresult-text">
-                      <strong>{entryTarget.name}</strong> has no resolved callers in the graph — it
-                      may be an entry itself, or its callers are unresolved.
+                      <strong>{entryTarget.name}</strong>{" "}
+                      {t("has no resolved callers in the graph — it may be an entry itself, or its callers are unresolved.")}
                     </div>
                   </div>
                 </div>
@@ -1125,10 +1147,11 @@ export function FlowView({
                 <div className="entry-paths">
                   <div className="entry-paths-summary">
                     <span className="flow-result-title">
-                      {epPaths.length} upstream path{epPaths.length === 1 ? "" : "s"}
+                      {tCount(epPaths.length, "{n} upstream path", "{n} upstream paths")}
                     </span>
                     <span className="flow-result-meta">
-                      shortest chains to {entryTarget.name} · {epPaths.length >= 6 ? "up to 6 shown" : "ordered by root kind"}
+                      {t("shortest chains to {name}", { name: entryTarget.name })} ·{" "}
+                      {epPaths.length >= 6 ? t("up to 6 shown") : t("ordered by root kind")}
                     </span>
                   </div>
                   {epPaths.map((p, i) => (

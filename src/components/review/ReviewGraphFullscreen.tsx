@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { shortenPath } from "../../lib/format";
 import { changeKindLabel, shortHash } from "../../lib/prReview";
+import { useI18n } from "../../i18n";
 import type { ReviewGraphLayout } from "../../lib/reviewLayout";
 import type { SymbolChange } from "../../types/wire";
 import { KindGlyph } from "../KindGlyph";
@@ -82,6 +83,7 @@ export function ReviewGraphFullscreen({
   onClose,
   suspendEsc = false,
 }: ReviewGraphFullscreenProps) {
+  const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   // Focus the overlay on open, restore the opener on close, and lock body scroll.
@@ -121,7 +123,7 @@ export function ReviewGraphFullscreen({
       className="review-full"
       role="dialog"
       aria-modal="true"
-      aria-label={`Expanded review graph: ${branch}`}
+      aria-label={t("Expanded review graph: {branch}", { branch })}
       tabIndex={-1}
       ref={panelRef}
     >
@@ -136,17 +138,23 @@ export function ReviewGraphFullscreen({
           <span className="dot-sep" aria-hidden="true">
             ·
           </span>
-          <span className="review-full-base">against {base}</span>
+          <span className="review-full-base">
+            {t("against")} {base}
+          </span>
         </div>
 
-        <div className="seg review-graph-seg review-full-seg" role="group" aria-label="Graph scope">
+        <div
+          className="seg review-graph-seg review-full-seg"
+          role="group"
+          aria-label={t("Graph scope")}
+        >
           <button
             type="button"
             className={`seg-btn${graphMode === "focus" ? " is-active" : ""}`}
             aria-pressed={graphMode === "focus"}
             onClick={() => onGraphModeChange("focus")}
           >
-            Focus
+            {t("Focus")}
           </button>
           <button
             type="button"
@@ -154,31 +162,38 @@ export function ReviewGraphFullscreen({
             aria-pressed={graphMode === "all"}
             onClick={() => onGraphModeChange("all")}
           >
-            All changes
+            {t("All changes")}
           </button>
         </div>
 
-        <div className="review-stepper review-full-stepper" role="group" aria-label="Changed symbols">
+        <div
+          className="review-stepper review-full-stepper"
+          role="group"
+          aria-label={t("Changed symbols")}
+        >
           <button
             type="button"
             className="review-stepper-btn"
             onClick={() => onStepFocus(-1)}
             disabled={symbolCount <= 1}
-            aria-label="Previous changed symbol"
-            title="Previous changed symbol (wraps)"
+            aria-label={t("Previous changed symbol")}
+            title={t("Previous changed symbol (wraps)")}
           >
             <ChevronLeft size={15} aria-hidden="true" />
           </button>
           <span className="review-stepper-label" aria-live="polite">
-            {Math.max(focusIndex, 0) + 1} of {symbolCount}
+            {t("{current} of {total}", {
+              current: Math.max(focusIndex, 0) + 1,
+              total: symbolCount,
+            })}
           </span>
           <button
             type="button"
             className="review-stepper-btn"
             onClick={() => onStepFocus(1)}
             disabled={symbolCount <= 1}
-            aria-label="Next changed symbol"
-            title="Next changed symbol (wraps)"
+            aria-label={t("Next changed symbol")}
+            title={t("Next changed symbol (wraps)")}
           >
             <ChevronRight size={15} aria-hidden="true" />
           </button>
@@ -186,16 +201,16 @@ export function ReviewGraphFullscreen({
 
         <div className="review-full-head-right">
           <span className="review-full-esc-hint" aria-hidden="true">
-            Esc to exit
+            {t("Esc to exit")}
           </span>
           <button
             type="button"
             className="btn btn-ghost btn-sm review-full-close"
             onClick={onClose}
-            title="Exit full-page graph (Esc)"
-            aria-label="Close expanded graph"
+            title={t("Exit full-page graph (Esc)")}
+            aria-label={t("Close expanded graph")}
           >
-            <X size={14} aria-hidden="true" /> Close
+            <X size={14} aria-hidden="true" /> {t("Close")}
           </button>
         </div>
       </header>
@@ -244,9 +259,12 @@ export function ReviewGraphFullscreen({
             className={`btn btn-ghost btn-sm review-mark-btn${focusReviewed ? " is-reviewed" : ""}`}
             aria-pressed={focusReviewed}
             onClick={onToggleReviewed}
-            title={focusReviewed ? "Mark as not reviewed" : "Mark this change as reviewed"}
+            title={
+              focusReviewed ? t("Mark as not reviewed") : t("Mark this change as reviewed")
+            }
           >
-            <Check size={13} aria-hidden="true" /> {focusReviewed ? "Reviewed" : "Mark reviewed"}
+            <Check size={13} aria-hidden="true" />{" "}
+            {focusReviewed ? t("Reviewed") : t("Mark reviewed")}
           </button>
           <button
             type="button"
@@ -255,10 +273,10 @@ export function ReviewGraphFullscreen({
             disabled={!hasAgent || batchRunning}
             title={
               !hasAgent
-                ? "Install a coding-agent CLI to explain changes"
+                ? t("Install a coding-agent CLI to explain changes")
                 : batchRunning
-                  ? "Explanation in progress…"
-                  : "Explain this change with your local coding agent"
+                  ? t("Explanation in progress…")
+                  : t("Explain this change with your local coding agent")
             }
           >
             {batchRunning ? (
@@ -266,7 +284,7 @@ export function ReviewGraphFullscreen({
             ) : (
               <Sparkles size={13} aria-hidden="true" />
             )}
-            {batchRunning ? "Explaining…" : "Explain change"}
+            {batchRunning ? t("Explaining…") : t("Explain change")}
           </button>
           <button
             type="button"
@@ -274,17 +292,19 @@ export function ReviewGraphFullscreen({
             onClick={() =>
               onOpenPreview(focusSymbol.node.filePath, focusSymbol.node.startLine, focusSymbol.node.endLine)
             }
-            title={`Open ${focusSymbol.node.filePath} in the file preview`}
+            title={t("Open {path} in the file preview", {
+              path: focusSymbol.node.filePath,
+            })}
           >
-            <FileCode size={13} aria-hidden="true" /> Open file
+            <FileCode size={13} aria-hidden="true" /> {t("Open file")}
           </button>
           <button
             type="button"
             className="btn btn-quiet btn-sm"
             onClick={onClose}
-            title="Exit full-page graph"
+            title={t("Exit full-page graph")}
           >
-            <ArrowLeft size={13} aria-hidden="true" /> Back to review
+            <ArrowLeft size={13} aria-hidden="true" /> {t("Back to review")}
           </button>
         </div>
       </footer>

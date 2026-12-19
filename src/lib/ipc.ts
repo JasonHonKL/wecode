@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import { t } from "../i18n";
 import type {
   AgentId,
   AgentInfo,
@@ -50,7 +51,11 @@ import type {
 
 /** Opens the native folder picker. Returns null when the user cancels. */
 export async function pickProjectFolder(): Promise<string | null> {
-  const selected = await open({ directory: true, multiple: false, title: "Open project folder" });
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: t("Open project folder"),
+  });
   return typeof selected === "string" ? selected : null;
 }
 
@@ -96,8 +101,16 @@ export const detectAgents = () => invoke<AgentInfo[]>("detect_agents", {});
 /** Model ids/suggestions for an agent (opencode: live list from `opencode models`; claude/codex: common aliases). */
 export const listAgentModels = (agent: AgentId) => invoke<string[]>("list_agent_models", { agent });
 
-export const getAnnotation = (targetKind: TargetKind, targetId: string) =>
-  invoke<AnnotationRecord | null>("get_annotation", { targetKind, targetId });
+export const getAnnotation = (
+  targetKind: TargetKind,
+  targetId: string,
+  language?: LanguageSetting | null,
+) =>
+  invoke<AnnotationRecord | null>("get_annotation", {
+    targetKind,
+    targetId,
+    language: language ?? null,
+  });
 
 /** Coverage of stored briefs + the next unexplained functions for the one-click batch explain job. */
 export const getBriefCoverage = (limit = 200) =>

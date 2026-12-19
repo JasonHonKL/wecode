@@ -1,7 +1,8 @@
 import { useId, useMemo } from "react";
 import { CornerDownRight } from "lucide-react";
 import { kindLabel, shortenPath } from "../../lib/format";
-import { edgeColor } from "../../lib/kindMeta";
+import { edgeColor, edgeLabel } from "../../lib/kindMeta";
+import { useI18n } from "../../i18n";
 import type { NodeRef } from "../../types/wire";
 import type { Selection } from "../../types/ui";
 import { KindGlyph } from "../KindGlyph";
@@ -34,6 +35,7 @@ export function CallFlowGraph({
   onSelectNode,
   onStartHere,
 }: CallFlowGraphProps) {
+  const { t } = useI18n();
   const rawUid = useId();
   const uid = useMemo(() => `flow-${safeIdPart(rawUid)}`, [rawUid]);
   const markerKinds = useMemo(
@@ -54,7 +56,7 @@ export function CallFlowGraph({
       className={`flow-graph${focus.active ? " is-focus" : " is-all"}`}
       style={{ width: layout.width, height: layout.height }}
       role="group"
-      aria-label={`Call flow from ${rootName}`}
+      aria-label={t("Call flow from {name}", { name: rootName })}
     >
       <svg
         className="flow-graph-edges"
@@ -107,7 +109,11 @@ export function CallFlowGraph({
           // removes most of the clutter in the one-path-at-a-time view.
           if (!isEdgeActive(e)) return null;
           const title = e.edges
-            .map((edge) => `${edge.kind}${edge.line != null ? ` at line ${edge.line}` : ""}`)
+            .map((edge) =>
+              edge.line != null
+                ? t("{kind} at line {line}", { kind: edgeLabel(edge.kind), line: edge.line })
+                : edgeLabel(edge.kind),
+            )
             .join("\n");
           return (
             <span
@@ -130,7 +136,7 @@ export function CallFlowGraph({
         const dimmed = !onPath;
         const titleLines = [node.qualifiedName || node.name, `${node.filePath}:${node.startLine}`];
         if (node.signature) titleLines.push(node.signature);
-        titleLines.push("Click to select");
+        titleLines.push(t("Click to select"));
         const classes = [
           "flow-gnode",
           item.isRoot ? "is-start" : "",
@@ -174,14 +180,14 @@ export function CallFlowGraph({
             </button>
 
             {item.isRoot ? (
-              <span className="flow-gnode-start-pill">Start</span>
+              <span className="flow-gnode-start-pill">{t("Start")}</span>
             ) : (
               <button
                 type="button"
                 className="flow-gnode-startbtn"
                 onClick={() => onStartHere(node)}
-                title={`Start here — follow the flow from ${node.name}`}
-                aria-label={`Start here — follow the flow from ${node.name}`}
+                title={t("Start here — follow the flow from {name}", { name: node.name })}
+                aria-label={t("Start here — follow the flow from {name}", { name: node.name })}
               >
                 <CornerDownRight size={13} />
               </button>

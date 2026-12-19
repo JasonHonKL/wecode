@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CornerDownLeft, LoaderCircle, Search } from "lucide-react";
 import { searchNodes } from "../lib/ipc";
 import { errMsg, kindLabel } from "../lib/format";
+import { dependentsLabel } from "../lib/entries";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import type { MapPayload, NodeRef, SearchHit } from "../types/wire";
 import { KindGlyph } from "./KindGlyph";
+import { tCount, useI18n } from "../i18n";
 
 interface SearchPaletteProps {
   onClose: () => void;
@@ -14,6 +16,7 @@ interface SearchPaletteProps {
 }
 
 export function SearchPalette({ onClose, onPick, onPickModule, map }: SearchPaletteProps) {
+  const { t: tr } = useI18n();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -103,13 +106,13 @@ export function SearchPalette({ onClose, onPick, onPickModule, map }: SearchPale
         if (ev.target === ev.currentTarget) onClose();
       }}
     >
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Search symbols">
+      <div className="palette" role="dialog" aria-modal="true" aria-label={tr("Search symbols")}>
         <div className="palette-input-row">
           <Search size={16} className="palette-input-icon" aria-hidden="true" />
           <input
             ref={inputRef}
             className="palette-input"
-            placeholder="Search symbols by name…"
+            placeholder={tr("Search symbols by name…")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(ev) => {
@@ -129,7 +132,7 @@ export function SearchPalette({ onClose, onPick, onPickModule, map }: SearchPale
             }}
             spellCheck={false}
             autoComplete="off"
-            aria-label="Search symbols"
+            aria-label={tr("Search symbols")}
           />
           {busy ? <LoaderCircle size={14} className="spin palette-spin" /> : null}
           <kbd className="palette-esc">esc</kbd>
@@ -138,15 +141,14 @@ export function SearchPalette({ onClose, onPick, onPickModule, map }: SearchPale
         <div className="palette-body" ref={listRef}>
           {!showResults ? (
             <div className="palette-home">
-              <div className="palette-section-label">Search the graph</div>
+              <div className="palette-section-label">{tr("Search the graph")}</div>
               <p className="palette-hint">
-                Find functions, classes, types and files by name. Results jump straight to the symbol
-                with its brief and follow-up Q&amp;A.
+                {tr("Find functions, classes, types and files by name. Results jump straight to the symbol with its brief and follow-up Q&A.")}
               </p>
               {topModules.length > 0 ? (
                 <>
                   <div className="palette-section-label palette-section-label--spaced">
-                    Most depended-on modules
+                    {tr("Most depended-on modules")}
                   </div>
                   {topModules.map((m) => (
                     <button
@@ -159,13 +161,12 @@ export function SearchPalette({ onClose, onPick, onPickModule, map }: SearchPale
                       <span className="pal-row-main">
                         <span className="pal-row-name">{m.label || m.path}</span>
                         <span className="pal-row-sub">
-                          {m.fileCount} files · {m.symbolCount} symbols
+                          {tCount(m.fileCount, "{n} file", "{n} files")} ·{" "}
+                          {tCount(m.symbolCount, "{n} symbol", "{n} symbols")}
                         </span>
                       </span>
                       <span className="pal-row-side">
-                        <span className="pal-row-kind">
-                          {m.dependents} dependent{m.dependents === 1 ? "" : "s"}
-                        </span>
+                        <span className="pal-row-kind">{dependentsLabel(m.dependents)}</span>
                       </span>
                     </button>
                   ))}
@@ -174,16 +175,18 @@ export function SearchPalette({ onClose, onPick, onPickModule, map }: SearchPale
             </div>
           ) : error ? (
             <div className="palette-state palette-state--error">
-              <AlertCircle size={14} /> Couldn’t search symbols: {error}
+              <AlertCircle size={14} /> {tr("Couldn’t search symbols: {error}", { error })}
             </div>
           ) : searched && !busy && results.length === 0 ? (
-            <div className="palette-state">No symbols match “{trimmed}”.</div>
+            <div className="palette-state">
+              {tr("No symbols match “{query}”.", { query: trimmed })}
+            </div>
           ) : results.length === 0 ? (
             <div className="palette-state">
-              <LoaderCircle size={13} className="spin" /> Searching…
+              <LoaderCircle size={13} className="spin" /> {tr("Searching…")}
             </div>
           ) : (
-            <div className="pal-list" role="listbox" aria-label="Search results">
+            <div className="pal-list" role="listbox" aria-label={tr("Search results")}>
               {results.map((hit, i) => (
                 <button
                   key={hit.node.id}
@@ -217,20 +220,20 @@ export function SearchPalette({ onClose, onPick, onPickModule, map }: SearchPale
         <div className="palette-foot">
           <span className="palette-foot-hint">
             <kbd>↑</kbd>
-            <kbd>↓</kbd> navigate
+            <kbd>↓</kbd> {tr("navigate")}
           </span>
           <span className="palette-foot-hint">
             <kbd>
               <CornerDownLeft size={11} />
             </kbd>{" "}
-            open
+            {tr("open")}
           </span>
           <span className="palette-foot-hint">
-            <kbd>esc</kbd> close
+            <kbd>esc</kbd> {tr("close")}
           </span>
           {showResults && !busy ? (
             <span className="palette-foot-count">
-              {results.length} result{results.length === 1 ? "" : "s"}
+              {tCount(results.length, "{n} result", "{n} results")}
             </span>
           ) : null}
         </div>

@@ -4,10 +4,11 @@
 
 import { useSyncExternalStore } from "react";
 import { detectAgents, getBriefCoverage } from "./ipc";
-import { getModelForAgent, getSettingsSnapshot } from "./appSettings";
-import { cancelBriefRun, ensureBriefRun } from "./briefRuns";
+import { getModelForAgent, getSettingsSnapshot, getUiLanguage } from "./appSettings";
+import { briefRunKey, cancelBriefRun, ensureBriefRun } from "./briefRuns";
 import { errMsg } from "./format";
-import type { AgentId, AgentInfo, BriefCoverage } from "../types/wire";
+import { t } from "../i18n";
+import type { AgentId, AgentInfo, BriefCoverage, LanguageSetting } from "../types/wire";
 
 export type BatchExplainPhase = "idle" | "running" | "done" | "stopped" | "error";
 
@@ -47,6 +48,7 @@ const listeners = new Set<() => void>();
 let runningRef = false;
 let cancelRequestedRef = false;
 let currentIdRef: string | null = null;
+let batchLanguageRef: LanguageSetting = "en";
 
 export function getBatchExplainState(): BatchExplainState {
   return state;
@@ -84,7 +86,7 @@ async function resolveBatchAgent(): Promise<AgentPick> {
   if (!picked) {
     return {
       ok: false,
-      error: "No coding-agent CLI found — install Claude Code, Codex, or opencode.",
+      error: t("No coding-agent CLI found — install Claude Code, Codex, or opencode."),
     };
   }
   return { ok: true, agent: picked.id, model: getModelForAgent(picked.id) };
@@ -124,6 +126,8 @@ export async function startBatchExplain(): Promise<void> {
   runningRef = true;
   cancelRequestedRef = false;
   currentIdRef = null;
+  const language = getUiLanguage();
+  batchLanguageRef = language;
 
   try {
     const pick = await resolveBatchAgent();
@@ -181,6 +185,7 @@ export async function startBatchExplain(): Promise<void> {
           targetId: c.id,
           agent,
           model,
+          language,
           force: false,
         });
         if (cancelRequestedRef) break;
@@ -193,10 +198,10 @@ export async function startBatchExplain(): Promise<void> {
           break;
         } else {
           consecutiveFailures += 1;
-          lastFailureMessage = result.error || "The agent run failed.";
+          lastFailureMessage = result.error || t("The agent run failed.");
           addFailure(c.id, candidateName(c), c.filePath || "", lastFailureMessage);
           if (consecutiveFailures >= 5) {
-            throw new Error(lastFailureMessage || "Too many consecutive failures.");
+            throw new Error(lastFailureMessage || t("Too many consecutive failures."));
           }
         }
       }
@@ -217,7 +222,7 @@ export async function startBatchExplain(): Promise<void> {
       if (nextCandidates.length === 0 || nextExplained >= nextTotal) break;
       if (nextExplained <= prevExplained) {
         throw new Error(
-          lastFailureMessage || "No new explanations were saved — stopping the batch.",
+          lastFailureMessage || t("No new explanations were saved — stopping the batch."),
         );
       }
       cov = next;
@@ -251,7 +256,7 @@ export function cancelBatchExplain(): void {
   if (!runningRef) return;
   cancelRequestedRef = true;
   const id = currentIdRef;
-  if (id) cancelBriefRun(`node:${id}`);
+  if (id) cancelBriefRun(briefRunKey("node", id, batchLanguageRef));
 }
 
 /** Retries only the failed targets from the last batch. */
@@ -262,6 +267,8 @@ export async function retryFailedExplain(): Promise<void> {
   runningRef = true;
   cancelRequestedRef = false;
   currentIdRef = null;
+  const language = getUiLanguage();
+  batchLanguageRef = language;
 
   try {
     const pick = await resolveBatchAgent();
@@ -300,6 +307,7 @@ export async function retryFailedExplain(): Promise<void> {
           targetId: f.id,
           agent,
           model,
+          language,
           force: false,
         });
         if (cancelRequestedRef) break;
@@ -312,10 +320,10 @@ export async function retryFailedExplain(): Promise<void> {
           break;
         } else {
           consecutiveFailures += 1;
-          lastFailureMessage = result.error || "The agent run failed.";
+          lastFailureMessage = result.error || t("The agent run failed.");
           addFailure(f.id, f.name || f.id, f.filePath || "", lastFailureMessage);
           if (consecutiveFailures >= 5) {
-            throw new Error(lastFailureMessage || "Too many consecutive failures.");
+            throw new Error(lastFailureMessage || t("Too many consecutive failures."));
           }
         }
       }

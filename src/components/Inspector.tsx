@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { basename, copyToClipboard, formatNumber, kindLabel } from "../lib/format";
+import { tCount, useI18n } from "../i18n";
 import { normalizeFolderPath, summarizeFolder } from "../lib/tree";
 import { findContainingParent } from "../lib/nodes";
 import { useNodeDetail } from "../hooks/useNodeDetail";
@@ -66,6 +67,7 @@ interface InspectorProps extends AgentProps {
 type InspectorTab = "explain" | "ask";
 
 function CopyPathButton({ text }: { text: string }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -81,8 +83,8 @@ function CopyPathButton({ text }: { text: string }) {
           if (ok) setCopied(true);
         });
       }}
-      title={copied ? "Copied" : `Copy path (${text})`}
-      aria-label="Copy path"
+      title={copied ? t("Copied") : t("Copy path ({path})", { path: text })}
+      aria-label={t("Copy path")}
     >
       {copied ? <Check size={13} /> : <Copy size={13} />}
     </button>
@@ -90,6 +92,7 @@ function CopyPathButton({ text }: { text: string }) {
 }
 
 function Docstring({ text }: { text: string }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const isLong = text.length > 150 || text.split("\n").length > 3;
   return (
@@ -107,7 +110,7 @@ function Docstring({ text }: { text: string }) {
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
         >
-          {expanded ? "Less" : "More"}
+          {expanded ? t("Less") : t("More")}
         </button>
       ) : null}
     </div>
@@ -133,9 +136,10 @@ function NodeHeader({
   onOpenSymbol,
   onOpenFileNode,
 }: NodeHeaderProps) {
+  const { t } = useI18n();
   if (!detail && loading) {
     return (
-      <div className="insp-head insp-head--skeleton" aria-label="Loading symbol">
+      <div className="insp-head insp-head--skeleton" aria-label={t("Loading symbol")}>
         <div className="insp-head-top">
           <span className="skel skel-block" style={{ width: 26, height: 26 }} />
           <div className="insp-head-titles">
@@ -153,10 +157,12 @@ function NodeHeader({
     return (
       <div className="insp-error">
         <AlertTriangle size={18} className="insp-error-icon" />
-        <div className="insp-error-title">Couldn’t load this symbol</div>
-        <div className="insp-error-text">{error ?? "It may have been removed by a reindex."}</div>
+        <div className="insp-error-title">{t("Couldn’t load this symbol")}</div>
+        <div className="insp-error-text">
+          {error ?? t("It may have been removed by a reindex.")}
+        </div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={reload}>
-          <RefreshCw size={12} /> Retry
+          <RefreshCw size={12} /> {t("Retry")}
         </button>
       </div>
     );
@@ -168,8 +174,11 @@ function NodeHeader({
   const qualified = node.qualifiedName || node.name;
   const locTitle =
     node.kind === "file"
-      ? `${node.filePath} — open the file node`
-      : `${node.filePath}:${node.startLine} — open the file node`;
+      ? t("{path} — open the file node", { path: node.filePath })
+      : t("{path}:{line} — open the file node", {
+          path: node.filePath,
+          line: node.startLine,
+        });
 
   return (
     <header className="insp-head">
@@ -181,7 +190,7 @@ function NodeHeader({
           </h2>
           <div className="insp-meta">
             <span className="insp-kind">{kindLabel(node.kind)}</span>
-            {node.isExported ? <span className="insp-flag">exported</span> : null}
+            {node.isExported ? <span className="insp-flag">{t("exported")}</span> : null}
             {node.isAsync ? <span className="insp-flag">async</span> : null}
           </div>
         </div>
@@ -190,8 +199,8 @@ function NodeHeader({
             type="button"
             className="icon-btn icon-btn--sm insp-action-btn"
             onClick={() => onFocusInGraph(node.id)}
-            title="Focus in graph"
-            aria-label="Focus in graph"
+            title={t("Focus in graph")}
+            aria-label={t("Focus in graph")}
           >
             <Crosshair size={14} />
           </button>
@@ -199,8 +208,8 @@ function NodeHeader({
             type="button"
             className="icon-btn icon-btn--sm insp-action-btn"
             onClick={() => onOpenSymbol(node.id)}
-            title="View code"
-            aria-label="View code in Symbol view"
+            title={t("View code")}
+            aria-label={t("View code in Symbol view")}
           >
             <Code2 size={14} />
           </button>
@@ -228,9 +237,12 @@ function NodeHeader({
             type="button"
             className="insp-parent-link"
             onClick={() => onOpenSymbol(containingClass.id)}
-            title={`Open containing ${kindLabel(containingClass.kind)} ${containingClass.qualifiedName || containingClass.name}`}
+            title={t("Open containing {kind} {name}", {
+              kind: kindLabel(containingClass.kind),
+              name: containingClass.qualifiedName || containingClass.name,
+            })}
           >
-            in <KindGlyph kind={containingClass.kind} size="xs" />
+            {t("in")} <KindGlyph kind={containingClass.kind} size="xs" />
             <span className="insp-parent-name">{containingClass.name}</span>
           </button>
         ) : null}
@@ -258,6 +270,7 @@ function FolderHeader({
   onOpenFolderInMap,
   onOpenFileNode,
 }: FolderHeaderProps) {
+  const { t } = useI18n();
   const folderPath = normalizeFolderPath(path);
   const isRoot = folderPath === ".";
   const label = isRoot ? projectName : folderPath;
@@ -281,7 +294,7 @@ function FolderHeader({
             {displayName}
           </h2>
           <div className="insp-meta">
-            <span className="insp-kind">folder</span>
+            <span className="insp-kind">{t("folder")}</span>
           </div>
         </div>
         <div className="insp-actions">
@@ -289,30 +302,30 @@ function FolderHeader({
             type="button"
             className="icon-btn icon-btn--sm insp-action-btn"
             onClick={() => onOpenFolderInMap(folderPath)}
-            title="Show in map"
-            aria-label="Show in module map"
+            title={t("Show in map")}
+            aria-label={t("Show in module map")}
           >
             <MapIcon size={14} />
           </button>
           <CopyPathButton text={folderPath} />
         </div>
       </div>
-      <div className="insp-folder-path" title={isRoot ? "Project root" : folderPath}>
-        {isRoot ? "Project root (.)" : <PathText path={folderPath} maxDirChars={26} />}
+      <div className="insp-folder-path" title={isRoot ? t("Project root") : folderPath}>
+        {isRoot ? t("Project root (.)") : <PathText path={folderPath} maxDirChars={26} />}
       </div>
       <div className="insp-folder-stats">
         <div>
           <span className="ifs-num">{formatNumber(fileCount)}</span>
-          <span className="ifs-label">files</span>
+          <span className="ifs-label">{t("files")}</span>
         </div>
         <div>
           <span className="ifs-num">{formatNumber(symbolCount)}</span>
-          <span className="ifs-label">symbols</span>
+          <span className="ifs-label">{t("symbols")}</span>
         </div>
         {module ? (
           <div>
             <span className="ifs-num">{formatNumber(module.dependents)}</span>
-            <span className="ifs-label">dependents</span>
+            <span className="ifs-label">{t("dependents")}</span>
           </div>
         ) : null}
       </div>
@@ -320,7 +333,7 @@ function FolderHeader({
       {module && Array.isArray(module.files) && module.files.length > 0 ? (
         <div className="insp-folder-files">
           <div className="iff-head">
-            <span className="section-label">Files in this module</span>
+            <span className="section-label">{t("Files in this module")}</span>
             <span className="iff-count">{module.files.length}</span>
           </div>
           <div className="iff-list">
@@ -330,14 +343,16 @@ function FolderHeader({
                 type="button"
                 className="iff-row"
                 onClick={() => onOpenFileNode(f.path, null)}
-                title={`Open ${f.path}`}
+                title={t("Open {path}", { path: f.path })}
               >
                 <FileCode size={12} className="iff-icon" />
                 <PathText className="iff-path" path={f.path} maxDirChars={14} />
               </button>
             ))}
             {module.files.length > 10 ? (
-              <div className="iff-more">+{module.files.length - 10} more files</div>
+              <div className="iff-more">
+                {tCount(module.files.length - 10, "+{n} more file", "+{n} more files")}
+              </div>
             ) : null}
           </div>
         </div>
@@ -370,6 +385,7 @@ export function Inspector({
   map,
   projectName,
 }: InspectorProps) {
+  const { t } = useI18n();
   const isNode = selection.kind === "node";
   const folderPath = selection.kind === "folder" ? normalizeFolderPath(selection.path) : null;
   const targetKind: TargetKind = isNode ? "node" : "folder";
@@ -404,7 +420,7 @@ export function Inspector({
     min: 320,
     max: 680,
     edge: "left",
-    label: "Resize inspector",
+    label: t("Resize inspector"),
   });
 
   // Reset the outer scroll on target changes for Explain, or for Ask with no active chat.
@@ -428,7 +444,7 @@ export function Inspector({
   return (
     <aside
       className="inspector"
-      aria-label="Inspector"
+      aria-label={t("Inspector")}
       style={{ width, flex: "0 0 auto" }}
     >
       <PanelResizeHandle edge="left" dragging={dragging} {...handleProps} />
@@ -439,8 +455,8 @@ export function Inspector({
             className="icon-btn icon-btn--sm"
             onClick={onBack}
             disabled={!canBack}
-            title="Back to previous selection"
-            aria-label="Back to previous selection"
+            title={t("Back to previous selection")}
+            aria-label={t("Back to previous selection")}
           >
             <ArrowLeft size={14} />
           </button>
@@ -449,21 +465,21 @@ export function Inspector({
             className="icon-btn icon-btn--sm"
             onClick={onForward}
             disabled={!canForward}
-            title="Forward"
-            aria-label="Forward"
+            title={t("Forward")}
+            aria-label={t("Forward")}
           >
             <ArrowRight size={14} />
           </button>
         </div>
-        <span className="inspector-crumb">{isNode ? "Symbol" : "Folder"}</span>
+        <span className="inspector-crumb">{isNode ? t("Symbol") : t("Folder")}</span>
         <div className="inspector-topbar-actions">
           {onCollapse ? (
             <button
               type="button"
               className="icon-btn icon-btn--sm"
               onClick={onCollapse}
-              title="Collapse inspector"
-              aria-label="Collapse inspector"
+              title={t("Collapse inspector")}
+              aria-label={t("Collapse inspector")}
             >
               <PanelRightClose size={14} />
             </button>
@@ -472,15 +488,15 @@ export function Inspector({
             type="button"
             className="icon-btn icon-btn--sm"
             onClick={onClose}
-            title="Close inspector"
-            aria-label="Close inspector"
+            title={t("Close inspector")}
+            aria-label={t("Close inspector")}
           >
             <X size={15} />
           </button>
         </div>
       </div>
 
-      <div className="insp-tabs" role="tablist" aria-label="Inspector panels" onKeyDown={onTabKeyDown}>
+      <div className="insp-tabs" role="tablist" aria-label={t("Inspector panels")} onKeyDown={onTabKeyDown}>
         <button
           type="button"
           role="tab"
@@ -491,7 +507,7 @@ export function Inspector({
           className={`insp-tab${tab === "explain" ? " is-active" : ""}`}
           onClick={() => setTab("explain")}
         >
-          <Sparkles size={14} aria-hidden="true" /> Explain
+          <Sparkles size={14} aria-hidden="true" /> {t("Explain")}
         </button>
         <button
           type="button"
@@ -503,7 +519,7 @@ export function Inspector({
           className={`insp-tab${tab === "ask" ? " is-active" : ""}`}
           onClick={() => setTab("ask")}
         >
-          <MessageSquareText size={14} aria-hidden="true" /> Ask
+          <MessageSquareText size={14} aria-hidden="true" /> {t("Ask")}
         </button>
       </div>
 

@@ -2,6 +2,7 @@
 // persistence, diff totals and "next unreviewed" selection.
 
 import { validationTicketLine } from "./rules";
+import { t, tCount } from "../i18n";
 import type {
   ReviewOverviewPayload,
   RuleResult,
@@ -86,9 +87,9 @@ export function nextUnreviewedSymbol<T extends { node: { id: string } }>(
 
 /** Sentence-case label for a symbol change kind. */
 export function changeKindLabel(kind: string): string {
-  if (kind === "added") return "Added";
-  if (kind === "deleted") return "Deleted";
-  return "Modified";
+  if (kind === "added") return t("Added");
+  if (kind === "deleted") return t("Deleted");
+  return t("Modified");
 }
 
 const PREFERRED_FOCUS_KINDS = new Set(["function", "method", "class"]);
@@ -157,7 +158,7 @@ export function defaultCommitMessage(branch: string): string {
 /** Suggested PR title built from the branch, e.g. "Agent pr paths". */
 export function defaultPrTitle(branch: string): string {
   const slug = humanizeBranchSlug(branch);
-  if (!slug) return "Pull request";
+  if (!slug) return t("Pull request");
   return slug.charAt(0).toUpperCase() + slug.slice(1);
 }
 
@@ -172,22 +173,34 @@ export function buildPrDescription(input: {
 }): string {
   const { filesCount, symbols, counts, reviewedCount, reviewedTotal, results } = input;
   const symCount = symbols.length;
-  const fileWord = filesCount === 1 ? "file" : "files";
-  const symWord = symCount === 1 ? "symbol" : "symbols";
   const names = symbols
     .slice(0, 10)
-    .map((s) => `${s.node.qualifiedName || s.node.name} (${s.change})`);
-  const more = symCount > 10 ? `, +${symCount - 10} more` : "";
+    .map((s) => `${s.node.qualifiedName || s.node.name} (${statusWord(s.change)})`);
+  const more = symCount > 10 ? t(", +{n} more", { n: symCount - 10 }) : "";
+  const filePhrase = tCount(filesCount, "{n} file changed", "{n} files changed");
+  const symPhrase = tCount(symCount, "{n} symbol changed", "{n} symbols changed");
+  const countsPhrase = t(
+    "+{added} added, ~{modified} modified, −{deleted} deleted",
+    { added: counts.added, modified: counts.modified, deleted: counts.deleted },
+  );
+  const symbolsPhrase =
+    names.length > 0
+      ? `${names.join(", ")}${more}`
+      : t("none detected");
+  const reviewedPhrase = t("{reviewed} of {total} reviewed", {
+    reviewed: reviewedCount,
+    total: reviewedTotal,
+  });
   const lines: string[] = [
-    "## Summary",
-    `- ${filesCount} ${fileWord} changed · ${symCount} ${symWord} changed (+${counts.added} added, ~${counts.modified} modified, −${counts.deleted} deleted)`,
-    `- Changed symbols: ${names.length > 0 ? `${names.join(", ")}${more}` : "none detected"}`,
-    `- Review progress: ${reviewedCount} of ${reviewedTotal} reviewed`,
+    `## ${t("Summary")}`,
+    `- ${filePhrase} · ${symPhrase} (${countsPhrase})`,
+    `- ${t("Changed symbols: {names}", { names: symbolsPhrase })}`,
+    `- ${t("Review progress: {progress}", { progress: reviewedPhrase })}`,
     "",
-    "## Validation",
+    `## ${t("Validation")}`,
   ];
   if (results.length === 0) {
-    lines.push("- No rules were run.");
+    lines.push(`- ${t("No rules were run.")}`);
   } else {
     for (const result of results) lines.push(validationTicketLine(result));
   }
@@ -311,9 +324,9 @@ export function statusLetter(status: ReviewFileStatus): "A" | "M" | "D" {
 }
 
 export function statusWord(status: ReviewFileStatus): string {
-  if (status === "added") return "added";
-  if (status === "deleted") return "deleted";
-  return "modified";
+  if (status === "added") return t("added");
+  if (status === "deleted") return t("deleted");
+  return t("modified");
 }
 
 /** First 7 characters of a commit hash, or the full string when shorter/empty. */
