@@ -64,6 +64,120 @@ export function normalizeTree(tree: FileTreeNode[] | null | undefined, projectNa
   };
 }
 
+/**
+ * Compact folder node representation: folds single-child directory chains
+ * (e.g. `src/features/checkout/billing`) into one tree row while keeping each
+ * segment individually clickable.
+ */
+export interface CompactFolderSegment {
+  name: string;
+  path: string;
+}
+
+export interface CompactTreeNode {
+  /** Deepest path of the compacted chain (or the file path). */
+  path: string;
+  /** Display name (joined by `/` for compacted folders). */
+  name: string;
+  isDir: boolean;
+  /** Individual directory segments when `isDir` is true. */
+  segments: CompactFolderSegment[];
+  children: CompactTreeNode[];
+  nodeCount: number;
+}
+
+export function compactTreeNodes(nodes: FileTreeNode[], enableCompact = true): CompactTreeNode[] {
+  return nodes.map((n) => compactSingleNode(n, enableCompact));
+}
+
+function compactSingleNode(node: FileTreeNode, enableCompact: boolean): CompactTreeNode {
+  if (!node.isDir) {
+    return {
+      path: node.path,
+      name: node.name,
+      isDir: false,
+      segments: [],
+      children: [],
+      nodeCount: node.nodeCount,
+    };
+  }
+
+  const segments: CompactFolderSegment[] = [{ name: node.name, path: node.path }];
+  let cursor = node;
+
+  if (enableCompact) {
+    while (cursor.children.length === 1 && cursor.children[0].isDir) {
+      const next = cursor.children[0];
+      segments.push({ name: next.name, path: next.path });
+      cursor = next;
+    }
+  }
+
+  return {
+    path: cursor.path,
+    name: segments.map((s) => s.name).join("/"),
+    isDir: true,
+    segments,
+    children: compactTreeNodes(cursor.children, enableCompact),
+    nodeCount: node.nodeCount,
+  };
+}
+
+/** Filters a FileTreeNode hierarchy by case-insensitive substring on path or name. */
+export function filterTreeNodes(nodes: FileTreeNode[], rawQuery: string): FileTreeNode[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return nodes;
+
+  const walk = (list: FileTreeNode[]): FileTreeNode[] => {
+    const out: FileTreeNode[] = [];
+    for (const n of list) {
+      const matchesSelf = n.path.toLowerCase().includes(q) || n.name.toLowerCase().includes(q);
+      if (!n.isDir) {
+        if (matchesSelf) out.push(n);
+        continue;
+      }
+      const filteredChildren = walk(n.children);
+      if (matchesSelf || filteredChildren.length > 0) {
+        out.push({
+          ...n,
+          children: matchesSelf && filteredChildren.length === 0 ? n.children : filteredChildren,
+        });
+      }
+    }
+    return out;
+  };
+
+  return walk(nodes);
+}
+
+/** Collects all directory paths in a compacted tree (used for Expand All / filter auto-expand). */
+export function collectAllDirPaths(nodes: CompactTreeNode[]): Set<string> {
+  const set = new Set<string>();
+  const walk = (list: CompactTreeNode[]) => {
+    for (const n of list) {
+      if (n.isDir) {
+        set.add(n.path);
+        for (const seg of n.segments) set.add(seg.path);
+        walk(n.children);
+      }
+    }
+  };
+  walk(nodes);
+  return set;
+}
+
+/** Collects ancestor folder paths for a file or folder path so the tree can reveal it. */
+export function ancestorDirPaths(targetPath: string): string[] {
+  const norm = normalizeFolderPath(targetPath);
+  if (norm === ".") return [];
+  const parts = norm.split("/");
+  const out: string[] = [];
+  for (let i = 1; i <= parts.length; i++) {
+    out.push(parts.slice(0, i).join("/"));
+  }
+  return out;
+}
+
 export function findFolderNode(root: FileTreeNode, folderPath: string): FileTreeNode | null {
   const want = normalizeFolderPath(folderPath);
   if (want === ".") return root;
@@ -87,15 +201,22 @@ export function summarizeFolder(root: FileTreeNode, folderPath: string): FolderC
   const node = findFolderNode(root, folderPath);
   if (!node) return { files: 0, nodes: 0 };
   let files = 0;
-  let nodes = 0;
   const walk = (n: FileTreeNode) => {
     if (n.isDir) {
       for (const c of n.children) walk(c);
     } else {
       files += 1;
-      nodes += n.nodeCount || 0;
     }
   };
   walk(node);
+  let nodes = 0;
+  const walkNodes = (n: FileTreeNode) => {
+    if (n.isDir) {
+      for (const c of n.children) walkNodes(c);
+    } else {
+      nodes += n.nodeCount || 0;
+    }
+  };
+  walkNodes(node);
   return { files, nodes };
 }
