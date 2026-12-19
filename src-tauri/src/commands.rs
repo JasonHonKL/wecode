@@ -416,6 +416,16 @@ pub async fn commit_and_push_worktree(
 }
 
 #[tauri::command]
+pub async fn list_open_prs(
+    state: State<'_, AppState>,
+) -> Result<Vec<worktree::OpenPullRequest>, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || worktree::list_open_pull_requests(&project.root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn predict_prompt_paths(
     state: State<'_, AppState>,
     prompt: String,

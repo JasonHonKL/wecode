@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   AlertTriangle,
   Bot,
   Check,
-  CheckCircle2,
-  Circle,
   Code2,
   CornerDownRight,
   ExternalLink,
@@ -16,6 +15,7 @@ import {
   LoaderCircle,
   Maximize2,
   Plus,
+  RefreshCw,
   ShieldAlert,
   Sparkles,
   UploadCloud,
@@ -27,17 +27,14 @@ import { useResizablePanel } from "../hooks/useResizablePanel";
 import {
   computePathConflicts,
   launchAgentWithWorktree,
+  refreshOpenPrs,
   sectorForFilePath,
-  selectReviewSection,
   selectWatchedAgent,
   setEnlargedSector,
   setFilterTreeToWatched,
-  setWatchMode,
   syncAgentWorktreeGit,
-  toggleReviewPathChecked,
   toggleWatchPanel,
   useAgentWorkspace,
-  type ReviewRiskLevel,
 } from "../lib/agentWorkspace";
 import type { PredictedPath } from "../types/wire";
 import { OpTag } from "./OpTag";
@@ -51,12 +48,6 @@ interface AgentWatchPanelProps {
   onOpenFile: (filePath: string) => void;
   onFocusFileInGraph: (filePath: string) => void;
   onSelectFolder: (folderPath: string) => void;
-}
-
-function RiskPill({ risk }: { risk: ReviewRiskLevel }) {
-  const cls =
-    risk === "high" ? "pill--danger" : risk === "medium" ? "pill--warn" : "pill--ok";
-  return <span className={`pill ${cls}`}>{risk}</span>;
 }
 
 export function AgentWatchPanel({
@@ -74,6 +65,8 @@ export function AgentWatchPanel({
     edge: "left",
     label: "Resize Agents & PR panel",
   });
+
+  const [panelTab, setPanelTab] = useState<"agents" | "review">("agents");
 
   /* ---------- Spawn New Agent / Sub-agent State ---------- */
   const [creating, setCreating] = useState(false);
@@ -129,18 +122,6 @@ export function AgentWatchPanel({
         : ws.agents[0]) ?? null,
     [ws.agents, ws.selectedAgentId],
   );
-
-  const reviewStats = useMemo(() => {
-    let total = 0;
-    let done = 0;
-    for (const sec of ws.prReview.sections) {
-      for (const p of sec.paths) {
-        total += 1;
-        if (p.reviewed) done += 1;
-      }
-    }
-    return { total, done, pct: total > 0 ? Math.round((done / total) * 100) : 0 };
-  }, [ws.prReview]);
 
   const previewSlug = useMemo(() => {
     const base = (taskTitle.trim() || prompt.trim().split(/\s+/).slice(0, 3).join("-"))
@@ -257,10 +238,10 @@ export function AgentWatchPanel({
         <button
           type="button"
           role="tab"
-          aria-selected={ws.mode === "agents"}
-          className={`insp-tab${ws.mode === "agents" ? " is-active" : ""}`}
+          aria-selected={panelTab === "agents"}
+          className={`insp-tab${panelTab === "agents" ? " is-active" : ""}`}
           onClick={() => {
-            setWatchMode("agents");
+            setPanelTab("agents");
             onShowPlanGraph();
           }}
         >
@@ -271,23 +252,23 @@ export function AgentWatchPanel({
         <button
           type="button"
           role="tab"
-          aria-selected={ws.mode === "review"}
-          className={`insp-tab${ws.mode === "review" ? " is-active" : ""}`}
+          aria-selected={panelTab === "review"}
+          className={`insp-tab${panelTab === "review" ? " is-active" : ""}`}
           onClick={() => {
-            setWatchMode("review");
-            onShowPlanGraph();
+            setPanelTab("review");
+            void refreshOpenPrs();
           }}
         >
           <ShieldAlert size={14} />
           <span>PR Review</span>
           <span className="aw-tab-count">
-            {reviewStats.done}/{reviewStats.total}
+            {ws.openPrsLoading && ws.openPrs.length === 0 ? "…" : ws.openPrs.length}
           </span>
         </button>
       </div>
 
       <div className="inspector-scroll aw-scroll">
-        {ws.mode === "agents" ? (
+        {panelTab === "agents" ? (
           <>
             {/* Compact Top Action Bar */}
             <div className="aw-top-controls">
@@ -726,120 +707,143 @@ export function AgentWatchPanel({
             ) : null}
           </>
         ) : (
-          /* ---------------- PR Review Tab (Clean & Guided) ---------------- */
+          /* ---------------- GitHub Pull Requests ---------------- */
           <>
             <div className="aw-pr-hero">
               <div className="aw-pr-top">
-                <span className="pill pill--accent">PR #{ws.prReview.number}</span>
-                <span className="aw-branch">
-                  <GitBranch size={11} /> {ws.prReview.headBranch} → {ws.prReview.baseBranch}
-                </span>
+                <span className="pill pill--accent">GitHub PRs</span>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sm"
+                  onClick={() => void refreshOpenPrs()}
+                  disabled={ws.openPrsLoading}
+                  title="Reload open pull requests from GitHub"
+                >
+                  <RefreshCw size={12} className={ws.openPrsLoading ? "spin" : ""} /> Refresh
+                </button>
               </div>
-              <h3 className="aw-pr-title">{ws.prReview.title}</h3>
-              <div className="aw-pr-progress">
-                <div className="aw-pr-progress-row">
-                  <span className="section-label">Reviewed Paths</span>
-                  <span className="aw-pr-pct">
-                    {reviewStats.done}/{reviewStats.total} ({reviewStats.pct}%)
-                  </span>
-                </div>
-                <div className="idx-bar">
-                  <div className="idx-bar-fill" style={{ width: `${reviewStats.pct}%` }} />
-                </div>
+              <h3 className="aw-pr-title">
+                {ws.openPrsLoading && ws.openPrs.length === 0
+                  ? "Loading pull requests…"
+                  : `${ws.openPrs.length} open pull request${ws.openPrs.length === 1 ? "" : "s"}`}
+              </h3>
+              <div className="aw-pr-summary">
+                Live from the project’s GitHub remote via the local <code>gh</code> CLI.
               </div>
             </div>
 
-            <div className="aw-review-sections">
-              {ws.prReview.sections.map((sec) => {
-                const isFocused = ws.selectedReviewSectionId === sec.id;
-                return (
-                  <div
-                    key={sec.id}
-                    className={`aw-review-sec${isFocused ? " is-focused" : ""}`}
+            {ws.openPrsError ? (
+              <div className="aw-ghpr-error" role="alert">
+                <AlertTriangle size={14} className="aw-conflict-icon" />
+                <div>
+                  <strong>Couldn’t load GitHub pull requests</strong>
+                  <div className="aw-ghpr-error-detail">{ws.openPrsError}</div>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => void refreshOpenPrs()}
                   >
-                    <button
-                      type="button"
-                      className="aw-review-sec-head"
-                      onClick={() => {
-                        selectReviewSection(isFocused ? null : sec.id);
-                        setEnlargedSector(null);
-                        onShowPlanGraph();
-                      }}
-                    >
-                      <div className="aw-review-sec-title-row">
-                        <span className="aw-review-sec-title">{sec.title}</span>
-                        <RiskPill risk={sec.risk} />
+                    Try again
+                  </button>
+                </div>
+              </div>
+            ) : ws.openPrsLoading && ws.openPrs.length === 0 ? (
+              <div className="aw-ghpr-empty">
+                <LoaderCircle size={14} className="spin" /> Loading pull requests…
+              </div>
+            ) : ws.openPrs.length === 0 ? (
+              <div className="aw-ghpr-empty">
+                No open pull requests on this repository.
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => void refreshOpenPrs()}
+                >
+                  Refresh
+                </button>
+              </div>
+            ) : (
+              <div className="aw-ghpr-list">
+                {ws.openPrs.map((pr) => {
+                  const adds = pr.files.reduce((sum, f) => sum + f.additions, 0);
+                  const dels = pr.files.reduce((sum, f) => sum + f.deletions, 0);
+                  return (
+                    <article key={pr.number} className="aw-ghpr-card">
+                      <div className="aw-ghpr-card-top">
+                        <span className="pill pill--accent">#{pr.number}</span>
+                        {pr.isDraft ? <span className="pill">Draft</span> : null}
+                        {pr.reviewDecision ? (
+                          <span className="pill pill--ok">
+                            {pr.reviewDecision.toLowerCase()}
+                          </span>
+                        ) : null}
+                        {pr.mergeStateStatus ? (
+                          <span className="aw-ghpr-state">
+                            {pr.mergeStateStatus.toLowerCase().replace(/_/g, " ")}
+                          </span>
+                        ) : null}
                       </div>
-                      <p className="aw-review-sec-rationale">{sec.rationale}</p>
-                    </button>
-
-                    <div className="aw-review-paths">
-                      {sec.paths.map((item) => {
-                        const secPath = sectorForFilePath(item.path);
-                        return (
-                          <div
-                            key={item.path}
-                            className={`aw-path-card aw-review-path-card${
-                              item.reviewed ? " is-reviewed" : ""
-                            }`}
-                          >
-                            <div className="aw-path-top">
-                              <button
-                                type="button"
-                                className="aw-check-btn"
-                                onClick={() => toggleReviewPathChecked(sec.id, item.path)}
-                              >
-                                {item.reviewed ? (
-                                  <CheckCircle2 size={15} className="is-checked" />
-                                ) : (
-                                  <Circle size={15} />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                className="aw-path-link"
-                                onClick={() => {
-                                  setEnlargedSector(secPath);
-                                  onShowPlanGraph();
-                                }}
-                              >
-                                <PathText path={item.path} maxDirChars={22} />
-                              </button>
-                              <div className="aw-diff-stat">
-                                <span className="is-add">+{item.additions}</span>
-                                <span className="is-del">−{item.deletions}</span>
-                              </div>
+                      <h4 className="aw-ghpr-title">{pr.title}</h4>
+                      <div className="aw-ghpr-branches">
+                        <GitBranch size={11} />
+                        <code>{pr.headBranch}</code>
+                        <span>→</span>
+                        <code>{pr.baseBranch}</code>
+                      </div>
+                      <div className="aw-ghpr-stats">
+                        <span>{pr.author || "unknown"}</span>
+                        <span>
+                          {pr.files.length} file{pr.files.length === 1 ? "" : "s"}
+                        </span>
+                        {pr.files.length > 0 ? (
+                          <>
+                            <span className="is-add">+{adds}</span>
+                            <span className="is-del">−{dels}</span>
+                          </>
+                        ) : null}
+                      </div>
+                      {pr.files.length > 0 ? (
+                        <div className="aw-ghpr-files">
+                          {pr.files.slice(0, 3).map((f) => (
+                            <div key={f.path} className="aw-ghpr-file">
+                              <PathText path={f.path} maxDirChars={22} />
+                              <span className="is-add">+{f.additions}</span>
+                              <span className="is-del">−{f.deletions}</span>
                             </div>
-
-                            <div className="aw-review-note">{item.reviewNote}</div>
-
-                            <div className="aw-path-foot">
-                              <button
-                                type="button"
-                                className="aw-mini-btn"
-                                onClick={() => {
-                                  setEnlargedSector(secPath);
-                                  onShowPlanGraph();
-                                }}
-                              >
-                                <Maximize2 size={10} /> Zoom on Map
-                              </button>
-                              <button
-                                type="button"
-                                className="aw-mini-btn"
-                                onClick={() => toggleReviewPathChecked(sec.id, item.path)}
-                              >
-                                <Check size={11} /> {item.reviewed ? "Done" : "Mark Reviewed"}
-                              </button>
+                          ))}
+                          {pr.files.length > 3 ? (
+                            <div className="aw-ghpr-more">
+                              +{pr.files.length - 3} more file
+                              {pr.files.length - 3 === 1 ? "" : "s"}
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      <div className="aw-ghpr-foot">
+                        {pr.worktreePath ? (
+                          <span className="aw-ghpr-wt" title={pr.worktreePath}>
+                            <FolderGit2 size={10} /> local worktree
+                          </span>
+                        ) : (
+                          <span className="aw-ghpr-nowt">no local worktree</span>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-sm aw-ghpr-open"
+                          onClick={() => {
+                            void openUrl(pr.url).catch(() => {
+                              window.open(pr.url, "_blank", "noopener,noreferrer");
+                            });
+                          }}
+                        >
+                          Open on GitHub <ExternalLink size={10} />
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
       </div>

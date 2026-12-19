@@ -56,6 +56,68 @@ pub struct PredictedPath {
     pub confidence: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestFile {
+    pub path: String,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenPullRequest {
+    pub number: u64,
+    pub title: String,
+    pub head_branch: String,
+    pub base_branch: String,
+    pub author: String,
+    pub url: String,
+    pub is_draft: bool,
+    pub updated_at: String,
+    pub review_decision: Option<String>,
+    pub merge_state_status: Option<String>,
+    /// Matching local linked-worktree path when this PR branch is checked out.
+    pub worktree_path: Option<String>,
+    pub files: Vec<PullRequestFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhPrAuthor {
+    #[serde(default)]
+    login: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhPr {
+    #[serde(default)]
+    number: u64,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    head_ref_name: String,
+    #[serde(default)]
+    base_ref_name: String,
+    #[serde(default)]
+    author: Option<GhPrAuthor>,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    is_draft: bool,
+    #[serde(default)]
+    updated_at: String,
+    #[serde(default)]
+    review_decision: Option<String>,
+    #[serde(default)]
+    merge_state_status: Option<String>,
+    #[serde(default)]
+    files: Vec<PullRequestFile>,
+}
+
 // ---------------------------------------------------------------------------
 // Git process helpers
 // ---------------------------------------------------------------------------
@@ -580,6 +642,89 @@ pub fn commit_and_push_worktree(
     })
 }
 
+fn normalize_optional(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn build_open_prs(prs: Vec<GhPr>, worktrees: &[WorktreeInfo]) -> Vec<OpenPullRequest> {
+    let mut worktree_by_branch: BTreeMap<String, String> = BTreeMap::new();
+    for wt in worktrees {
+        if !wt.is_main {
+            worktree_by_branch
+                .entry(wt.branch.clone())
+                .or_insert_with(|| wt.path.clone());
+        }
+    }
+
+    prs.into_iter()
+        .map(|pr| {
+            let author = match pr.author {
+                Some(author) if !author.login.trim().is_empty() => author.login.trim().to_string(),
+                Some(author) => author.name.unwrap_or_default().trim().to_string(),
+                None => String::new(),
+            };
+            let worktree_path = worktree_by_branch.get(&pr.head_ref_name).cloned();
+            OpenPullRequest {
+                number: pr.number,
+                title: pr.title,
+                head_branch: pr.head_ref_name,
+                base_branch: pr.base_ref_name,
+                author,
+                url: pr.url,
+                is_draft: pr.is_draft,
+                updated_at: pr.updated_at,
+                review_decision: normalize_optional(pr.review_decision),
+                merge_state_status: normalize_optional(pr.merge_state_status),
+                worktree_path,
+                files: pr.files,
+            }
+        })
+        .collect()
+}
+
+/// Lists open GitHub pull requests for the project repository via the local `gh` CLI.
+/// Results are enriched with any matching local `.worktrees/` checkout branch.
+pub fn list_open_pull_requests(project_root: &Path) -> Result<Vec<OpenPullRequest>, String> {
+    let canonical_root = std::fs::canonicalize(project_root)
+        .map_err(|e| format!("Cannot resolve project root: {e}"))?;
+    const FIELDS: &str =
+        "number,title,headRefName,baseRefName,author,url,isDraft,updatedAt,reviewDecision,mergeStateStatus,files";
+    let out = Command::new("gh")
+        .current_dir(&canonical_root)
+        .args([
+            "pr", "list", "--state", "open", "--limit", "30", "--json", FIELDS,
+        ])
+        .stdin(Stdio::null())
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .output()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "GitHub CLI (`gh`) is not installed or not on PATH.".to_string()
+            } else {
+                format!("Failed to invoke gh: {e}")
+            }
+        })?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() {
+            stderr
+        } else if !stdout.is_empty() {
+            stdout
+        } else {
+            format!("gh exited with status {}", out.status)
+        };
+        return Err(format!("gh pr list failed: {detail}"));
+    }
+    let prs: Vec<GhPr> = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("Could not parse gh pr list output: {e}"))?;
+    let worktrees = list_worktrees(&canonical_root).unwrap_or_default();
+    Ok(build_open_prs(prs, &worktrees))
+}
+
 const STOP_WORDS: &[&str] = &[
     "the", "and", "for", "with", "that", "this", "from", "into", "when", "make", "add", "update",
     "fix", "modify", "change", "create", "new", "file", "function", "code", "please", "help",
@@ -842,6 +987,74 @@ mod tests {
         .expect("clean worktree");
         assert!(!clean.committed);
         assert!(!clean.pushed);
+    }
+
+    #[test]
+    fn parses_gh_pr_list_and_matches_worktrees() {
+        let raw = r#"[
+            {
+                "number": 42,
+                "title": "feat: agent worktrees",
+                "headRefName": "agent/worktrees",
+                "baseRefName": "main",
+                "author": {"login": "octocat", "name": "The Octocat"},
+                "url": "https://github.com/acme/app/pull/42",
+                "isDraft": false,
+                "updatedAt": "2026-12-19T08:00:00Z",
+                "reviewDecision": "",
+                "mergeStateStatus": "CLEAN",
+                "files": [{"path": "src/lib.rs", "additions": 12, "deletions": 3}]
+            },
+            {
+                "number": 43,
+                "title": "draft: docs",
+                "headRefName": "docs/readme",
+                "baseRefName": "main",
+                "author": {"login": "", "name": "Docs Bot"},
+                "url": "https://github.com/acme/app/pull/43",
+                "isDraft": true,
+                "updatedAt": "2026-12-19T09:00:00Z",
+                "reviewDecision": "APPROVED",
+                "mergeStateStatus": "BLOCKED",
+                "files": []
+            }
+        ]"#;
+        let prs: Vec<GhPr> = serde_json::from_str(raw).expect("parse gh fixture");
+        let worktrees = vec![
+            WorktreeInfo {
+                path: "/repo".into(),
+                relative_path: ".".into(),
+                branch: "main".into(),
+                head: "abc1234".into(),
+                is_main: true,
+                dirty_files: 0,
+            },
+            WorktreeInfo {
+                path: "/repo/.worktrees/agent-worktrees".into(),
+                relative_path: ".worktrees/agent-worktrees".into(),
+                branch: "agent/worktrees".into(),
+                head: "def5678".into(),
+                is_main: false,
+                dirty_files: 2,
+            },
+        ];
+        let mapped = build_open_prs(prs, &worktrees);
+        assert_eq!(mapped.len(), 2);
+        assert_eq!(mapped[0].number, 42);
+        assert_eq!(mapped[0].author, "octocat");
+        assert_eq!(mapped[0].head_branch, "agent/worktrees");
+        assert_eq!(mapped[0].review_decision, None);
+        assert_eq!(mapped[0].merge_state_status.as_deref(), Some("CLEAN"));
+        assert_eq!(
+            mapped[0].worktree_path.as_deref(),
+            Some("/repo/.worktrees/agent-worktrees")
+        );
+        assert_eq!(mapped[0].files.len(), 1);
+        assert_eq!(mapped[0].files[0].additions, 12);
+        assert_eq!(mapped[1].author, "Docs Bot");
+        assert_eq!(mapped[1].review_decision.as_deref(), Some("APPROVED"));
+        assert!(mapped[1].is_draft);
+        assert_eq!(mapped[1].worktree_path, None);
     }
 
     #[test]

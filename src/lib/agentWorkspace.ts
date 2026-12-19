@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { commitAndPushWorktree, createAgentWorktree } from "./ipc";
+import { commitAndPushWorktree, createAgentWorktree, listOpenPrs } from "./ipc";
 import { INITIAL_AGENTS, INITIAL_PR_REVIEW } from "./agentWorkspaceSeed";
 import type {
   AgentWorkspaceState,
@@ -36,6 +36,9 @@ let state: AgentWorkspaceState = {
   agents: INITIAL_AGENTS,
   prReview: INITIAL_PR_REVIEW,
   filterTreeToWatched: false,
+  openPrs: [],
+  openPrsLoading: false,
+  openPrsError: null,
 };
 
 const listeners = new Set<() => void>();
@@ -57,6 +60,33 @@ export function subscribeAgentWorkspace(listener: () => void): () => void {
 
 export function useAgentWorkspace(): AgentWorkspaceState {
   return useSyncExternalStore(subscribeAgentWorkspace, getAgentWorkspaceSnapshot, getAgentWorkspaceSnapshot);
+}
+
+let openPrsRequestSeq = 0;
+
+/** Loads open GitHub pull requests for the current project via the backend `gh` bridge. */
+export async function refreshOpenPrs(): Promise<void> {
+  const seq = ++openPrsRequestSeq;
+  state = { ...state, openPrsLoading: true, openPrsError: null };
+  emitChange();
+  try {
+    const list = await listOpenPrs();
+    if (seq !== openPrsRequestSeq) return;
+    state = {
+      ...state,
+      openPrs: Array.isArray(list) ? list : [],
+      openPrsLoading: false,
+      openPrsError: null,
+    };
+  } catch (e) {
+    if (seq !== openPrsRequestSeq) return;
+    state = {
+      ...state,
+      openPrsLoading: false,
+      openPrsError: e instanceof Error ? e.message : String(e),
+    };
+  }
+  emitChange();
 }
 
 export function toggleWatchPanel(force?: boolean): void {

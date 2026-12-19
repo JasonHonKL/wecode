@@ -35,6 +35,7 @@ import type {
   NodeInfo,
   NodeKind,
   NodeRef,
+  OpenPullRequest,
   PathResult,
   PredictedPath,
   ProjectInfo,
@@ -913,6 +914,43 @@ export function installMockBackend(): void {
       head: "c730f2b",
       isMain: false,
       dirtyFiles: 4,
+    },
+  ];
+  const mockOpenPrs: OpenPullRequest[] = [
+    {
+      number: 148,
+      title: "feat(agents): incremental graph layer cache & dirty subgraph diff",
+      headBranch: "agent/graph-cache",
+      baseBranch: "main",
+      author: "JasonHonKL",
+      url: "https://github.com/JasonHonKL/wecode/pull/148",
+      isDraft: false,
+      updatedAt: "2026-12-19T08:00:00Z",
+      reviewDecision: null,
+      mergeStateStatus: "CLEAN",
+      worktreePath: "/Users/demo/acme-web/.worktrees/graph-cache",
+      files: [
+        { path: "src/core/graph.ts", additions: 48, deletions: 14 },
+        { path: "src/core/index.ts", additions: 22, deletions: 6 },
+        { path: "tests/graph.test.ts", additions: 31, deletions: 4 },
+      ],
+    },
+    {
+      number: 151,
+      title: "feat(ui): live agent badges on Project Map & conflict warning",
+      headBranch: "agent/ui-overlay",
+      baseBranch: "main",
+      author: "JasonHonKL",
+      url: "https://github.com/JasonHonKL/wecode/pull/151",
+      isDraft: true,
+      updatedAt: "2026-12-19T07:40:00Z",
+      reviewDecision: null,
+      mergeStateStatus: "BLOCKED",
+      worktreePath: "/Users/demo/acme-web/.worktrees/ui-overlay",
+      files: [
+        { path: "src/ui/GraphView.tsx", additions: 41, deletions: 18 },
+        { path: "src/features/pr/review/checklist/pathWatcher.ts", additions: 86, deletions: 0 },
+      ],
     },
   ];
   const MODELS: Record<string, string | null> = { claude: "claude-sonnet-4-5", codex: "gpt-5-codex", opencode: null };
@@ -2105,6 +2143,8 @@ export function installMockBackend(): void {
           threads.delete(id);
           return null;
         }
+        case "list_open_prs":
+          return mockOpenPrs;
         case "list_worktrees":
           return mockWorktrees;
         case "create_agent_worktree": {

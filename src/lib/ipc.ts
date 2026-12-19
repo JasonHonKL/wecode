@@ -24,6 +24,7 @@ import type {
   MapPayload,
   NodeDetail,
   NodeRef,
+  OpenPullRequest,
   PathResult,
   PredictedPath,
   ProjectInfo,
@@ -128,6 +129,9 @@ export const commitAndPushWorktree = (opts: {
 
 export const predictPromptPaths = (prompt: string, limit = 5) =>
   invoke<PredictedPath[]>("predict_prompt_paths", { prompt, limit });
+
+/** Open GitHub pull requests for the current project repository (via the local `gh` CLI). */
+export const listOpenPrs = () => invoke<OpenPullRequest[]>("list_open_prs", {});
 
 export function onIndexProgress(handler: (p: IndexProgress) => void): Promise<UnlistenFn> {
   return listen<IndexProgress>("index:progress", (e) => handler(e.payload));
