@@ -2,13 +2,15 @@ import { memo, useMemo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { AlertTriangle, Sparkles } from "lucide-react";
 import { KindGlyph } from "../KindGlyph";
-import { shortenPath } from "../../lib/format";
+import { kindLabel, shortenPath } from "../../lib/format";
 import { edgeLabel, kindTone } from "../../lib/kindMeta";
 import { computeWatchedPathIndex, useAgentWorkspace } from "../../lib/agentWorkspace";
 import type { NoteFlowNode, SymbolFlowNode } from "../../lib/graphLayout";
+import { useI18n } from "../../i18n";
 
 /** Custom React Flow node for a symbol in the neighborhood graph. */
 export const SymbolGraphNode = memo(function SymbolGraphNode({ data }: NodeProps<SymbolFlowNode>) {
+  const { t } = useI18n();
   const { ref, role, kinds, annotated } = data;
   const tone = kindTone(ref.kind);
   const isFocus = role === "focus";
@@ -22,7 +24,7 @@ export const SymbolGraphNode = memo(function SymbolGraphNode({ data }: NodeProps
   const title = [
     ref.name,
     ref.qualifiedName && ref.qualifiedName !== ref.name ? ref.qualifiedName : null,
-    `${ref.filePath}:${ref.startLine} · ${ref.kind}`,
+    `${ref.filePath}:${ref.startLine} · ${kindLabel(ref.kind)}`,
     badge ? `Watched by: ${badge.agentNames.join(", ")}` : null,
   ]
     .filter(Boolean)
@@ -58,10 +60,10 @@ export const SymbolGraphNode = memo(function SymbolGraphNode({ data }: NodeProps
             </span>
           ) : null}
           {ref.isExported ? (
-            <span className="sg-exported" title="Exported" aria-label="Exported" />
+            <span className="sg-exported" title={t("Exported")} aria-label={t("Exported")} />
           ) : null}
           {annotated ? (
-            <span className="sg-brief-badge" title="Has an AI brief">
+            <span className="sg-brief-badge" title={t("Has an AI brief")}>
               <Sparkles size={11} />
             </span>
           ) : null}
@@ -92,8 +94,12 @@ export const SymbolGraphNode = memo(function SymbolGraphNode({ data }: NodeProps
 
 /** Small "+N more" note node placed under truncated columns. */
 export const GraphNoteNode = memo(function GraphNoteNode({ data }: NodeProps<NoteFlowNode>) {
+  const { t } = useI18n();
   return (
-    <div className="sg-note" title="Open the Symbol view to see every caller / callee">
+    <div
+      className="sg-note"
+      title={t("Open the Symbol view to see every caller / callee")}
+    >
       {data.text}
     </div>
   );

@@ -20,6 +20,7 @@ import {
 } from "../lib/appSettings";
 import { clearCaches } from "../lib/caches";
 import { errMsg } from "../lib/format";
+import { t } from "../i18n";
 import type {
   AgentId,
   AgentInfo,
@@ -222,7 +223,7 @@ export function useProject(): ProjectController {
     if (!path) return { ok: false, canceled: true };
     try {
       const proj = await openProject(path);
-      if (!proj) return { ok: false, error: "The backend returned no project information." };
+      if (!proj) return { ok: false, error: t("The backend returned no project information.") };
       clearCaches();
       dataSeq.current += 1;
       setDataLoading(false);
@@ -267,7 +268,7 @@ export function useProject(): ProjectController {
         current: prev?.total ?? 0,
         total: prev?.total ?? 0,
         currentFile: null,
-        message: "Index complete",
+        message: t("Index complete"),
       }));
     } catch (e) {
       setIndexError(errMsg(e));

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { searchNodes } from "../lib/ipc";
 import { errMsg, formatNumber, kindLabel } from "../lib/format";
+import { tCount, useI18n } from "../i18n";
 import {
   collectAllDirPaths,
   compactTreeNodes,
@@ -63,14 +64,16 @@ interface TreeRowProps {
 }
 
 function PathBadges({ badge }: { badge: PathBadgeInfo | undefined }) {
+  const { t } = useI18n();
   if (!badge || badge.agentColors.length === 0) return null;
+  const names = badge.agentNames.join(", ");
   const title = badge.hasConflict
-    ? `Path overlap across agents: ${badge.agentNames.join(", ")}`
-    : `Touched by: ${badge.agentNames.join(", ")}`;
+    ? t("Path overlap across agents: {names}", { names })
+    : t("Touched by: {names}", { names });
   return (
     <span className="tree-agent-badges" title={title}>
       {badge.hasConflict ? (
-        <AlertTriangle size={11} className="tree-conflict-icon" aria-label="Conflict" />
+        <AlertTriangle size={11} className="tree-conflict-icon" aria-label={t("Conflict")} />
       ) : null}
       {badge.agentColors.slice(0, 3).map((color, idx) => (
         <span
@@ -94,40 +97,35 @@ function TreeRow({
   exactFiles,
   folderRollups,
 }: TreeRowProps) {
+  const { t } = useI18n();
   const isDir = node.isDir;
   const isOpen = isDir && expanded.has(node.path);
-  const selected =
-    isDir &&
-    selectedFolder !== null &&
-    node.segments.some((seg) => normalizeFolderPath(seg.path) === selectedFolder);
-
+  const segSelected = (segPath: string) =>
+    isDir && selectedFolder !== null && selectedFolder === normalizeFolderPath(segPath);
+  const rowSelected = isDir && node.segments.some((seg) => segSelected(seg.path));
+  const chainLabel = node.segments.map((s) => s.name).join("/");
   const badge = isDir ? folderRollups.get(node.path) : exactFiles.get(node.path);
   const isWatchedFocus = Boolean(badge?.isFocused);
 
   return (
     <div className="tree-node">
       <div
-        className={`tree-row${selected ? " is-selected" : ""}${isWatchedFocus ? " is-watched-focus" : ""}${badge?.hasConflict ? " is-conflict" : ""}`}
+        className={`tree-row${rowSelected ? " is-selected" : ""}${isWatchedFocus ? " is-watched-focus" : ""}${badge?.hasConflict ? " is-conflict" : ""}`}
         style={{ paddingLeft: 6 + depth * 12 }}
       >
         {depth > 0 ? (
           <span className="tree-guides" aria-hidden="true">
             {Array.from({ length: depth }).map((_, idx) => (
-              <span
-                key={idx}
-                className="tree-guide-line"
-                style={{ left: 15 + idx * 12 }}
-              />
+              <span key={idx} className="tree-guide-line" style={{ left: 15 + idx * 12 }} />
             ))}
           </span>
         ) : null}
-
         {isDir ? (
           <button
             type="button"
             className="tree-chevron"
             onClick={() => onToggleDir(node.path)}
-            aria-label={isOpen ? `Collapse ${node.name}` : `Expand ${node.name}`}
+            aria-label={isOpen ? t("Collapse {name}", { name: chainLabel }) : t("Expand {name}", { name: chainLabel })}
             aria-expanded={isOpen}
           >
             {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -135,29 +133,40 @@ function TreeRow({
         ) : (
           <span className="tree-chevron tree-chevron--spacer" aria-hidden="true" />
         )}
-
-        {isDir && node.segments.length > 1 ? (
-          <div className="tree-label is-dir tree-label--compact" title={node.path}>
+        {isDir ? (
+          <div className="tree-label tree-label--dir tree-label--chain" title={node.path}>
             {isOpen ? (
-              <FolderOpen size={14} className="tree-icon tree-icon--dir" />
+              <FolderOpen size={14} className="tree-icon tree-icon--dir" aria-hidden="true" />
             ) : (
-              <Folder size={14} className="tree-icon tree-icon--dir" />
+              <Folder size={14} className="tree-icon tree-icon--dir" aria-hidden="true" />
             )}
-            <span className="tree-compact-segments">
-              {node.segments.map((seg, i) => {
-                const segSelected =
-                  selectedFolder !== null && normalizeFolderPath(seg.path) === selectedFolder;
+            <span className="tree-segments">
+              {node.segments.map((seg, idx) => {
+                const last = idx === node.segments.length - 1;
+                const segSel = segSelected(seg.path);
                 return (
-                  <span key={seg.path} className="tree-seg-wrap">
-                    {i > 0 ? <span className="tree-seg-slash">/</span> : null}
+                  <span
+                    key={`${seg.path}|${idx}`}
+                    className="tree-seg-wrap"
+                    style={{
+                      // Earlier segments give way first so the deepest folder stays readable.
+                      flexShrink: last ? 0 : 1 / Math.pow(1000, idx),
+                    }}
+                  >
+                    {idx > 0 ? (
+                      <span className="tree-seg-sep" aria-hidden="true">
+                        /
+                      </span>
+                    ) : null}
                     <button
                       type="button"
-                      className={`tree-seg-btn${segSelected ? " is-seg-selected" : ""}`}
+                      className={`tree-seg${last ? " is-last" : ""}${segSel ? " is-selected" : ""}`}
                       onClick={() => {
                         if (!isOpen) onToggleDir(node.path);
                         onSelectFolder(seg.path);
                       }}
-                      title={`Inspect folder ${seg.path}`}
+                      title={t("Select folder {path} (folder brief)", { path: seg.path })}
+                      aria-pressed={segSel}
                     >
                       {seg.name}
                     </button>
@@ -167,7 +176,10 @@ function TreeRow({
             </span>
             <PathBadges badge={badge} />
             {node.nodeCount > 0 ? (
-              <span className="tree-count" title={`${node.nodeCount} indexed symbols`}>
+              <span
+                className="tree-count"
+                title={tCount(node.nodeCount, "{n} indexed symbol", "{n} indexed symbols")}
+              >
                 {node.nodeCount}
               </span>
             ) : null}
@@ -175,30 +187,18 @@ function TreeRow({
         ) : (
           <button
             type="button"
-            className={`tree-label${isDir ? " is-dir" : " is-file"}`}
-            onClick={() => {
-              if (isDir) {
-                if (!isOpen) onToggleDir(node.path);
-                onSelectFolder(node.path);
-              } else {
-                onOpenFile(node.path);
-              }
-            }}
-            title={node.path === "." ? "Project root" : node.path}
+            className="tree-label is-file"
+            onClick={() => onOpenFile(node.path)}
+            title={node.path}
           >
-            {isDir ? (
-              isOpen ? (
-                <FolderOpen size={14} className="tree-icon tree-icon--dir" />
-              ) : (
-                <Folder size={14} className="tree-icon tree-icon--dir" />
-              )
-            ) : (
-              <FileCode size={13} className="tree-icon tree-icon--file" />
-            )}
+            <FileCode size={13} className="tree-icon tree-icon--file" />
             <span className="tree-name">{node.name}</span>
             <PathBadges badge={badge} />
             {node.nodeCount > 0 ? (
-              <span className="tree-count" title={`${node.nodeCount} indexed symbols`}>
+              <span
+                className="tree-count"
+                title={tCount(node.nodeCount, "{n} indexed symbol", "{n} indexed symbols")}
+              >
                 {node.nodeCount}
               </span>
             ) : null}
@@ -227,6 +227,20 @@ function TreeRow({
   );
 }
 
+/** Collects the expand keys (deepest paths) of every directory row in a compact tree. */
+function collectDirKeys(nodes: CompactTreeNode[], skip?: Set<string>): Set<string> {
+  const out = new Set<string>();
+  const walk = (list: CompactTreeNode[]) => {
+    for (const n of list) {
+      if (!n.isDir) continue;
+      if (!skip || !skip.has(n.path)) out.add(n.path);
+      walk(n.children);
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
 export function Sidebar({
   root,
   stats,
@@ -237,13 +251,14 @@ export function Sidebar({
   onSelectNode,
   onCollapse,
 }: SidebarProps) {
+  const { t } = useI18n();
   const { width, dragging, handleProps } = useResizablePanel({
-    storageKey: "wecode.sidebarWidth.v2",
-    defaultWidth: 232,
-    min: 196,
-    max: 480,
+    storageKey: "wecode.sidebarWidth",
+    defaultWidth: 260,
+    min: 200,
+    max: 520,
     edge: "right",
-    label: "Resize sidebar",
+    label: t("Resize sidebar"),
   });
 
   const agentWs = useAgentWorkspace();
@@ -254,11 +269,43 @@ export function Sidebar({
 
   const [tab, setTab] = useState<"files" | "symbols">("files");
   const [compactFolders, setCompactFolders] = useState(true);
-  const [fileFilter, setFileFilter] = useState("");
 
-  const visibleRawChildren = useMemo(() => {
+  const compactedRoot = useMemo(
+    () => compactTreeNodes(root.children, compactFolders),
+    [root.children, compactFolders],
+  );
+  const [expanded, setExpanded] = useState<Set<string>>(() => {
+    const init = new Set<string>();
+    if (root.children.length > 0 && root.children.length <= 6) {
+      for (const c of compactTreeNodes(root.children, true)) if (c.isDir) init.add(c.path);
+    }
+    return init;
+  });
+  const expandedInitRef = useRef(root.children.length > 0);
+
+  // When the tree arrives asynchronously after mount, apply the same calm default
+  // (expand top-level folders when there are only a few of them) once.
+  useEffect(() => {
+    if (expandedInitRef.current) return;
+    if (compactedRoot.length === 0) return;
+    expandedInitRef.current = true;
+    if (root.children.length <= 6) {
+      setExpanded(new Set(compactedRoot.filter((c) => c.isDir).map((c) => c.path)));
+    }
+  }, [compactedRoot, root.children.length]);
+
+  const [fileFilter, setFileFilter] = useState("");
+  const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(new Set());
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
+  const trimmedFilter = fileFilter.trim();
+  const filtering = trimmedFilter.length > 0;
+  const watchedActive = agentWs.filterTreeToWatched && exactFiles.size > 0;
+  const nestedFiltering = filtering || watchedActive;
+
+  const compactedChildren = useMemo(() => {
+    if (!nestedFiltering) return compactedRoot;
     let list = root.children;
-    if (agentWs.filterTreeToWatched && exactFiles.size > 0) {
+    if (watchedActive) {
       const keepWatched = (nodes: FileTreeNode[]): FileTreeNode[] => {
         const out: FileTreeNode[] = [];
         for (const n of nodes) {
@@ -273,33 +320,26 @@ export function Sidebar({
       };
       list = keepWatched(list);
     }
-    if (fileFilter.trim()) {
-      list = filterTreeNodes(list, fileFilter);
+    if (filtering) {
+      list = filterTreeNodes(list, trimmedFilter);
     }
-    return list;
-  }, [root.children, agentWs.filterTreeToWatched, exactFiles, fileFilter]);
+    return compactTreeNodes(list, compactFolders);
+  }, [
+    nestedFiltering,
+    compactedRoot,
+    root.children,
+    watchedActive,
+    exactFiles,
+    filtering,
+    trimmedFilter,
+    compactFolders,
+  ]);
 
-  const compactedChildren = useMemo(
-    () => compactTreeNodes(visibleRawChildren, compactFolders),
-    [visibleRawChildren, compactFolders],
+  const filterExpanded = useMemo(
+    () => (nestedFiltering ? collectDirKeys(compactedChildren, filterCollapsed) : null),
+    [nestedFiltering, compactedChildren, filterCollapsed],
   );
-
-  const [expanded, setExpanded] = useState<Set<string>>(() => {
-    const init = new Set<string>();
-    const initialCompacted = compactTreeNodes(root.children, true);
-    for (const c of initialCompacted) {
-      if (c.isDir) init.add(c.path);
-    }
-    return init;
-  });
-
-  // Auto-expand matching branches when filtering files or watching active paths
-  const effectiveExpanded = useMemo(() => {
-    if (fileFilter.trim() || agentWs.filterTreeToWatched) {
-      return collectAllDirPaths(compactedChildren);
-    }
-    return expanded;
-  }, [fileFilter, agentWs.filterTreeToWatched, compactedChildren, expanded]);
+  const visibleExpanded = filterExpanded ?? expanded;
 
   const [query, setQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<Set<NodeKind>>(new Set());
@@ -366,6 +406,15 @@ export function Sidebar({
   const selectedFolder = selection?.kind === "folder" ? normalizeFolderPath(selection.path) : null;
 
   const toggleDir = (path: string) => {
+    if (nestedFiltering) {
+      setFilterCollapsed((prev) => {
+        const next = new Set(prev);
+        if (next.has(path)) next.delete(path);
+        else next.add(path);
+        return next;
+      });
+      return;
+    }
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
@@ -375,11 +424,21 @@ export function Sidebar({
   };
 
   const expandAll = () => {
+    setFilterCollapsed(new Set());
     setExpanded(collectAllDirPaths(compactedChildren));
   };
 
   const collapseAll = () => {
     setExpanded(new Set());
+    if (nestedFiltering) {
+      setFilterCollapsed(collectDirKeys(compactedChildren));
+    }
+  };
+
+  const resetFilters = () => {
+    setFileFilter("");
+    setFilterCollapsed(new Set());
+    if (agentWs.filterTreeToWatched) setFilterTreeToWatched(false);
   };
 
   const toggleKind = (kind: NodeKind) => {
@@ -396,9 +455,9 @@ export function Sidebar({
   const busy = searching || (pending && q.length > 0);
 
   return (
-    <aside className="sidebar" aria-label="Explorer" style={{ width, flex: "0 0 auto" }}>
+    <aside className="sidebar" aria-label={t("Explorer")} style={{ width, flex: "0 0 auto" }}>
       <div className="sidebar-head">
-        <div className="sidebar-tabs" role="tablist" aria-label="Sidebar sections">
+        <div className="sidebar-tabs" role="tablist" aria-label={t("Sidebar sections")}>
           <button
             type="button"
             role="tab"
@@ -406,7 +465,7 @@ export function Sidebar({
             className={`sidebar-tab${tab === "files" ? " is-active" : ""}`}
             onClick={() => setTab("files")}
           >
-            Explorer
+            {t("Explorer")}
           </button>
           <button
             type="button"
@@ -415,15 +474,15 @@ export function Sidebar({
             className={`sidebar-tab${tab === "symbols" ? " is-active" : ""}`}
             onClick={() => setTab("symbols")}
           >
-            Symbols
+            {t("Symbols")}
           </button>
         </div>
         <button
           type="button"
           className="icon-btn icon-btn--sm"
           onClick={onCollapse}
-          title="Hide sidebar"
-          aria-label="Hide sidebar"
+          title={t("Hide sidebar")}
+          aria-label={t("Hide sidebar")}
         >
           <PanelLeftClose size={14} />
         </button>
@@ -431,77 +490,96 @@ export function Sidebar({
 
       {tab === "files" ? (
         <>
-          <div className="tree-toolbar">
-            <div className="tree-filter-wrap">
-              <Search size={12} className="tree-filter-icon" aria-hidden="true" />
-              <input
-                className="tree-filter-input"
-                placeholder="Filter nested paths…"
-                value={fileFilter}
-                onChange={(e) => setFileFilter(e.target.value)}
-                spellCheck={false}
-                autoComplete="off"
-                aria-label="Filter files by path"
-              />
-              {fileFilter ? (
-                <button
-                  type="button"
-                  className="tree-filter-clear"
-                  onClick={() => setFileFilter("")}
-                  aria-label="Clear path filter"
-                >
-                  <X size={11} />
-                </button>
-              ) : null}
-            </div>
-            <div className="tree-toolbar-actions">
-              <button
-                type="button"
-                className={`icon-btn icon-btn--xs${agentWs.filterTreeToWatched ? " is-toggled" : ""}`}
-                onClick={() => setFilterTreeToWatched(!agentWs.filterTreeToWatched)}
-                title={
-                  agentWs.filterTreeToWatched
-                    ? "Showing only active agent / PR watched paths (click to show all)"
-                    : "Filter tree to active agent / PR watched paths"
+          <div className="sidebar-filter">
+            <Search size={13} className="sidebar-filter-icon" aria-hidden="true" />
+            <input
+              ref={filterInputRef}
+              className="sidebar-filter-input"
+              placeholder={t("Filter files…")}
+              value={fileFilter}
+              onChange={(e) => {
+                setFileFilter(e.target.value);
+                setFilterCollapsed(new Set());
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && fileFilter) {
+                  e.preventDefault();
+                  setFileFilter("");
+                  setFilterCollapsed(new Set());
                 }
-                aria-pressed={agentWs.filterTreeToWatched}
-              >
-                <Eye size={12} />
-              </button>
+              }}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label={t("Filter files")}
+            />
+            {fileFilter ? (
               <button
                 type="button"
-                className={`icon-btn icon-btn--xs${compactFolders ? " is-toggled" : ""}`}
-                onClick={() => setCompactFolders((c) => !c)}
-                title={
-                  compactFolders
-                    ? "Compact nested single-child folders ON (e.g. pr/review/checklist)"
-                    : "Compact nested folders OFF"
-                }
-                aria-pressed={compactFolders}
+                className="sidebar-filter-clear"
+                onClick={() => {
+                  setFileFilter("");
+                  setFilterCollapsed(new Set());
+                  filterInputRef.current?.focus();
+                }}
+                aria-label={t("Clear file filter")}
+                title={t("Clear filter")}
               >
-                <FolderTree size={12} />
+                <X size={12} />
               </button>
-              <button
-                type="button"
-                className="icon-btn icon-btn--xs"
-                onClick={expandAll}
-                title="Expand all nested folders"
-                aria-label="Expand all folders"
-              >
-                <ChevronsUpDown size={12} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn icon-btn--xs"
-                onClick={collapseAll}
-                title="Collapse all folders"
-                aria-label="Collapse all folders"
-              >
-                <ChevronsDownUp size={12} />
-              </button>
-            </div>
+            ) : null}
           </div>
-
+          <div className="sidebar-tree-tools" role="toolbar" aria-label={t("Tree display controls")}>
+            <button
+              type="button"
+              className={`icon-btn icon-btn--xs${agentWs.filterTreeToWatched ? " is-toggled" : ""}`}
+              onClick={() => setFilterTreeToWatched(!agentWs.filterTreeToWatched)}
+              title={
+                agentWs.filterTreeToWatched
+                  ? t("Show all paths")
+                  : t("Show only watched agent/PR paths")
+              }
+              aria-label={
+                agentWs.filterTreeToWatched
+                  ? t("Show all paths")
+                  : t("Show only watched agent/PR paths")
+              }
+              aria-pressed={agentWs.filterTreeToWatched}
+            >
+              <Eye size={12} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn icon-btn--xs${compactFolders ? " is-toggled" : ""}`}
+              onClick={() => {
+                setCompactFolders((c) => !c);
+                setFilterCollapsed(new Set());
+              }}
+              title={t("Compact single-child folders")}
+              aria-label={t("Compact single-child folders")}
+              aria-pressed={compactFolders}
+            >
+              <FolderTree size={12} />
+            </button>
+            <span className="sidebar-tree-tools-spacer" />
+            <button
+              type="button"
+              className="icon-btn icon-btn--xs"
+              onClick={expandAll}
+              title={t("Expand all folders")}
+              aria-label={t("Expand all folders")}
+            >
+              <ChevronsUpDown size={12} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn icon-btn--xs"
+              onClick={collapseAll}
+              title={t("Collapse all folders")}
+              aria-label={t("Collapse all folders")}
+            >
+              <ChevronsDownUp size={12} />
+            </button>
+          </div>
           <div className="sidebar-scroll">
             <div className={`tree-row tree-row--root${rootSelected ? " is-selected" : ""}`}>
               <span className="tree-chevron" aria-hidden="true">
@@ -511,35 +589,32 @@ export function Sidebar({
                 type="button"
                 className="tree-label is-dir"
                 onClick={() => onSelectFolder(".")}
-                title="Select project root folder (folder brief)"
+                title={t("Select project root folder (folder brief)")}
               >
                 <FolderOpen size={14} className="tree-icon tree-icon--dir" />
                 <span className="tree-name">{root.name}</span>
                 {root.nodeCount > 0 ? <span className="tree-count">{root.nodeCount}</span> : null}
               </button>
             </div>
-            {root.children.length === 0 ? (
-              loading ? (
+            {compactedChildren.length === 0 ? (
+              loading && root.children.length === 0 ? (
                 <div className="sidebar-state">
-                  <LoaderCircle size={13} className="spin" /> Loading file tree…
+                  <LoaderCircle size={13} className="spin" /> {t("Loading file tree…")}
+                </div>
+              ) : watchedActive ? (
+                <div className="sidebar-state">
+                  <span>{t("No paths match current filter.")}</span>{" "}
+                  <button type="button" className="link-btn" onClick={resetFilters}>
+                    {t("Reset")}
+                  </button>
+                </div>
+              ) : filtering ? (
+                <div className="sidebar-state">
+                  {t("No files match “{query}”.", { query: trimmedFilter })}
                 </div>
               ) : (
-                <div className="sidebar-state">No indexed files yet.</div>
+                <div className="sidebar-state">{t("No indexed files yet.")}</div>
               )
-            ) : compactedChildren.length === 0 ? (
-              <div className="sidebar-state">
-                <span>No paths match current filter.</span>
-                <button
-                  type="button"
-                  className="link-btn"
-                  onClick={() => {
-                    setFileFilter("");
-                    setFilterTreeToWatched(false);
-                  }}
-                >
-                  Reset
-                </button>
-              </div>
             ) : (
               <div className="tree-children">
                 {compactedChildren.map((child) => (
@@ -547,7 +622,7 @@ export function Sidebar({
                     key={`${child.path}|${child.name}`}
                     node={child}
                     depth={0}
-                    expanded={effectiveExpanded}
+                    expanded={visibleExpanded}
                     onToggleDir={toggleDir}
                     selectedFolder={selectedFolder}
                     onSelectFolder={onSelectFolder}
@@ -561,11 +636,11 @@ export function Sidebar({
           </div>
           <div className="sidebar-summary">
             <div className="sidebar-summary-title">
-              <span>Symbols by kind</span>
+              <span>{t("Symbols by kind")}</span>
               {stats ? <span className="sidebar-summary-total">{formatNumber(stats.nodes)}</span> : null}
             </div>
             {kindCounts.length === 0 ? (
-              <div className="sidebar-empty-note">No symbols indexed yet.</div>
+              <div className="sidebar-empty-note">{t("No symbols indexed yet.")}</div>
             ) : (
               <div className="kind-chips kind-chips--compact">
                 {kindCounts.map(([kind, count]) => (
@@ -573,7 +648,7 @@ export function Sidebar({
                     key={kind}
                     type="button"
                     className="kind-chip"
-                    title={`Find ${kindLabel(kind)} symbols`}
+                    title={t("Find {kind} symbols", { kind: kindLabel(kind) })}
                     onClick={() => {
                       setTab("symbols");
                       setKindFilter(new Set([kind as NodeKind]));
@@ -595,12 +670,12 @@ export function Sidebar({
             <input
               ref={searchInputRef}
               className="sidebar-search-input"
-              placeholder="Filter symbols…"
+              placeholder={t("Filter symbols…")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               spellCheck={false}
               autoComplete="off"
-              aria-label="Search symbols"
+              aria-label={t("Search symbols")}
             />
             {busy ? (
               <LoaderCircle size={12} className="spin sidebar-search-spin" />
@@ -612,7 +687,7 @@ export function Sidebar({
                   setQuery("");
                   searchInputRef.current?.focus();
                 }}
-                aria-label="Clear search"
+                aria-label={t("Clear search")}
               >
                 <X size={12} />
               </button>
@@ -624,7 +699,7 @@ export function Sidebar({
               className={`kind-chip${kindFilter.size === 0 ? " is-active" : ""}`}
               onClick={() => setKindFilter(new Set())}
             >
-              All
+              {t("All")}
             </button>
             {kindCounts.map(([kind, count]) => (
               <button
@@ -632,7 +707,7 @@ export function Sidebar({
                 type="button"
                 className={`kind-chip${kindFilter.has(kind as NodeKind) ? " is-active" : ""}`}
                 onClick={() => toggleKind(kind as NodeKind)}
-                title={`Filter by ${kindLabel(kind)}`}
+                title={t("Filter by {kind}", { kind: kindLabel(kind) })}
               >
                 {kindLabel(kind)}
                 <span className="kind-chip-count">{formatNumber(count)}</span>
@@ -646,23 +721,24 @@ export function Sidebar({
               </div>
             ) : !q ? (
               <div className="sidebar-hint">
-                <p>Search symbols across the project. Use the kind filters to narrow the list.</p>
+                <p>{t("Search symbols across the project. Use the kind filters to narrow the list.")}</p>
                 <p className="sidebar-hint-dim">
-                  Tip: press{" "}
-                  {typeof navigator !== "undefined" &&
-                  /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
-                    ? "⌘K"
-                    : "Ctrl K"}{" "}
-                  for the full search palette, or open a symbol to read its brief.
+                  {t("Tip: press {shortcut} for the full search palette, or open a symbol to read its brief.", {
+                    shortcut:
+                      typeof navigator !== "undefined" &&
+                      /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
+                        ? "⌘K"
+                        : "Ctrl K",
+                  })}
                 </p>
               </div>
             ) : searched && !searching && results.length === 0 ? (
-              <div className="sidebar-state">No symbols match “{q}”.</div>
+              <div className="sidebar-state">{t("No symbols match “{query}”.", { query: q })}</div>
             ) : searched && !searching && filtered.length === 0 ? (
               <div className="sidebar-state">
-                No symbols of the selected kind match “{q}”.{" "}
+                {t("No symbols of the selected kind match “{query}”.", { query: q })}{" "}
                 <button type="button" className="link-btn" onClick={() => setKindFilter(new Set())}>
-                  Clear filter
+                  {t("Clear filter")}
                 </button>
               </div>
             ) : (
@@ -693,7 +769,9 @@ export function Sidebar({
                   </button>
                 ))}
                 {filtered.length > 60 ? (
-                  <div className="sidebar-state">Showing first 60 of {filtered.length} matches.</div>
+                  <div className="sidebar-state">
+                    {t("Showing first 60 of {total} matches.", { total: filtered.length })}
+                  </div>
                 ) : null}
               </div>
             )}

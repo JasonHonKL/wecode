@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{last_project_file, load_settings, project_db_path, save_settings, worktree, AppState, Project, Settings};
+use crate::{last_project_file, load_settings, project_db_path, save_settings, AppState, Project, Settings};
 
 /// Mirrors `ThreadDetail` in src/types/wire.ts.
 #[derive(Clone, Debug, Serialize)]
@@ -233,9 +233,26 @@ pub fn get_annotation(
     state: State<'_, AppState>,
     target_kind: String,
     target_id: String,
+    language: Option<String>,
 ) -> Result<Option<wecode_explain::AnnotationRecord>, String> {
     let project = current_project(&state)?;
-    wecode_explain::get_annotation(&project.db_path, &project.root, &target_kind, &target_id)
+    wecode_explain::get_annotation_localized(
+        &project.db_path,
+        &project.root,
+        &target_kind,
+        &target_id,
+        language.as_deref(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_brief_coverage(
+    state: State<'_, AppState>,
+    limit: Option<u32>,
+) -> Result<wecode_explain::BriefCoverage, String> {
+    let project = current_project(&state)?;
+    wecode_explain::brief_coverage(&project.db_path, limit.map(|v| v as usize).unwrap_or(200))
         .map_err(|e| e.to_string())
 }
 
@@ -248,6 +265,7 @@ pub async fn explain_target(
     target_id: String,
     agent: String,
     model: Option<String>,
+    language: Option<String>,
     force: Option<bool>,
 ) -> Result<wecode_explain::AnnotationRecord, String> {
     let project = current_project(&state)?;
@@ -256,13 +274,14 @@ pub async fn explain_target(
         let on_event = move |ev: wecode_explain::ExplainEvent| {
             let _ = app_handle.emit("explain:event", &ev);
         };
-        wecode_explain::explain_target_with_model(
+        wecode_explain::explain_target_localized(
             &project.db_path,
             &project.root,
             &target_kind,
             &target_id,
             &agent,
             model.as_deref(),
+            language.as_deref(),
             force.unwrap_or(false),
             &request_id,
             &on_event,
@@ -310,6 +329,8 @@ pub async fn ask_question(
     question: String,
     agent: String,
     model: Option<String>,
+    language: Option<String>,
+    context_node_id: Option<String>,
 ) -> Result<wecode_explain::AskResult, String> {
     let project = current_project(&state)?;
     let app_handle = app.clone();
@@ -317,7 +338,7 @@ pub async fn ask_question(
         let on_event = move |ev: wecode_explain::AskEvent| {
             let _ = app_handle.emit("ask:event", &ev);
         };
-        wecode_explain::ask_question_with_model(
+        wecode_explain::ask_question_localized(
             &project.db_path,
             &project.root,
             thread_id.as_deref(),
@@ -326,6 +347,8 @@ pub async fn ask_question(
             &question,
             &agent,
             model.as_deref(),
+            language.as_deref(),
+            context_node_id.as_deref(),
             &request_id,
             &on_event,
         )
@@ -355,10 +378,16 @@ pub fn set_settings(app: AppHandle, settings: Settings) -> Result<Settings, Stri
     Ok(settings)
 }
 
+// ---------------------------------------------------------------------------
+// Isolated agent worktrees & PR review
+// ---------------------------------------------------------------------------
+
 #[tauri::command]
-pub async fn list_worktrees(state: State<'_, AppState>) -> Result<Vec<worktree::WorktreeInfo>, String> {
+pub async fn list_worktrees(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::worktree::WorktreeInfo>, String> {
     let project = current_project(&state)?;
-    tauri::async_runtime::spawn_blocking(move || worktree::list_worktrees(&project.root))
+    tauri::async_runtime::spawn_blocking(move || crate::worktree::list_worktrees(&project.root))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -369,10 +398,15 @@ pub async fn create_agent_worktree(
     slug: String,
     branch: String,
     base_branch: Option<String>,
-) -> Result<worktree::WorktreeInfo, String> {
+) -> Result<crate::worktree::WorktreeInfo, String> {
     let project = current_project(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
-        worktree::create_agent_worktree(&project.root, &slug, &branch, base_branch.as_deref())
+        crate::worktree::create_agent_worktree(
+            &project.root,
+            &slug,
+            &branch,
+            base_branch.as_deref(),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -382,11 +416,396 @@ pub async fn create_agent_worktree(
 pub async fn get_worktree_diff(
     state: State<'_, AppState>,
     worktree_path: String,
-) -> Result<Vec<worktree::WorktreeChangedFile>, String> {
+) -> Result<Vec<crate::worktree::WorktreeChangedFile>, String> {
     let project = current_project(&state)?;
-    tauri::async_runtime::spawn_blocking(move || worktree::get_worktree_diff(&project.root, &worktree_path))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::get_worktree_diff(&project.root, &worktree_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_review_diff(
+    state: State<'_, AppState>,
+    worktree_path: String,
+    base_branch: Option<String>,
+) -> Result<crate::worktree::ReviewDiffPayload, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::get_review_diff(&project.root, &worktree_path, base_branch.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_review_overview(
+    state: State<'_, AppState>,
+    worktree_path: String,
+    base_branch: Option<String>,
+) -> Result<crate::worktree::ReviewOverviewPayload, String> {
+    let project = current_project(&state)?;
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::review_overview(
+            &project.root,
+            &project.db_path,
+            &data_dir,
+            &worktree_path,
+            base_branch.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn explain_change(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    worktree_path: String,
+    symbol_id: String,
+    agent: String,
+    model: Option<String>,
+    language: Option<String>,
+    force: Option<bool>,
+) -> Result<wecode_explain::AnnotationRecord, String> {
+    let project = current_project(&state)?;
+    let data_dir = state.data_dir.clone();
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let info = match crate::worktree::review_change_info(
+            &project.root,
+            &project.db_path,
+            &data_dir,
+            &worktree_path,
+            &symbol_id,
+        ) {
+            Ok(info) => info,
+            Err(err) => {
+                let _ = app_handle.emit(
+                    "explain:event",
+                    &wecode_explain::ExplainEvent::error(&request_id, &err),
+                );
+                return Err(err);
+            }
+        };
+        let on_event = move |ev: wecode_explain::ExplainEvent| {
+            let _ = app_handle.emit("explain:event", &ev);
+        };
+        wecode_explain::explain_change(
+            &project.db_path,
+            &info.worktree_root,
+            &info.target_id,
+            &info.content_hash,
+            &info.context_text,
+            &agent,
+            model.as_deref(),
+            language.as_deref(),
+            force.unwrap_or(false),
+            &request_id,
+            &on_event,
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_change_annotation(
+    state: State<'_, AppState>,
+    worktree_path: String,
+    symbol_id: String,
+    language: Option<String>,
+) -> Result<Option<wecode_explain::AnnotationRecord>, String> {
+    let project = current_project(&state)?;
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let info = crate::worktree::review_change_info(
+            &project.root,
+            &project.db_path,
+            &data_dir,
+            &worktree_path,
+            &symbol_id,
+        )?;
+        wecode_explain::get_change_annotation(
+            &project.db_path,
+            &info.target_id,
+            &info.content_hash,
+            language.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn explain_pr_overview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    worktree_path: String,
+    base_branch: Option<String>,
+    agent: String,
+    model: Option<String>,
+    language: Option<String>,
+    force: Option<bool>,
+) -> Result<wecode_explain::AnnotationRecord, String> {
+    let project = current_project(&state)?;
+    let data_dir = state.data_dir.clone();
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let info = match crate::worktree::pr_overview_info(
+            &project.root,
+            &data_dir,
+            &worktree_path,
+            base_branch.as_deref(),
+        ) {
+            Ok(info) => info,
+            Err(err) => {
+                let _ = app_handle.emit(
+                    "explain:event",
+                    &wecode_explain::ExplainEvent::error(&request_id, &err),
+                );
+                return Err(err);
+            }
+        };
+        let on_event = move |ev: wecode_explain::ExplainEvent| {
+            let _ = app_handle.emit("explain:event", &ev);
+        };
+        wecode_explain::explain_change_set(
+            &project.db_path,
+            &info.root,
+            &info.target_id,
+            &info.content_hash,
+            &info.context_text,
+            &agent,
+            model.as_deref(),
+            language.as_deref(),
+            force.unwrap_or(false),
+            &request_id,
+            &on_event,
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_pr_overview_annotation(
+    state: State<'_, AppState>,
+    worktree_path: String,
+    base_branch: Option<String>,
+    language: Option<String>,
+) -> Result<Option<wecode_explain::AnnotationRecord>, String> {
+    let project = current_project(&state)?;
+    let data_dir = state.data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let info = crate::worktree::pr_overview_info(
+            &project.root,
+            &data_dir,
+            &worktree_path,
+            base_branch.as_deref(),
+        )?;
+        wecode_explain::get_change_set_annotation(
+            &project.db_path,
+            &info.target_id,
+            &info.content_hash,
+            language.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_review_file(
+    state: State<'_, AppState>,
+    worktree_path: String,
+    file_path: String,
+) -> Result<crate::worktree::ReviewFileSource, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::read_review_file(&project.root, &worktree_path, &file_path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn get_review_rules(state: State<'_, AppState>) -> Result<crate::rules::ReviewRules, String> {
+    let project = current_project(&state)?;
+    Ok(crate::rules::load_rules(&project.db_path))
+}
+
+#[tauri::command]
+pub fn set_review_rules(
+    state: State<'_, AppState>,
+    rules: crate::rules::ReviewRules,
+) -> Result<crate::rules::ReviewRules, String> {
+    let project = current_project(&state)?;
+    crate::rules::save_rules(&project.db_path, &rules)
+}
+
+#[tauri::command]
+pub async fn run_review_checks(
+    state: State<'_, AppState>,
+    worktree_path: String,
+    base_branch: Option<String>,
+) -> Result<crate::rules::ReviewValidation, String> {
+    let project = current_project(&state)?;
+    let rules = crate::rules::load_rules(&project.db_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::run_deterministic_checks(
+            &project.root,
+            &worktree_path,
+            base_branch.as_deref(),
+            &rules,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn validate_review(
+    state: State<'_, AppState>,
+    request_id: String,
+    worktree_path: String,
+    base_branch: Option<String>,
+    agent: String,
+    model: Option<String>,
+    language: Option<String>,
+) -> Result<crate::rules::ReviewValidation, String> {
+    let project = current_project(&state)?;
+    let rules = crate::rules::load_rules(&project.db_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::validate_review(
+            &project.root,
+            &worktree_path,
+            base_branch.as_deref(),
+            &rules,
+            &agent,
+            model.as_deref(),
+            language.as_deref(),
+            &request_id,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn manager_chat(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    message: String,
+    history: Vec<crate::agents::ManagerTurn>,
+    agent: String,
+    model: Option<String>,
+    language: Option<String>,
+) -> Result<crate::agents::ManagerChatReply, String> {
+    let project = current_project(&state)?;
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit = std::sync::Arc::new(move |ev: crate::agents::ManagerEvent| {
+            let _ = app_handle.emit("manager:event", &ev);
+        });
+        crate::agents::manager_chat_core(
+            &project.root,
+            &project.db_path,
+            &request_id,
+            &message,
+            &history,
+            &agent,
+            model.as_deref(),
+            language.as_deref(),
+            emit,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn cancel_manager_chat(request_id: String) {
+    wecode_explain::cancel_request(&request_id);
+}
+
+#[tauri::command]
+pub fn list_agent_runs(state: State<'_, AppState>) -> Result<Vec<crate::agents::AgentRun>, String> {
+    let project = current_project(&state)?;
+    Ok(crate::agents::list_agent_runs_core(&project.db_path))
+}
+
+#[tauri::command]
+pub async fn start_agent_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+    prompt: String,
+    slug: Option<String>,
+    branch: Option<String>,
+    worktree_path: Option<String>,
+    agent: String,
+    model: Option<String>,
+    base_branch: Option<String>,
+) -> Result<crate::agents::AgentRun, String> {
+    let project = current_project(&state)?;
+    let data_dir = state.data_dir.clone();
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit = std::sync::Arc::new(move |ev: crate::agents::AgentEvent| {
+            let _ = app_handle.emit("agent:event", &ev);
+        });
+        crate::agents::start_agent_run_core(
+            &project.root,
+            &project.db_path,
+            &data_dir,
+            &title,
+            &prompt,
+            slug.as_deref(),
+            branch.as_deref(),
+            worktree_path.as_deref(),
+            &agent,
+            model.as_deref(),
+            base_branch.as_deref(),
+            emit,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn stop_agent_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    run_id: String,
+) -> Result<(), String> {
+    let project = current_project(&state)?;
+    let app_handle = app.clone();
+    let emit = std::sync::Arc::new(move |ev: crate::agents::AgentEvent| {
+        let _ = app_handle.emit("agent:event", &ev);
+    });
+    crate::agents::stop_agent_run_core(&project.db_path, &run_id, emit)
+}
+
+#[tauri::command]
+pub fn get_agent_run_log(
+    state: State<'_, AppState>,
+    run_id: String,
+    max_chars: Option<u32>,
+) -> Result<String, String> {
+    let data_dir = state.data_dir.clone();
+    crate::agents::get_agent_run_log_core(&data_dir, &run_id, max_chars)
 }
 
 #[tauri::command]
@@ -398,10 +817,10 @@ pub async fn commit_and_push_worktree(
     create_pr: bool,
     pr_title: Option<String>,
     pr_body: Option<String>,
-) -> Result<worktree::WorktreeSyncResult, String> {
+) -> Result<crate::worktree::WorktreeSyncResult, String> {
     let project = current_project(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
-        worktree::commit_and_push_worktree(
+        crate::worktree::commit_and_push_worktree(
             &project.root,
             &worktree_path,
             &message,
@@ -418,9 +837,9 @@ pub async fn commit_and_push_worktree(
 #[tauri::command]
 pub async fn list_open_prs(
     state: State<'_, AppState>,
-) -> Result<Vec<worktree::OpenPullRequest>, String> {
+) -> Result<Vec<crate::worktree::OpenPullRequest>, String> {
     let project = current_project(&state)?;
-    tauri::async_runtime::spawn_blocking(move || worktree::list_open_pull_requests(&project.root))
+    tauri::async_runtime::spawn_blocking(move || crate::worktree::list_open_pull_requests(&project.root))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -430,7 +849,7 @@ pub fn predict_prompt_paths(
     state: State<'_, AppState>,
     prompt: String,
     limit: Option<usize>,
-) -> Result<Vec<worktree::PredictedPath>, String> {
+) -> Result<Vec<crate::worktree::PredictedPath>, String> {
     let project = current_project(&state)?;
-    worktree::predict_prompt_paths(&project.db_path, &prompt, limit.unwrap_or(5))
+    crate::worktree::predict_prompt_paths(&project.db_path, &prompt, limit.unwrap_or(5))
 }

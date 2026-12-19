@@ -5,15 +5,19 @@
 
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
+import { matchesAnyGlob } from "../lib/rules";
 import type {
+  AgentEvent,
   AgentId,
   AgentInfo,
+  AgentRun,
   AnnotationRecord,
   AskEvent,
   AskResult,
   Brief,
   CallFlowPayload,
   Citation,
+  DiffLine,
   EdgeInfo,
   EdgeKind,
   EntryHub,
@@ -28,6 +32,9 @@ import type {
   ImpactResult,
   IndexProgress,
   IndexSummary,
+  ManagerChatReply,
+  ManagerEvent,
+  ManagerTask,
   MapPayload,
   ModuleLink,
   ModuleNode,
@@ -39,9 +46,19 @@ import type {
   PathResult,
   PredictedPath,
   ProjectInfo,
+  ReviewDiffPayload,
+  ReviewFileSource,
+  ReviewOverviewPayload,
+  ReviewRule,
+  ReviewRules,
+  ReviewValidation,
+  RuleHit,
+  RuleResult,
   SearchHit,
   Settings,
   SourceCode,
+  SymbolChange,
+  SymbolChangeKind,
   TargetKind,
   ThreadDetail,
   ThreadInfo,
@@ -608,6 +625,27 @@ const FILES: FileSpec[] = [
     ],
   },
   {
+    // Nested single-child folder chain (features → checkout → billing) exercises the
+    // sidebar's compact directory rows.
+    path: "src/features/checkout/billing/invoice.ts",
+    language: "ts",
+    imports: [],
+    lines: [
+      "export interface InvoiceLine {",
+      "  label: string;",
+      "  amount: number;",
+      "}",
+      "",
+      "export function formatInvoice(lines: InvoiceLine[]): string {",
+      '  return lines.map((line) => `${line.label}: ${line.amount}`).join(", ");',
+      "}",
+    ],
+    symbols: [
+      { name: "InvoiceLine", kind: "interface", match: "export interface InvoiceLine", span: 4, exported: true, signature: "export interface InvoiceLine" },
+      { name: "formatInvoice", kind: "function", match: "export function formatInvoice", span: 3, exported: true, signature: "export function formatInvoice(lines: InvoiceLine[]): string" },
+    ],
+  },
+  {
     path: "tests/graph.test.ts",
     language: "ts",
     imports: ["src/core/graph.ts", "src/core/agents/runner.ts"],
@@ -878,44 +916,24 @@ export function installMockBackend(): void {
   let project: ProjectInfo | null = null;
   let indexedAt: number | null = null;
   let revision = 0;
-  let settings: Settings = { defaultAgent: "claude" };
+  // Persist settings across reloads like the real backend does (dev convenience, e.g. UI language).
+  const MOCK_SETTINGS_KEY = "wecode.mock.settings";
+  const loadMockSettings = (): Settings => {
+    try {
+      const raw = window.localStorage.getItem(MOCK_SETTINGS_KEY);
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed as Settings;
+      }
+    } catch {
+      // ignore malformed / unavailable storage
+    }
+    return { defaultAgent: "claude" };
+  };
+  let settings: Settings = loadMockSettings();
   const annotations = new Map<string, AnnotationRecord>();
   const threads = new Map<string, { info: ThreadInfo; messages: ThreadMessage[] }>();
   const cancelled = new Set<string>();
-  const mockWorktrees: WorktreeInfo[] = [
-    {
-      path: "/Users/demo/acme-web",
-      relativePath: ".",
-      branch: "main",
-      head: "f671df9",
-      isMain: true,
-      dirtyFiles: 0,
-    },
-    {
-      path: "/Users/demo/acme-web/.worktrees/graph-cache",
-      relativePath: ".worktrees/graph-cache",
-      branch: "agent/graph-cache",
-      head: "8a12c3d",
-      isMain: false,
-      dirtyFiles: 4,
-    },
-    {
-      path: "/Users/demo/acme-web/.worktrees/cli-stream",
-      relativePath: ".worktrees/cli-stream",
-      branch: "agent/cli-stream",
-      head: "9b44e1a",
-      isMain: false,
-      dirtyFiles: 3,
-    },
-    {
-      path: "/Users/demo/acme-web/.worktrees/ui-overlay",
-      relativePath: ".worktrees/ui-overlay",
-      branch: "agent/ui-overlay",
-      head: "c730f2b",
-      isMain: false,
-      dirtyFiles: 4,
-    },
-  ];
   const mockOpenPrs: OpenPullRequest[] = [
     {
       number: 148,
@@ -972,6 +990,12 @@ export function installMockBackend(): void {
   };
   const emitAsk = (e: AskEvent) => {
     void emit("ask:event", e);
+  };
+  const emitAgent = (e: AgentEvent) => {
+    void emit("agent:event", e);
+  };
+  const emitManager = (e: ManagerEvent) => {
+    void emit("manager:event", e);
   };
 
   const contentHashFor = (targetKind: TargetKind, targetId: string, rev = revision): string => {
@@ -2011,6 +2035,1689 @@ export function installMockBackend(): void {
     return { thread: thread.info, reply };
   };
 
+  /* --------------------------- worktrees & review -------------------------- */
+
+  interface MockWorktreeSpec {
+    relativePath: string;
+    branch: string;
+    head: string;
+    dirtyFiles: number;
+    base: string;
+    /** Branch changes vs base; null simulates a worktree with no detectable base branch. */
+    files: WorktreeChangedFile[] | null;
+  }
+
+  // Agent runs (Manager-spawned or manual) + their worktrees/logs. Persisted to
+  // localStorage so old records survive a dev reload like the real backend store.
+  const AGENT_RUNS_KEY = "wecode.mock.agentRuns";
+  const loadStoredAgentRuns = (): { runs: AgentRun[]; logs: Record<string, string> } => {
+    try {
+      const raw = window.localStorage.getItem(AGENT_RUNS_KEY);
+      if (!raw) return { runs: [], logs: {} };
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object") return { runs: [], logs: {} };
+      const obj = parsed as { runs?: unknown; logs?: unknown };
+      const runs = Array.isArray(obj.runs)
+        ? obj.runs.filter(
+            (r): r is AgentRun =>
+              Boolean(r && typeof r === "object" && typeof (r as AgentRun).id === "string"),
+          )
+        : [];
+      const logs =
+        obj.logs && typeof obj.logs === "object"
+          ? (obj.logs as Record<string, string>)
+          : {};
+      return { runs, logs };
+    } catch {
+      return { runs: [], logs: {} };
+    }
+  };
+  const storedAgentState = loadStoredAgentRuns();
+  const agentRuns: AgentRun[] = storedAgentState.runs.map((run) => {
+    if (run.status !== "running" && run.status !== "queued") return run;
+    return {
+      ...run,
+      status: "cancelled",
+      finishedAt: run.finishedAt ?? Date.now(),
+      error: run.error ?? "Stopped when the window reloaded",
+    };
+  });
+  const agentRunLogs = new Map<string, string>();
+  for (const [id, text] of Object.entries(storedAgentState.logs)) {
+    if (typeof text === "string") agentRunLogs.set(id, text);
+  }
+  for (const run of agentRuns) if (!agentRunLogs.has(run.id)) agentRunLogs.set(run.id, "");
+  const stoppedRunIds = new Set<string>();
+  const persistAgentRuns = (): void => {
+    try {
+      const logs: Record<string, string> = {};
+      for (const [id, text] of agentRunLogs) logs[id] = text;
+      window.localStorage.setItem(AGENT_RUNS_KEY, JSON.stringify({ runs: agentRuns, logs }));
+    } catch {
+      // localStorage can be unavailable — keep the in-memory store.
+    }
+  };
+  if (storedAgentState.runs.length > 0) persistAgentRuns();
+
+  const MOCK_WORKTREES: MockWorktreeSpec[] = [
+    {
+      relativePath: ".worktrees/agent-pr-paths",
+      branch: "feat/agent-pr-paths",
+      head: "8f6833b",
+      dirtyFiles: 0,
+      base: "main",
+      files: [
+        { path: "README.md", status: "deleted", additions: 0, deletions: 12 },
+        { path: "src/core/graph.ts", status: "modified", additions: 18, deletions: 6 },
+        { path: "src/lib/search.ts", status: "modified", additions: 9, deletions: 3 },
+        { path: "src/ui/Inspector.tsx", status: "added", additions: 24, deletions: 0 },
+      ],
+    },
+    {
+      relativePath: ".worktrees/fix-flow-camera",
+      branch: "fix/flow-camera",
+      head: "c41d2a9",
+      dirtyFiles: 2,
+      base: "main",
+      files: [
+        { path: "src/app.tsx", status: "modified", additions: 6, deletions: 2 },
+        { path: "src/core/agents/runner.ts", status: "modified", additions: 3, deletions: 1 },
+        // Not part of the mock graph — exercises the "not in the current index" note.
+        { path: "src/ui/Camera.tsx", status: "added", additions: 31, deletions: 0 },
+      ],
+    },
+    {
+      relativePath: ".worktrees/graph-export",
+      branch: "experiment/graph-export",
+      head: "2b9e1d0",
+      dirtyFiles: 1,
+      base: "main",
+      files: null,
+    },
+    {
+      relativePath: ".worktrees/graph-cache",
+      branch: "agent/graph-cache",
+      head: "8a12c3d",
+      dirtyFiles: 4,
+      base: "main",
+      files: [
+        { path: "src/core/graph.ts", status: "modified", additions: 48, deletions: 14 },
+        { path: "src/core/index.ts", status: "modified", additions: 22, deletions: 6 },
+        { path: "tests/graph.test.ts", status: "modified", additions: 31, deletions: 4 },
+      ],
+    },
+    {
+      relativePath: ".worktrees/cli-stream",
+      branch: "agent/cli-stream",
+      head: "9b44e1a",
+      dirtyFiles: 3,
+      base: "main",
+      files: [
+        { path: "src/core/agents/runner.ts", status: "modified", additions: 35, deletions: 8 },
+        { path: "src/core/agents/adapters.ts", status: "modified", additions: 18, deletions: 5 },
+        { path: "src/lib/ipc.ts", status: "modified", additions: 12, deletions: 2 },
+      ],
+    },
+    {
+      relativePath: ".worktrees/ui-overlay",
+      branch: "agent/ui-overlay",
+      head: "c730f2b",
+      dirtyFiles: 4,
+      base: "main",
+      files: [
+        { path: "src/ui/GraphView.tsx", status: "modified", additions: 28, deletions: 6 },
+        { path: "src/ui/Inspector.tsx", status: "modified", additions: 15, deletions: 4 },
+        { path: "src/features/checkout/billing/invoice.ts", status: "modified", additions: 10, deletions: 2 },
+      ],
+    },
+  ];
+
+  const createdWorktrees: WorktreeInfo[] = [];
+  const DEFAULT_PROJECT_ROOT = "/Users/demo/acme-web";
+
+  const worktreeInfoList = (): WorktreeInfo[] => {
+    const root = (requireProject().root || DEFAULT_PROJECT_ROOT).replace(/\/+$/, "") || DEFAULT_PROJECT_ROOT;
+    const main: WorktreeInfo = {
+      path: root,
+      relativePath: ".",
+      branch: "main",
+      head: "4b2f1c8",
+      isMain: true,
+      dirtyFiles: 0,
+    };
+    const linked: WorktreeInfo[] = MOCK_WORKTREES.map((spec) => ({
+      path: `${root}/${spec.relativePath}`,
+      relativePath: spec.relativePath,
+      branch: spec.branch,
+      head: spec.head,
+      isMain: false,
+      dirtyFiles: spec.dirtyFiles,
+    }));
+    const extra: WorktreeInfo[] = createdWorktrees.map((w) => ({ ...w }));
+    for (const run of agentRuns) {
+      if (!run.worktreePath) continue;
+      if (extra.some((w) => w.path === run.worktreePath)) continue;
+      if (linked.some((w) => w.path === run.worktreePath)) continue;
+      const relativePath = run.worktreePath.startsWith(`${root}/`)
+        ? run.worktreePath.slice(root.length + 1)
+        : `.worktrees/${run.slug}`;
+      extra.push({
+        path: run.worktreePath,
+        relativePath,
+        branch: run.branch,
+        head: hashId(`${run.id}:${run.worktreePath}`).slice(0, 7),
+        isMain: false,
+        dirtyFiles: run.status === "succeeded" || run.status === "failed" ? 2 : 0,
+      });
+    }
+    return [main, ...linked, ...extra];
+  };
+
+  /** Accepts either an absolute worktree path or its project-relative ".worktrees/<slug>" form. */
+  const findWorktree = (worktreePath: string): WorktreeInfo | undefined => {
+    const infos = worktreeInfoList();
+    return infos.find((w) => w.path === worktreePath) ?? infos.find((w) => w.relativePath === worktreePath);
+  };
+
+  const agentRunSpecFor = (info: WorktreeInfo): MockWorktreeSpec | undefined => {
+    const run = agentRuns.find((r) => r.worktreePath === info.path);
+    if (!run) return undefined;
+    const hay = `${run.title} ${run.prompt}`.toLowerCase();
+    const files: WorktreeChangedFile[] = [
+      { path: "src/lib/search.ts", status: "modified", additions: 18, deletions: 4 },
+    ];
+    if (/doc|flow|readme|guide/.test(hay)) {
+      files.push({ path: "docs/flow.md", status: "added", additions: 36, deletions: 0 });
+    } else if (/test/.test(hay)) {
+      files.push({ path: "src/lib/search.test.ts", status: "added", additions: 42, deletions: 0 });
+    } else {
+      files.push({ path: "src/ui/Inspector.tsx", status: "modified", additions: 12, deletions: 3 });
+    }
+    return {
+      relativePath: info.relativePath,
+      branch: info.branch,
+      head: info.head,
+      dirtyFiles: files.length,
+      base: "main",
+      files,
+    };
+  };
+
+  const worktreeSpecFor = (info: WorktreeInfo): MockWorktreeSpec | undefined =>
+    MOCK_WORKTREES.find((spec) => spec.relativePath === info.relativePath) ??
+    agentRunSpecFor(info);
+
+  const predictPaths = (prompt: string, limit: number): PredictedPath[] => {
+    const q = prompt.toLowerCase();
+    const all: PredictedPath[] = [
+      {
+        path: "src/core/graph.ts",
+        reason: q.includes("review")
+          ? "Review flow reads the graph index when listing symbols for changed files."
+          : "Graph building and symbol lookup live here.",
+        symbols: ["GraphIndex", "computeLayers"],
+        confidence: "high",
+      },
+      {
+        path: "src/app.tsx",
+        reason: "Wires views, selection state and file/symbol navigation.",
+        symbols: ["mountApp", "selectNode"],
+        confidence: "medium",
+      },
+      {
+        path: "src/lib/search.ts",
+        reason: "Symbol search fuels the palette and sidebar filters.",
+        symbols: ["searchSymbols", "rankHits"],
+        confidence: "medium",
+      },
+    ];
+    const cap = Math.max(1, Math.min(20, Math.round(limit) || 5));
+    return all.slice(0, cap);
+  };
+
+  /* ------------------------- symbol-level review data ---------------------- */
+
+  const normalizeWorktreePath = (value: string): string =>
+    value.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+
+  const mustRef = (key: string): NodeRef => {
+    const id = graph.idByKey.get(key);
+    const node = id ? graph.nodes.get(id) : undefined;
+    if (!node) throw new Error(`Mock fixture node missing: ${key}`);
+    return toRef(node);
+  };
+
+  const edgeBetween = (fromKey: string, toKey: string, kind: EdgeKind): EdgeInfo | null => {
+    const source = graph.idByKey.get(fromKey);
+    const target = graph.idByKey.get(toKey);
+    if (!source || !target) return null;
+    return (
+      graph.edges.find(
+        (e) => e.source === source && e.target === target && e.kind === kind,
+      ) ?? null
+    );
+  };
+
+  const collectEdges = (
+    pairs: Array<[string, string, EdgeKind]>,
+  ): EdgeInfo[] =>
+    pairs
+      .map(([from, to, kind]) => edgeBetween(from, to, kind))
+      .filter((e): e is EdgeInfo => Boolean(e));
+
+  const dCtx = (oldLine: number, newLine: number, text: string): DiffLine => ({
+    kind: "ctx",
+    text,
+    oldLine,
+    newLine,
+  });
+  const dAdd = (newLine: number, text: string): DiffLine => ({
+    kind: "add",
+    text,
+    newLine,
+    oldLine: null,
+  });
+  const dDel = (oldLine: number, text: string): DiffLine => ({
+    kind: "del",
+    text,
+    oldLine,
+    newLine: null,
+  });
+  const makeChange = (
+    node: NodeRef,
+    change: SymbolChangeKind,
+    diff: DiffLine[],
+  ): SymbolChange => ({
+    node,
+    change,
+    additions: diff.filter((l) => l.kind === "add").length,
+    deletions: diff.filter((l) => l.kind === "del").length,
+    diff,
+  });
+
+  const buildAgentPrOverview = (): ReviewOverviewPayload => {
+    const graphBuild = mustRef("GraphIndex.build");
+    const rankHits = mustRef("rankHits");
+    const searchSymbols = mustRef("searchSymbols");
+    const mountApp = mustRef("mountApp");
+    const indexRun = mustRef("indexProject.run");
+    const chooseCitation = mustRef("chooseCitation");
+
+    const addedInspector: NodeRef = {
+      id: hashId("worktree:feat/agent-pr-paths:src/ui/Inspector.tsx:renderDiffPreview"),
+      kind: "function",
+      name: "renderDiffPreview",
+      qualifiedName: "renderDiffPreview",
+      filePath: "src/ui/Inspector.tsx",
+      startLine: 32,
+      endLine: 39,
+      signature: "export function renderDiffPreview(lines: DiffLine[]): string",
+      isExported: true,
+    };
+    const deletedLegacy: NodeRef = {
+      id: hashId("base:feat/agent-pr-paths:src/core/graph.ts:legacyLayerSort"),
+      kind: "function",
+      name: "legacyLayerSort",
+      qualifiedName: "legacyLayerSort",
+      filePath: "src/core/graph.ts",
+      startLine: 45,
+      endLine: 50,
+      signature: "function legacyLayerSort(ids: string[]): string[]",
+      isExported: false,
+    };
+
+    const symbols: SymbolChange[] = [
+      makeChange(graphBuild, "modified", [
+        dCtx(9, 9, "  async build(): Promise<void> {"),
+        dDel(10, '    const hits = await searchSymbols("");'),
+        dAdd(10, '    const hits = await searchSymbols("", { includeTests: true });'),
+        dAdd(11, "    this.lastBuildAt = Date.now();"),
+        dCtx(11, 12, "    for (const hit of hits) this.nodes.set(hit.id, hit);"),
+        dAdd(13, "    this.edges = hits.flatMap((hit) => hit.edges ?? []);"),
+        dCtx(12, 14, "  }"),
+      ]),
+      makeChange(deletedLegacy, "deleted", [
+        dDel(45, "function legacyLayerSort(ids: string[]): string[] {"),
+        dDel(46, "  return [...ids].sort((a, b) => {"),
+        dDel(47, '    const depth = (id: string) => id.split(".").length;'),
+        dDel(48, "    return depth(a) - depth(b) || a.localeCompare(b);"),
+        dDel(49, "  });"),
+        dDel(50, "}"),
+      ]),
+      makeChange(rankHits, "modified", [
+        dCtx(14, 14, "export function rankHits(hits: SearchResult[], limit: number): SearchResult[] {"),
+        dDel(15, "  return [...hits].sort((a, b) => b.score - a.score).slice(0, limit);"),
+        dAdd(15, "  if (limit <= 0) return [];"),
+        dAdd(16, "  return [...hits].sort((a, b) => b.score - a.score).slice(0, limit);"),
+        dCtx(16, 17, "}"),
+      ]),
+      makeChange(addedInspector, "added", [
+        dAdd(32, "export function renderDiffPreview(lines: DiffLine[]): string {"),
+        dAdd(33, "  const out: string[] = [];"),
+        dAdd(34, "  for (const line of lines) {"),
+        dAdd(35, '    const mark = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";'),
+        dAdd(36, "    out.push(`${mark} ${line.text}`);"),
+        dAdd(37, "  }"),
+        dAdd(38, '  return out.join("\\n");'),
+        dAdd(39, "}"),
+      ]),
+    ];
+
+    const files = [...(MOCK_WORKTREES[0].files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
+    const edges = collectEdges([
+      ["mountApp", "GraphIndex.build", "calls"],
+      ["indexProject.run", "GraphIndex.build", "calls"],
+      ["GraphIndex.build", "searchSymbols", "calls"],
+      ["chooseCitation", "rankHits", "calls"],
+    ]);
+
+    return {
+      base: MOCK_WORKTREES[0].base,
+      files,
+      symbols,
+      neighbors: [mountApp, indexRun, searchSymbols, chooseCitation],
+      edges,
+    };
+  };
+
+  const buildFixFlowOverview = (): ReviewOverviewPayload => {
+    const mountApp = mustRef("mountApp");
+    const spawnCli = mustRef("AgentRunner.spawnCli");
+    const bootstrap = mustRef("bootstrap");
+    const createStore = mustRef("createStore");
+    const graphIndex = mustRef("GraphIndex");
+    const graphView = mustRef("GraphView");
+    const renderInspector = mustRef("renderInspector");
+    const runExplain = mustRef("AgentRunner.runExplain");
+    const runAsk = mustRef("AgentRunner.runAsk");
+    const claudeAdapter = mustRef("claudeAdapter");
+    const codexAdapter = mustRef("codexAdapter");
+
+    const symbols: SymbolChange[] = [
+      makeChange(mountApp, "modified", [
+        dCtx(17, 17, "export async function mountApp(root: HTMLElement, settings: AppState): Promise<void> {"),
+        dCtx(18, 18, "  const store = createStore(settings);"),
+        dAdd(19, "  const view = readInitialView();"),
+        dCtx(19, 20, "  const graph = new GraphIndex(store);"),
+        dCtx(20, 21, "  await graph.build();"),
+        dDel(21, "  GraphView(root, graph);"),
+        dAdd(22, "  GraphView(root, graph, view);"),
+        dCtx(22, 23, "  renderInspector(root, graph);"),
+        dCtx(23, 24, "}"),
+      ]),
+      makeChange(spawnCli, "modified", [
+        dCtx(17, 17, "  private async spawnCli(mode: string, id: string, count: number): Promise<string> {"),
+        dDel(18, "    const adapter = claudeAdapter(id);"),
+        dAdd(18, "    const adapter = claudeAdapter(id, { mode });"),
+        dCtx(19, 19, "    const fallback = codexAdapter(id);"),
+        dDel(20, "    return `${mode}:${id}:${count}:${adapter ?? fallback}`;"),
+        dAdd(20, "    const output = adapter || fallback;"),
+        dAdd(21, "    return `${mode}:${id}:${count}:${output.trim()}`;"),
+        dCtx(21, 22, "  }"),
+      ]),
+    ];
+
+    const files = [...(MOCK_WORKTREES[1].files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
+    const edges = collectEdges([
+      ["bootstrap", "mountApp", "calls"],
+      ["mountApp", "createStore", "calls"],
+      ["mountApp", "GraphIndex", "instantiates"],
+      ["mountApp", "GraphView", "calls"],
+      ["mountApp", "renderInspector", "calls"],
+      ["AgentRunner.runExplain", "AgentRunner.spawnCli", "calls"],
+      ["AgentRunner.runAsk", "AgentRunner.spawnCli", "calls"],
+      ["AgentRunner.spawnCli", "claudeAdapter", "calls"],
+      ["AgentRunner.spawnCli", "codexAdapter", "calls"],
+    ]);
+
+    return {
+      base: MOCK_WORKTREES[1].base,
+      files,
+      symbols,
+      neighbors: [
+        bootstrap,
+        createStore,
+        graphIndex,
+        graphView,
+        renderInspector,
+        runExplain,
+        runAsk,
+        claudeAdapter,
+        codexAdapter,
+      ],
+      edges,
+    };
+  };
+
+  const AGENT_PR_OVERVIEW = buildAgentPrOverview();
+  const FIX_FLOW_OVERVIEW = buildFixFlowOverview();
+
+  const overviewFor = (info: WorktreeInfo, baseOverride?: unknown): ReviewOverviewPayload => {
+    if (info.isMain) {
+      throw new Error("Cannot compare the main worktree — pick a linked worktree under .worktrees/<name>.");
+    }
+    const spec = worktreeSpecFor(info);
+    const baseArg = typeof baseOverride === "string" ? baseOverride.trim() : "";
+    if (!spec) {
+      return { base: baseArg || "main", files: [], symbols: [], neighbors: [], edges: [] };
+    }
+    if (spec.files === null) {
+      throw new Error("No base branch found (looked for main and master). Create a main or master branch, then refresh.");
+    }
+    const files = [...spec.files].sort((a, b) => a.path.localeCompare(b.path));
+    const template =
+      spec.relativePath === ".worktrees/agent-pr-paths"
+        ? AGENT_PR_OVERVIEW
+        : spec.relativePath === ".worktrees/fix-flow-camera"
+          ? FIX_FLOW_OVERVIEW
+          : null;
+    if (!template) {
+      // Fallback for ad-hoc / agent-run worktrees: reuse symbols for changed files when known.
+      const fileSet = new Set(files.map((f) => f.path));
+      const symbols = AGENT_PR_OVERVIEW.symbols.filter((sym) => fileSet.has(sym.node.filePath));
+      const keptIds = new Set(symbols.map((sym) => sym.node.id));
+      const neighbors = AGENT_PR_OVERVIEW.neighbors.filter(
+        (n) => keptIds.has(n.id) || fileSet.has(n.filePath),
+      );
+      const edges = AGENT_PR_OVERVIEW.edges.filter(
+        (e) => keptIds.has(e.source) && keptIds.has(e.target),
+      );
+      return {
+        base: baseArg || spec.base,
+        files,
+        symbols: [...symbols],
+        neighbors: [...neighbors],
+        edges: [...edges],
+      };
+    }
+    return {
+      base: baseArg || spec.base,
+      files,
+      symbols: [...template.symbols],
+      neighbors: [...template.neighbors],
+      edges: [...template.edges],
+    };
+  };
+
+  /* --------------------------- mock review sources ------------------------- */
+
+  const INSPECTOR_WORKTREE_LINES = [
+    'import { invokeExplain, cancelRequest } from "../lib/ipc";',
+    'import { rankHits, searchSymbols } from "../lib/search";',
+    'import { openCitation } from "../app";',
+    'import type { DiffLine } from "../types/wire";',
+    "",
+    "export function BriefPanel(targetId: string): string {",
+    "  const requestId = crypto.randomUUID();",
+    "  void invokeExplain(targetId);",
+    "  return requestId;",
+    "}",
+    "",
+    "export function renderInspector(root: HTMLElement, graph: unknown): void {",
+    '  const panel = BriefPanel("root");',
+    '  root.setAttribute("data-brief", panel);',
+    "  void graph;",
+    "}",
+    "",
+    "export async function AskPanel(threadId: string, question: string): Promise<string> {",
+    "  return invokeExplain(`${threadId}:${question}`);",
+    "}",
+    "",
+    "export function chooseCitation(nodeId: string): void {",
+    "  const hits = searchSymbols(nodeId);",
+    "  void hits.then((list) => rankHits(list, 5));",
+    '  openCitation({ selectedId: nodeId, history: [], view: "graph" }, nodeId);',
+    "}",
+    "",
+    "export function stopGeneration(requestId: string): void {",
+    "  void cancelRequest(requestId);",
+    "}",
+    "",
+    "export function renderDiffPreview(lines: DiffLine[]): string {",
+    "  const out: string[] = [];",
+    "  for (const line of lines) {",
+    '    const mark = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";',
+    "    out.push(`${mark} ${line.text}`);",
+    "  }",
+    '  return out.join("\\n");',
+    "}",
+  ];
+
+  const RUNNER_WORKTREE_LINES = [
+    'import { claudeAdapter, codexAdapter } from "./adapters";',
+    'import { searchSymbols } from "../../lib/search";',
+    "",
+    "export class AgentRunner {",
+    "  constructor(private readonly adapterId: string) {}",
+    "",
+    "  async runExplain(targetId: string): Promise<string> {",
+    "    const context = await searchSymbols(targetId);",
+    '    return this.spawnCli("explain", targetId, context.length);',
+    "  }",
+    "",
+    "  async runAsk(threadId: string, question: string): Promise<string> {",
+    "    const hits = await searchSymbols(question);",
+    '    return this.spawnCli("ask", threadId, hits.length);',
+    "  }",
+    "",
+    "  private async spawnCli(mode: string, id: string, count: number): Promise<string> {",
+    "    const adapter = claudeAdapter(id, { mode });",
+    "    const fallback = codexAdapter(id);",
+    "    const output = adapter || fallback;",
+    "    return `${mode}:${id}:${count}:${output.trim()}`;",
+    "  }",
+    "}",
+    "",
+    "export function detectAgents(): string[] {",
+    '  return ["claude", "codex"];',
+    "}",
+  ];
+
+  const README_BASE_LINES = [
+    "# acme-web",
+    "",
+    "A small TypeScript workspace used to demo WeCode.",
+    "",
+    "## Getting started",
+    "",
+    "1. Install dependencies: `npm install`",
+    "2. Start the app: `npm start`",
+    "3. Open http://localhost:3000",
+    "",
+    "## Scripts",
+    "- `npm test` — run the graph tests",
+  ];
+
+  const MOCK_REVIEW_SOURCES: Record<string, { content: string; language: string }> = {
+    "src/core/graph.ts": {
+      language: "ts",
+      content: `import { searchSymbols } from "../lib/search";
+
+export class GraphIndex {
+  private nodes = new Map<string, unknown>();
+  private edges: Array<[string, string]> = [];
+  private lastBuildAt = 0;
+
+  constructor(private readonly root: string) {}
+
+  async build(): Promise<void> {
+    const hits = await searchSymbols("", { includeTests: true });
+    this.lastBuildAt = Date.now();
+    for (const hit of hits) this.nodes.set(hit.id, hit);
+    this.edges = hits.flatMap((hit) => hit.edges ?? []);
+  }
+
+  resolveNode(id: string): unknown | null {
+    return this.nodes.get(id) ?? null;
+  }
+
+  addEdge(from: string, to: string): void {
+    this.edges.push([from, to]);
+  }
+}
+
+export function computeLayers(edges: Array<[string, string]>): Map<string, number> {
+  const layers = new Map<string, number>();
+  for (const [from, to] of edges) {
+    layers.set(to, Math.max(layers.get(to) ?? 0, (layers.get(from) ?? 0) + 1));
+  }
+  return layers;
+}
+
+export function shortestPath(edges: Array<[string, string]>, from: string, to: string): string[] {
+  const queue: string[] = [from];
+  const seen = new Set<string>([from]);
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    if (current === to) return [from, to];
+    for (const [a, b] of edges) {
+      if (a === current && !seen.has(b)) {
+        seen.add(b);
+        queue.push(b);
+      }
+    }
+  }
+  return [];
+}`,
+    },
+    "src/lib/search.ts": {
+      language: "ts",
+      content: `import { invokeSearch } from "./ipc";
+
+export interface SearchResult {
+  id: string;
+  name: string;
+  score: number;
+  edges?: Array<[string, string]>;
+}
+
+export interface SearchOptions {
+  includeTests?: boolean;
+}
+
+export async function searchSymbols(
+  query: string,
+  options: SearchOptions = {},
+): Promise<SearchResult[]> {
+  const raw = await invokeSearch(query);
+  const filtered = options.includeTests
+    ? raw
+    : raw.filter((id) => !id.includes(".test."));
+  return filtered.map((id, index) => ({
+    id,
+    name: id,
+    score: 1 / (index + 1),
+  }));
+}
+
+export function rankHits(hits: SearchResult[], limit: number): SearchResult[] {
+  if (limit <= 0) return [];
+  return [...hits].sort((a, b) => b.score - a.score).slice(0, limit);
+}`,
+    },
+    "src/ui/Inspector.tsx": {
+      language: "tsx",
+      content: INSPECTOR_WORKTREE_LINES.join("\n"),
+    },
+    "src/app.tsx": {
+      language: "tsx",
+      content: `import { GraphIndex } from "./core/graph";
+import { searchSymbols } from "./lib/search";
+import { renderInspector, BriefPanel } from "./ui/Inspector";
+import { GraphView } from "./ui/GraphView";
+import { loadSettings, saveSettings } from "./core/config";
+
+export interface AppState {
+  selectedId: string | null;
+  history: string[];
+  view: "graph" | "symbol" | "map" | "flow";
+}
+
+export function createStore(initial: AppState): AppState {
+  return { ...initial, history: [...initial.history] };
+}
+
+export async function mountApp(root: HTMLElement, settings: AppState): Promise<void> {
+  const store = createStore(settings);
+  const view = readInitialView();
+  const graph = new GraphIndex(store);
+  await graph.build();
+  GraphView(root, graph, view);
+  renderInspector(root, graph);
+}
+
+function readInitialView(): AppState["view"] {
+  const raw = new URLSearchParams(location.search).get("view");
+  return raw === "symbol" || raw === "map" || raw === "flow" ? raw : "graph";
+}
+
+export function selectNode(state: AppState, id: string): AppState {
+  const next = { ...state, selectedId: id };
+  next.history = [...state.history, id];
+  return next;
+}`,
+    },
+    "src/core/agents/runner.ts": {
+      language: "ts",
+      content: RUNNER_WORKTREE_LINES.join("\n"),
+    },
+    "src/ui/Camera.tsx": {
+      language: "tsx",
+      content: `import { useEffect, useRef, useState } from "react";
+
+export interface CameraState {
+  x: number;
+  y: number;
+  scale: number;
+}
+
+export function useCamera(initial: CameraState): CameraState {
+  const [camera, setCamera] = useState(initial);
+  const frameRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+      frameRef.current = requestAnimationFrame(() => {
+        setCamera((prev) => ({
+          ...prev,
+          scale: Math.min(1.6, Math.max(0.4, prev.scale * (event.deltaY < 0 ? 1.08 : 0.92))),
+        }));
+      });
+    };
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      window.removeEventListener("wheel", onWheel);
+      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    };
+  }, []);
+
+  return camera;
+}`,
+    },
+  };
+
+  const MOCK_BASE_SOURCES: Record<string, { content: string; language: string }> = {
+    "README.md": { content: README_BASE_LINES.join("\n"), language: "markdown" },
+  };
+
+  /* --------------------------- change explanations ------------------------- */
+
+  const changeAnnotations = new Map<string, AnnotationRecord>();
+  const transientChangeFailureOnce = new Set<string>();
+  const changeKey = (worktreePath: string, symbolId: string, language?: unknown): string =>
+    `${worktreePath}::${symbolId}::${typeof language === "string" ? language : ""}`;
+
+  const changeHashFor = (info: WorktreeInfo, symbol: SymbolChange): string =>
+    hashId(
+      [
+        info.path,
+        info.head,
+        symbol.node.id,
+        symbol.change,
+        symbol.additions,
+        symbol.deletions,
+        JSON.stringify(symbol.diff),
+      ].join("|"),
+    );
+
+  const purposeForChange = (info: WorktreeInfo, symbol: SymbolChange): string => {
+    const node = symbol.node;
+    const key = `${node.filePath}:${node.name}`;
+    switch (key) {
+      case "src/core/graph.ts:build":
+        return "This change updates GraphIndex.build so the worktree index can include test symbols and keep its edge list in sync after a build. It now passes { includeTests: true } to searchSymbols, records when the build finished, and copies any returned edges onto the index so later lookups see them.";
+      case "src/lib/search.ts:rankHits":
+        return "This change hardens rankHits so a non-positive limit returns an empty list instead of slicing from the end of the array. Normal ordering by score and the limit behavior stay the same for existing callers such as chooseCitation.";
+      case "src/ui/Inspector.tsx:renderDiffPreview":
+        return "This change adds renderDiffPreview to src/ui/Inspector.tsx, a small formatting helper that turns review diff lines into signed preview text. It is new in this worktree, so nothing in the current index calls it yet.";
+      case "src/core/graph.ts:legacyLayerSort":
+        return "This change removes legacyLayerSort from src/core/graph.ts, retiring the old depth-based sorting helper. Nothing else in the diff calls it, which suggests layer ordering now lives in computeLayers or at the call site.";
+      case "src/app.tsx:mountApp":
+        return "This change updates mountApp so the initial view is read from the URL and passed into GraphView. Store creation and graph building stay the same, while the view can now start on the requested screen.";
+      case "src/core/agents/runner.ts:spawnCli":
+        return "This change updates AgentRunner.spawnCli so CLI output is normalized before it is returned to runExplain and runAsk. It also forwards the mode to claudeAdapter so the adapter can tailor its arguments per call.";
+      default: {
+        const word =
+          symbol.change === "added"
+            ? "adds"
+            : symbol.change === "deleted"
+              ? "removes"
+              : "updates";
+        return `This change ${word} ${node.qualifiedName || node.name} in ${node.filePath} as part of ${info.relativePath}. The diff keeps surrounding behavior intact and adjusts only the lines shown under “What changed”.`;
+      }
+    }
+  };
+
+  const buildChangeBrief = (
+    info: WorktreeInfo,
+    overview: ReviewOverviewPayload,
+    symbol: SymbolChange,
+  ): Brief => {
+    const node = symbol.node;
+    const focusId = node.id;
+    const neighborById = new Map<string, NodeRef>();
+    for (const n of overview.neighbors) neighborById.set(n.id, n);
+
+    const callers: NodeRef[] = [];
+    const callees: NodeRef[] = [];
+    let touchEdges = 0;
+    for (const e of overview.edges) {
+      if (e.target === focusId && neighborById.has(e.source)) {
+        touchEdges += 1;
+        const n = neighborById.get(e.source) as NodeRef;
+        if (!callers.some((c) => c.id === n.id)) callers.push(n);
+      } else if (e.source === focusId && neighborById.has(e.target)) {
+        touchEdges += 1;
+        const n = neighborById.get(e.target) as NodeRef;
+        if (!callees.some((c) => c.id === n.id)) callees.push(n);
+      }
+    }
+
+    const addedLines = symbol.diff.filter((l) => l.kind === "add");
+    const removedLines = symbol.diff.filter((l) => l.kind === "del");
+    const firstAdd = addedLines[0]?.text.trim() ?? "";
+    const firstDel = removedLines[0]?.text.trim() ?? "";
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+    const steps: string[] = [];
+    if (symbol.change === "added") {
+      steps.push(`Adds ${plural(addedLines.length, "line")} defining ${node.name} in ${node.filePath}.`);
+      steps.push(
+        firstAdd
+          ? `The new implementation starts with “${firstAdd}” and follows the surrounding file style.`
+          : "The new symbol follows the surrounding file style.",
+      );
+      steps.push("No existing callers are rewired in this diff — the symbol is new to this worktree.");
+    } else if (symbol.change === "deleted") {
+      steps.push(`Removes ${plural(removedLines.length, "line")} that made up ${node.name} in ${node.filePath}.`);
+      steps.push(
+        firstDel
+          ? `The deleted logic started with “${firstDel}”.`
+          : "The deleted logic is no longer referenced by this diff.",
+      );
+      steps.push("No other changed symbol in this worktree calls it, so callers should be unaffected in the indexed graph.");
+    } else {
+      if (addedLines.length > 0) {
+        steps.push(
+          `Adds ${plural(addedLines.length, "line")} in ${node.filePath}: ${firstAdd ? `“${firstAdd}”` : "new logic"}.`,
+        );
+      }
+      if (removedLines.length > 0) {
+        steps.push(
+          `Replaces ${plural(removedLines.length, "line")}: ${firstDel ? `“${firstDel}”` : "older logic"}.`,
+        );
+      }
+      if (callees.length > 0) {
+        steps.push(
+          `Continues to call ${callees
+            .slice(0, 3)
+            .map((n) => n.name)
+            .join(", ")}${
+            callees.length > 3 ? ` and ${callees.length - 3} more` : ""
+          }, with updated arguments/return handling shown in the diff.`,
+        );
+      } else if (callers.length > 0) {
+        steps.push(
+          `Existing callers (${callers
+            .slice(0, 3)
+            .map((n) => n.name)
+            .join(", ")}) keep the same entry point into ${node.name}.`,
+        );
+      }
+    }
+
+    const caveats: string[] = [];
+    if (callers.length > 0) {
+      caveats.push(
+        `Callers that depend on the previous behavior should be re-checked: ${callers
+          .slice(0, 3)
+          .map((n) => n.name)
+          .join(", ")}.`,
+      );
+    }
+    if (callees.length > 0) {
+      caveats.push(
+        `This symbol calls ${callees
+          .slice(0, 3)
+          .map((n) => n.name)
+          .join(", ")} — confirm the updated arguments and return value still match.`,
+      );
+    }
+    if (symbol.change === "deleted") {
+      caveats.push(
+        "Deleting a symbol can break callers outside the indexed graph, such as dynamic references, tests, or downstream packages.",
+      );
+    } else if (symbol.change === "added") {
+      caveats.push(
+        "The new symbol has no indexed callers yet — add tests or wire it into its intended call site.",
+      );
+    } else if (removedLines.length > 0) {
+      caveats.push(
+        `Review the ${plural(removedLines.length, "removed line")} carefully — behavior around the replaced logic may change.`,
+      );
+    }
+    if (caveats.length === 0) {
+      caveats.push("Static review only — run the relevant tests after pulling these changes.");
+    }
+
+    const citations: Citation[] = [
+      {
+        nodeId: node.id,
+        file: node.filePath,
+        startLine: node.startLine,
+        endLine: node.endLine,
+        label: node.name,
+      },
+    ];
+    const related = callers[0] ?? callees[0];
+    if (related) {
+      citations.push({
+        nodeId: related.id,
+        file: related.filePath,
+        startLine: related.startLine,
+        endLine: related.endLine,
+        label: `${callers[0] ? "caller" : "callee"} · ${related.name}`,
+      });
+    }
+
+    const changeKeyName = `${node.filePath}:${node.name}`;
+    const paramNames = extractParams(node.signature);
+    let inputs: Brief["inputs"];
+    if (changeKeyName === "src/core/graph.ts:build") {
+      inputs = [
+        {
+          name: "searchSymbols",
+          meaning:
+            "Returns symbol hits (and optional edges) for the query; now called with includeTests: true.",
+          source: "src/lib/search.ts",
+        },
+        {
+          name: "this.root",
+          meaning: "The graph root captured by the constructor; unchanged by this diff.",
+          source: "mountApp (src/app.tsx)",
+        },
+      ];
+    } else if (paramNames.length > 0) {
+      inputs = paramNames.map((param) => ({
+        name: param,
+        meaning: `Value passed into ${node.name} by its callers; the change keeps its role in the updated logic.`,
+        source: callers[0] ? `${callers[0].name} (${callers[0].filePath})` : node.filePath,
+      }));
+    } else {
+      inputs = [
+        {
+          name: "call context",
+          meaning: `State read by ${node.name} from its module and callers before the updated logic runs.`,
+          source: callers[0] ? `${callers[0].name} (${callers[0].filePath})` : node.filePath,
+        },
+      ];
+    }
+
+    const outputsByKey: Record<string, string> = {
+      "src/core/graph.ts:build":
+        "Resolves once nodes and edges are populated and lastBuildAt is recorded.",
+      "src/lib/search.ts:rankHits":
+        "Returns a new array with at most limit hits ordered by descending score; empty when limit ≤ 0.",
+      "src/ui/Inspector.tsx:renderDiffPreview":
+        "Returns the preview text with one signed line per diff entry, joined by newlines.",
+      "src/core/graph.ts:legacyLayerSort":
+        "Previously returned a sorted copy of the input ids; no remaining symbol in this diff calls it.",
+      "src/app.tsx:mountApp":
+        "Resolves after the store, graph, view and inspector are wired for the requested initial view.",
+      "src/core/agents/runner.ts:spawnCli":
+        "Returns the normalized mode:id:count:output string to runExplain and runAsk.",
+    };
+    const outputs =
+      outputsByKey[changeKeyName] ??
+      (callers.length > 0
+        ? `Returns the updated result of ${node.name} to ${callers
+            .slice(0, 3)
+            .map((c) => c.name)
+            .join(", ")}.`
+        : `Returns the value produced by ${node.name}; no indexed callers consume it yet.`);
+
+    return {
+      purpose: purposeForChange(info, symbol),
+      inputs,
+      outputs,
+      sideEffects: [],
+      steps: steps.slice(0, 4),
+      caveats: caveats.slice(0, 3),
+      citations,
+      confidence: touchEdges >= 2 ? "high" : "medium",
+    };
+  };
+
+  const runExplainChange = async (args: Record<string, unknown>): Promise<AnnotationRecord> => {
+    const requestId = String(args.requestId ?? "");
+    const worktreePath = String(args.worktreePath ?? "");
+    const symbolId = String(args.symbolId ?? "");
+    const agent = (String(args.agent ?? "claude") as AgentId) ?? "claude";
+    const languageArg = typeof args.language === "string" ? args.language : "";
+    const force = Boolean(args.force);
+    const info = findWorktree(worktreePath);
+    if (!info) {
+      emitExplain({ requestId, type: "error", message: `Worktree not found: ${worktreePath}` });
+      throw new Error(`Worktree not found: ${worktreePath}`);
+    }
+    const overview = overviewFor(info);
+    const symbol = overview.symbols.find((s) => s.node.id === symbolId);
+    if (!symbol) {
+      emitExplain({ requestId, type: "error", message: `Changed symbol not found: ${symbolId}` });
+      throw new Error(`Changed symbol not found: ${symbolId}`);
+    }
+    const agentInfo = agents.find((a) => a.id === agent);
+    if (!agentInfo || !agentInfo.installed) {
+      emitExplain({ requestId, type: "error", message: `${agent} is not installed` });
+      throw new Error(`${agent} is not installed`);
+    }
+
+    const key = changeKey(worktreePath, symbolId, languageArg);
+    const hash = changeHashFor(info, symbol);
+    const existing = changeAnnotations.get(key);
+    if (existing && existing.fresh && existing.contentHash === hash && !force) {
+      emitExplain({ requestId, type: "status", message: "Using cached explanation" });
+      await sleep(120);
+      emitExplain({ requestId, type: "done", record: existing });
+      return existing;
+    }
+
+    // One simulated transient failure for the added Inspector symbol so the batch
+    // "retry failed" flow can be exercised in mock mode.
+    if (
+      symbol.change === "added" &&
+      symbol.node.filePath === "src/ui/Inspector.tsx" &&
+      !transientChangeFailureOnce.has(key)
+    ) {
+      transientChangeFailureOnce.add(key);
+      emitExplain({ requestId, type: "status", message: "Waiting for agent output" });
+      await sleep(200);
+      const message = "Agent returned no content for renderDiffPreview (mock transient failure)";
+      emitExplain({ requestId, type: "error", message });
+      throw new Error(message);
+    }
+
+    emitExplain({ requestId, type: "status", message: "Reading the change diff" });
+    await sleep(220);
+    emitExplain({ requestId, type: "status", message: `Asking ${agentInfo.name}…` });
+
+    const brief = buildChangeBrief(info, overview, symbol);
+    const raw = JSON.stringify(brief, null, 2);
+    const chunkSize = 48;
+    for (let i = 0; i < raw.length; i += chunkSize) {
+      if (cancelled.has(requestId)) {
+        cancelled.delete(requestId);
+        emitExplain({ requestId, type: "error", message: "Cancelled by user" });
+        throw new Error("Cancelled by user");
+      }
+      emitExplain({ requestId, type: "chunk", delta: raw.slice(i, i + chunkSize) });
+      await sleep(24);
+    }
+    if (cancelled.has(requestId)) {
+      cancelled.delete(requestId);
+      emitExplain({ requestId, type: "error", message: "Cancelled by user" });
+      throw new Error("Cancelled by user");
+    }
+
+    emitExplain({ requestId, type: "status", message: "Saving explanation" });
+    await sleep(120);
+    const record: AnnotationRecord = {
+      id: `chg-${hashId(`${key}:${hash}:${agent}`)}`,
+      targetKind: "node",
+      targetId: symbolId,
+      kind: "brief",
+      contentHash: hash,
+      payload: brief,
+      agent,
+      model:
+        typeof args.model === "string" && args.model.trim()
+          ? args.model.trim()
+          : MODELS[agent] ?? null,
+      createdAt: Math.floor(Date.now() / 1000),
+      fresh: true,
+    };
+    changeAnnotations.set(key, record);
+    emitExplain({ requestId, type: "done", record });
+    return record;
+  };
+
+  /* ---------------------- review rules & deterministic checks -------------- */
+
+  const defaultReviewRules = (): ReviewRule[] => [
+    {
+      id: "builtin-conflict-markers",
+      title: "No merge conflict markers",
+      kind: "no_pattern",
+      enabled: true,
+      pattern: "^(<{7}|={7}|>{7})",
+      paths: null,
+      prompt: null,
+      builtin: true,
+    },
+    {
+      id: "builtin-debug-leftovers",
+      title: "No leftover debug statements",
+      kind: "no_pattern",
+      enabled: true,
+      pattern: "console\\.log\\(|\\bdebugger\\b|\\bdbg!\\(",
+      paths: null,
+      prompt: null,
+      builtin: true,
+    },
+    {
+      id: "builtin-secrets",
+      title: "No obvious secrets",
+      kind: "no_pattern",
+      enabled: true,
+      pattern:
+        "AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{36}|-----BEGIN [A-Z ]*PRIVATE KEY-----",
+      paths: null,
+      prompt: null,
+      builtin: true,
+    },
+    {
+      id: "rule-agent-tests",
+      title: "Every new exported function has a test",
+      kind: "agent",
+      enabled: true,
+      pattern: null,
+      paths: null,
+      prompt: "Every new exported function has a test",
+      builtin: false,
+    },
+    {
+      id: "rule-agent-types",
+      title: "Avoid `any`; keep types strict and explain risky changes",
+      kind: "agent",
+      enabled: true,
+      pattern: null,
+      paths: null,
+      prompt: "Avoid `any`; keep types strict and explain risky changes",
+      builtin: false,
+    },
+  ];
+
+  const cloneRule = (rule: ReviewRule): ReviewRule => ({
+    ...rule,
+    paths: rule.paths ? [...rule.paths] : rule.paths ?? null,
+  });
+
+  let savedReviewRules: ReviewRule[] | null = null;
+  const getCurrentReviewRules = (): ReviewRule[] =>
+    (savedReviewRules ?? defaultReviewRules()).map(cloneRule);
+
+  const normalizeAndValidateRules = (rawRules: ReviewRule[]): ReviewRule[] => {
+    if (!Array.isArray(rawRules)) throw new Error("Rules payload is missing.");
+    return rawRules.map((raw, index) => {
+      if (!raw || typeof raw !== "object") throw new Error(`Rule ${index + 1} is invalid.`);
+      const id = String(raw.id ?? "").trim();
+      if (!id) throw new Error(`Rule ${index + 1} is missing an id.`);
+      const kind = raw.kind;
+      if (
+        kind !== "no_pattern" &&
+        kind !== "forbid_path" &&
+        kind !== "require_path" &&
+        kind !== "agent"
+      ) {
+        throw new Error(`Rule ${index + 1} has an unknown kind.`);
+      }
+      const title = String(raw.title ?? "").trim();
+      if (!title) throw new Error(`Rule ${index + 1} needs a non-empty title.`);
+      const enabled = Boolean(raw.enabled);
+      const builtin = Boolean(raw.builtin);
+      if (kind === "no_pattern") {
+        const pattern = String(raw.pattern ?? "").trim();
+        if (!pattern) throw new Error(`Add a regex pattern for “${title}”.`);
+        try {
+          new RegExp(pattern);
+        } catch (e) {
+          throw new Error(
+            `Invalid pattern for “${title}”: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
+        return { id, title, kind, enabled, pattern, paths: null, prompt: null, builtin };
+      }
+      if (kind === "forbid_path" || kind === "require_path") {
+        const paths = Array.isArray(raw.paths)
+          ? raw.paths.map((p) => String(p ?? "").trim()).filter(Boolean)
+          : [];
+        if (paths.length === 0) throw new Error(`Add at least one path glob for “${title}”.`);
+        return { id, title, kind, enabled, pattern: null, paths, prompt: null, builtin };
+      }
+      const prompt = String(raw.prompt ?? "").trim();
+      if (!prompt) throw new Error(`Add a prompt for the agent rule “${title}”.`);
+      return { id, title, kind: "agent", enabled, pattern: null, paths: null, prompt, builtin };
+    });
+  };
+
+  const addedLineEntries = (
+    overview: ReviewOverviewPayload,
+  ): Array<{ file: string; line: number; text: string }> => {
+    const out: Array<{ file: string; line: number; text: string }> = [];
+    for (const sym of overview.symbols) {
+      for (const line of sym.diff) {
+        if (line.kind !== "add") continue;
+        out.push({
+          file: sym.node.filePath,
+          line: line.newLine ?? sym.node.startLine,
+          text: line.text,
+        });
+      }
+    }
+    return out;
+  };
+
+  const evaluateRule = (
+    info: WorktreeInfo,
+    overview: ReviewOverviewPayload,
+    rule: ReviewRule,
+    mode: "deterministic" | "full",
+  ): RuleResult => {
+    const base = { id: rule.id, title: rule.title, kind: rule.kind };
+
+    if (rule.kind === "agent") {
+      if (mode === "deterministic") {
+        return {
+          ...base,
+          status: "skipped",
+          message: "Skipped — agent rules need a coding agent.",
+          hits: [],
+        };
+      }
+      const prompt = rule.prompt ?? rule.title ?? "";
+      if (rule.id === "rule-agent-tests" || /test/i.test(prompt)) {
+        if (info.relativePath.includes("fix-flow-camera")) {
+          return {
+            ...base,
+            status: "fail",
+            message: "No tests cover the updated mountApp or AgentRunner.spawnCli behavior.",
+            hits: [],
+          };
+        }
+        if (info.relativePath.includes("agent-pr-paths")) {
+          return {
+            ...base,
+            status: "warn",
+            message: "No test added for the new `renderDiffPreview` export.",
+            hits: [],
+          };
+        }
+        return {
+          ...base,
+          status: "pass",
+          message: "The agent found tests covering the new behavior.",
+          hits: [],
+        };
+      }
+      if (rule.id === "rule-agent-types" || /types?|\bany\b/i.test(prompt)) {
+        if (info.relativePath.includes("fix-flow-camera")) {
+          return {
+            ...base,
+            status: "warn",
+            message:
+              "AgentRunner.spawnCli output is typed as string; confirm the new template output is never undefined and document the change.",
+            hits: [],
+          };
+        }
+        return {
+          ...base,
+          status: "pass",
+          message: "No new `any` types found; the changed symbols keep explicit types.",
+          hits: [],
+        };
+      }
+      if (info.relativePath.includes("fix-flow-camera")) {
+        return {
+          ...base,
+          status: "warn",
+          message: `The agent flagged “${rule.title}” for a closer look in this worktree.`,
+          hits: [],
+        };
+      }
+      return {
+        ...base,
+        status: "pass",
+        message: `The agent reviewed the change against “${rule.title}” and found no problems.`,
+        hits: [],
+      };
+    }
+
+    if (rule.kind === "no_pattern") {
+      let pattern: RegExp;
+      try {
+        pattern = new RegExp(rule.pattern ?? "");
+      } catch {
+        return {
+          ...base,
+          status: "fail",
+          message: "Rule pattern is not a valid regular expression.",
+          hits: [],
+        };
+      }
+      // Simulated leftover debug statements for fix/flow-camera so the override flow is easy to try.
+      if (
+        rule.id === "builtin-debug-leftovers" &&
+        info.relativePath.includes("fix-flow-camera")
+      ) {
+        const hits: RuleHit[] = [
+          { file: "src/core/agents/runner.ts", line: 42, text: 'console.log("spawn", cmd)' },
+          { file: "src/app.tsx", line: 28, text: "debugger" },
+        ];
+        return {
+          ...base,
+          status: "fail",
+          message: `Found ${hits.length} debug statements in added lines.`,
+          hits,
+        };
+      }
+      const hits: RuleHit[] = [];
+      for (const entry of addedLineEntries(overview)) {
+        if (pattern.test(entry.text)) {
+          hits.push({ file: entry.file, line: entry.line, text: entry.text.trim() });
+          if (hits.length >= 20) break;
+        }
+      }
+      if (hits.length > 0) {
+        return {
+          ...base,
+          status: "fail",
+          message: `Found ${hits.length} matching added line${hits.length === 1 ? "" : "s"}.`,
+          hits,
+        };
+      }
+      const passMessage =
+        rule.id === "builtin-conflict-markers"
+          ? "No conflict markers found in added lines."
+          : rule.id === "builtin-debug-leftovers"
+            ? "No debug statements found in added lines."
+            : rule.id === "builtin-secrets"
+              ? "No obvious secrets found in added lines."
+              : "No added lines matched.";
+      return { ...base, status: "pass", message: passMessage, hits: [] };
+    }
+
+    const paths = rule.paths ?? [];
+    const changed = overview.files.map((f) => f.path);
+    if (rule.kind === "forbid_path") {
+      const hits: RuleHit[] = [];
+      for (const file of changed) {
+        if (matchesAnyGlob(file, paths)) {
+          hits.push({
+            file,
+            line: 1,
+            text: `Changed file matches forbidden path (${paths.join(", ")})`,
+          });
+        }
+      }
+      if (hits.length > 0) {
+        return {
+          ...base,
+          status: "fail",
+          message: `Changed files match a forbidden path: ${hits.map((h) => h.file).join(", ")}.`,
+          hits,
+        };
+      }
+      return {
+        ...base,
+        status: "pass",
+        message: "No changed files match the forbidden paths.",
+        hits: [],
+      };
+    }
+
+    const matched = changed.find((file) => matchesAnyGlob(file, paths));
+    if (!matched) {
+      return {
+        ...base,
+        status: "fail",
+        message: `None of the changed files match the required paths (${paths.join(", ")}).`,
+        hits: [],
+      };
+    }
+    return {
+      ...base,
+      status: "pass",
+      message: `Changed files include ${matched}.`,
+      hits: [],
+    };
+  };
+
+  const validationFor = (
+    info: WorktreeInfo,
+    baseOverride: unknown,
+    mode: "deterministic" | "full",
+  ): ReviewValidation => {
+    const overview = overviewFor(info, baseOverride);
+    const enabledRules = getCurrentReviewRules().filter((r) => r.enabled);
+    const results = enabledRules.map((rule) => evaluateRule(info, overview, rule, mode));
+    return {
+      worktreePath: info.path,
+      base: overview.base,
+      head: info.head,
+      passed: !results.some((r) => r.status === "fail"),
+      runAt: Math.floor(Date.now() / 1000),
+      results,
+    };
+  };
+
+  /* -------------------- PR-level overview explanation ---------------------- */
+
+  const prOverviewAnnotations = new Map<string, AnnotationRecord>();
+  const prOverviewKey = (worktreePath: string, language?: unknown): string =>
+    `${worktreePath}::${typeof language === "string" ? language : ""}`;
+
+  const prOverviewHashFor = (info: WorktreeInfo, overview: ReviewOverviewPayload): string =>
+    hashId(
+      [
+        info.path,
+        info.head,
+        overview.base,
+        overview.files.map((f) => `${f.path}:${f.status}:${f.additions}:${f.deletions}`).join(","),
+        overview.symbols.map((s) => `${s.node.id}:${s.change}:${s.additions}:${s.deletions}`).join(","),
+      ].join("|"),
+    );
+
+  const buildPrOverviewBrief = (info: WorktreeInfo, overview: ReviewOverviewPayload): Brief => {
+    const isFix = info.relativePath.includes("fix-flow-camera");
+    const purpose = isFix
+      ? "This PR fixes the Flow camera interaction by reading the initial view from the URL on mount and normalizing CLI output in AgentRunner.spawnCli. Together these changes make the camera start on the right screen and keep agent runs consistent across modes."
+      : "This PR adds multi-agent worktrees, a project map, and PR path review so developers can hand work to local coding agents and understand each change before opening a pull request. It also streamlines how changed symbols are reviewed, explained, and validated.";
+    const steps = isFix
+      ? [
+          "Reads the initial view in mountApp and passes it into GraphView so the camera opens on the requested screen.",
+          "Forwards the agent mode into claudeAdapter and trims the combined CLI output in AgentRunner.spawnCli.",
+          "Adds a reusable useCamera hook in src/ui/Camera.tsx for wheel-driven zoom on the Flow canvas.",
+        ]
+      : [
+          "Adds symbol-level change detection (GraphIndex.build and rankHits) so Review can compare branches against their merge-base.",
+          "Introduces Review with a graph-first focus view, one-click explanations, validation rules, and a Create PR wizard.",
+          "Adds renderDiffPreview in src/ui/Inspector.tsx to render signed diff previews for review.",
+        ];
+    const caveats = isFix
+      ? [
+          "The camera hook listens for wheel events on window — verify nested scroll areas still behave as expected.",
+          "AgentRunner.spawnCli now trims output; callers that relied on trailing whitespace should be updated.",
+        ]
+      : [
+          "Worktree review indexes each linked worktree, so very large branches can take a few seconds before the graph appears.",
+          "Agent explanations require a local coding agent to be installed and selected.",
+        ];
+    const sideEffects = isFix
+      ? ["Registers a window-level wheel listener while useCamera is mounted."]
+      : ["Runs a local worktree indexing pass when a worktree is opened or refreshed."];
+    const citations: Citation[] = isFix
+      ? [
+          {
+            nodeId: overview.symbols.find((s) => s.node.name === "mountApp")?.node.id ?? null,
+            file: "src/app.tsx",
+            startLine: 17,
+            endLine: 24,
+            label: "mountApp",
+          },
+          {
+            nodeId: overview.symbols.find((s) => s.node.name === "spawnCli")?.node.id ?? null,
+            file: "src/core/agents/runner.ts",
+            startLine: 17,
+            endLine: 22,
+            label: "AgentRunner.spawnCli",
+          },
+          { file: "src/ui/Camera.tsx", startLine: 1, endLine: 26, label: "useCamera" },
+        ]
+      : [
+          {
+            nodeId: overview.symbols.find((s) => s.node.name === "build")?.node.id ?? null,
+            file: "src/core/graph.ts",
+            startLine: 9,
+            endLine: 15,
+            label: "GraphIndex.build",
+          },
+          {
+            nodeId: overview.symbols.find((s) => s.node.name === "rankHits")?.node.id ?? null,
+            file: "src/lib/search.ts",
+            startLine: 14,
+            endLine: 18,
+            label: "rankHits",
+          },
+          { file: "src/ui/Inspector.tsx", startLine: 32, endLine: 39, label: "renderDiffPreview" },
+        ];
+    return {
+      purpose,
+      inputs: [
+        {
+          name: "worktree",
+          meaning: "Linked git worktree under .worktrees/ whose branch changes are reviewed.",
+          source: info.relativePath,
+        },
+        {
+          name: "base branch",
+          meaning: "Branch the worktree is compared against (merge-base).",
+          source: overview.base,
+        },
+      ],
+      outputs: isFix
+        ? "A mounted app with URL-driven initial view, consistent CLI spawn output, and a reusable camera hook."
+        : "A reviewable PR workflow with graph diffing, explanations, validation rules, and PR creation.",
+      sideEffects,
+      steps,
+      caveats,
+      citations,
+      confidence: "medium",
+    };
+  };
+
+  const runExplainPrOverview = async (args: Record<string, unknown>): Promise<AnnotationRecord> => {
+    const requestId = String(args.requestId ?? "");
+    const worktreePath = String(args.worktreePath ?? "");
+    const agent = (String(args.agent ?? "claude") as AgentId) ?? "claude";
+    const languageArg = typeof args.language === "string" ? args.language : "";
+    const force = Boolean(args.force);
+    const info = findWorktree(worktreePath);
+    if (!info) {
+      emitExplain({ requestId, type: "error", message: `Worktree not found: ${worktreePath}` });
+      throw new Error(`Worktree not found: ${worktreePath}`);
+    }
+    const overview = overviewFor(info, args.baseBranch);
+    const agentInfo = agents.find((a) => a.id === agent);
+    if (!agentInfo || !agentInfo.installed) {
+      emitExplain({ requestId, type: "error", message: `${agent} is not installed` });
+      throw new Error(`${agent} is not installed`);
+    }
+    const key = prOverviewKey(worktreePath, languageArg);
+    const hash = prOverviewHashFor(info, overview);
+    const existing = prOverviewAnnotations.get(key);
+    if (existing && existing.fresh && existing.contentHash === hash && !force) {
+      emitExplain({ requestId, type: "status", message: "Using cached PR explanation" });
+      await sleep(120);
+      emitExplain({ requestId, type: "done", record: existing });
+      return existing;
+    }
+    emitExplain({ requestId, type: "status", message: "Reading the PR diff" });
+    await sleep(240);
+    emitExplain({ requestId, type: "status", message: `Asking ${agentInfo.name}…` });
+
+    const brief = buildPrOverviewBrief(info, overview);
+    const raw = JSON.stringify(brief, null, 2);
+    const chunkSize = 48;
+    for (let i = 0; i < raw.length; i += chunkSize) {
+      if (cancelled.has(requestId)) {
+        cancelled.delete(requestId);
+        emitExplain({ requestId, type: "error", message: "Cancelled by user" });
+        throw new Error("Cancelled by user");
+      }
+      emitExplain({ requestId, type: "chunk", delta: raw.slice(i, i + chunkSize) });
+      await sleep(20);
+    }
+    if (cancelled.has(requestId)) {
+      cancelled.delete(requestId);
+      emitExplain({ requestId, type: "error", message: "Cancelled by user" });
+      throw new Error("Cancelled by user");
+    }
+    emitExplain({ requestId, type: "status", message: "Saving PR explanation" });
+    await sleep(120);
+    const record: AnnotationRecord = {
+      id: `pr-${hashId(`${key}:${hash}:${agent}`)}`,
+      targetKind: "folder",
+      targetId: worktreePath,
+      kind: "folder_summary",
+      contentHash: hash,
+      payload: brief,
+      agent,
+      model:
+        typeof args.model === "string" && args.model.trim()
+          ? args.model.trim()
+          : MODELS[agent] ?? null,
+      createdAt: Math.floor(Date.now() / 1000),
+      fresh: true,
+    };
+    prOverviewAnnotations.set(key, record);
+    emitExplain({ requestId, type: "done", record });
+    return record;
+  };
+
+  /* ------------------------- agent team (manager/runs) --------------------- */
+
+  const slugifyForRun = (input: string, fallback: string): string => {
+    const out = input
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return out || fallback;
+  };
+
+  const appendRunLog = (runId: string, text: string): void => {
+    agentRunLogs.set(runId, (agentRunLogs.get(runId) ?? "") + text);
+    persistAgentRuns();
+  };
+
+  const simulateAgentRun = async (run: AgentRun): Promise<void> => {
+    await sleep(120);
+    if (stoppedRunIds.has(run.id)) return;
+    run.status = "running";
+    run.startedAt = Date.now();
+    persistAgentRuns();
+    emitAgent({ runId: run.id, type: "status", message: "Starting agent", run: { ...run } });
+
+    const shouldFail = /fail/i.test(run.title);
+    const chunks = [
+      `$ ${run.agent} --workdir ${run.worktreePath}\n`,
+      `Prompt: ${run.prompt.slice(0, 120)}${run.prompt.length > 120 ? "…" : ""}\n`,
+      `Reading ${run.worktreePath}\n`,
+      "Scanning changed files and tests\n",
+      shouldFail ? "Running tests…\n" : "Writing changes…\n",
+      shouldFail ? "Tests failed: 1 assertion in searchSymbols test\n" : "Updating src/lib/search.ts\n",
+      shouldFail ? "Exiting with code 1\n" : "Done — changes ready to review\n",
+    ];
+    for (const chunk of chunks) {
+      if (stoppedRunIds.has(run.id)) return;
+      appendRunLog(run.id, chunk);
+      emitAgent({ runId: run.id, type: "chunk", delta: chunk, run: { ...run } });
+      await sleep(260);
+    }
+    if (stoppedRunIds.has(run.id)) return;
+    run.finishedAt = Date.now();
+    run.exitCode = shouldFail ? 1 : 0;
+    run.status = shouldFail ? "failed" : "succeeded";
+    run.error = shouldFail
+      ? "Agent exited with code 1: 1 test failed in src/lib/search.test.ts"
+      : null;
+    persistAgentRuns();
+    emitAgent({
+      runId: run.id,
+      type: shouldFail ? "error" : "done",
+      message: run.error ?? "Done",
+      run: { ...run },
+    });
+  };
+
+  let managerErrorUsed = false;
+
+  const managerReplyFor = (message: string, agent: string): ManagerChatReply => {
+    const tasks: ManagerTask[] = [
+      {
+        title: "Add tests for searchSymbols",
+        prompt:
+          "Add focused tests for searchSymbols covering prefix matches, ranking weights, and empty queries. Keep the existing behavior unchanged.",
+        slug: "tests-search-symbols",
+        agent,
+      },
+      {
+        title: "Document the flow view",
+        prompt:
+          "Document how the Flow view is launched from Entries and Symbol, what the viewport controls do, and how to read a call path.",
+        slug: "docs-flow-view",
+        agent,
+      },
+    ];
+    const cleaned = message.replace(/\s+/g, " ").trim();
+    const subject = cleaned
+      ? `“${cleaned.length > 80 ? `${cleaned.slice(0, 77)}…` : cleaned}”`
+      : "this";
+    const reply = `I’d split ${subject} into two small, reviewable tasks:\n\n1. **Add tests for searchSymbols** — cover matching, ranking, and empty queries.\n2. **Document the flow view** — explain how callers move through the flow graph.\n\nSpawn either task or both — each runs in its own worktree.`;
+    return { reply, tasks };
+  };
+
   /* ------------------------------ IPC router ------------------------------- */
 
   seed();
@@ -2046,7 +3753,21 @@ export function installMockBackend(): void {
           requireProject();
           const path = String(args.path ?? "");
           const lines = graph.fileLines.get(path);
-          if (!lines) throw new Error(`Cannot read source: ${path}`);
+          if (!lines) {
+            const baseSource = MOCK_BASE_SOURCES[path];
+            if (baseSource) {
+              const baseLines = baseSource.content.split("\n");
+              return {
+                path,
+                content: baseSource.content,
+                language: baseSource.language,
+                startLine: 1,
+                endLine: baseLines.length,
+                totalLines: baseLines.length,
+              } satisfies SourceCode;
+            }
+            throw new Error(`Cannot read source: ${path}`);
+          }
           return {
             path,
             content: lines.join("\n"),
@@ -2099,6 +3820,11 @@ export function installMockBackend(): void {
         case "set_settings": {
           const next = (args.settings ?? {}) as Settings;
           settings = { ...settings, ...next };
+          try {
+            window.localStorage.setItem(MOCK_SETTINGS_KEY, JSON.stringify(settings));
+          } catch {
+            // persistence is best-effort in the dev mock
+          }
           return settings;
         }
         case "get_annotation": {
@@ -2112,6 +3838,54 @@ export function installMockBackend(): void {
         case "explain_target":
           requireProject();
           return runExplain(args);
+        case "explain_change":
+          requireProject();
+          return runExplainChange(args);
+        case "get_change_annotation": {
+          requireProject();
+          const worktreePath = String(args.worktreePath ?? "");
+          const symbolId = String(args.symbolId ?? "");
+          const languageArg = typeof args.language === "string" ? args.language : "";
+          const rec = changeAnnotations.get(changeKey(worktreePath, symbolId, languageArg));
+          if (!rec) return null;
+          let fresh = rec.fresh;
+          try {
+            const info = findWorktree(worktreePath);
+            if (!info) {
+              fresh = false;
+            } else {
+              const overview = overviewFor(info);
+              const symbol = overview.symbols.find((s) => s.node.id === symbolId);
+              fresh = Boolean(symbol && rec.contentHash === changeHashFor(info, symbol));
+            }
+          } catch {
+            fresh = false;
+          }
+          return { ...rec, fresh } satisfies AnnotationRecord;
+        }
+        case "explain_pr_overview":
+          requireProject();
+          return runExplainPrOverview(args);
+        case "get_pr_overview_annotation": {
+          requireProject();
+          const worktreePath = String(args.worktreePath ?? "");
+          const languageArg = typeof args.language === "string" ? args.language : "";
+          const rec = prOverviewAnnotations.get(prOverviewKey(worktreePath, languageArg));
+          if (!rec) return null;
+          let fresh = rec.fresh;
+          try {
+            const info = findWorktree(worktreePath);
+            if (!info) {
+              fresh = false;
+            } else {
+              const overview = overviewFor(info, args.baseBranch);
+              fresh = rec.contentHash === prOverviewHashFor(info, overview);
+            }
+          } catch {
+            fresh = false;
+          }
+          return { ...rec, fresh } satisfies AnnotationRecord;
+        }
         case "cancel_explain": {
           const requestId = String(args.requestId ?? "");
           cancelled.add(requestId);
@@ -2146,108 +3920,327 @@ export function installMockBackend(): void {
         case "list_open_prs":
           return mockOpenPrs;
         case "list_worktrees":
-          return mockWorktrees;
+          return worktreeInfoList();
         case "create_agent_worktree": {
-          const slug = String(args.slug ?? "agent-task")
-            .toLowerCase()
-            .replace(/[^a-z0-9-]+/g, "-")
-            .replace(/^-|-$/g, "") || "agent-task";
-          const branch = String(args.branch ?? `agent/${slug}`);
-          const rel = `.worktrees/${slug}`;
+          const root = (requireProject().root || DEFAULT_PROJECT_ROOT).replace(/\/+$/, "") || DEFAULT_PROJECT_ROOT;
+          const slug = String(args.slug ?? "agent").replace(/^\/+|\/+$/g, "") || "agent";
+          const branch = String(args.branch ?? `feat/${slug}`);
           const info: WorktreeInfo = {
-            path: `${project?.root ?? "/Users/demo/acme-web"}/${rel}`,
-            relativePath: rel,
+            path: `${root}/.worktrees/${slug}`,
+            relativePath: `.worktrees/${slug}`,
             branch,
-            head: hashId(`${slug}:${Date.now()}`).slice(0, 7),
+            head: hashId(`${branch}:${Date.now()}`).slice(0, 7),
             isMain: false,
             dirtyFiles: 0,
           };
-          mockWorktrees.push(info);
+          if (!createdWorktrees.some((w) => w.path === info.path)) createdWorktrees.push(info);
           return info;
         }
+        case "get_review_diff": {
+          const worktreePath = String(args.worktreePath ?? "");
+          const info = findWorktree(worktreePath);
+          if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
+          if (info.isMain) {
+            throw new Error("Cannot compare the main worktree — pick a linked worktree under .worktrees/<name>.");
+          }
+          const spec = worktreeSpecFor(info);
+          if (!spec) {
+            // Newly created mock worktree: starts clean against main.
+            return { base: "main", files: [] } satisfies ReviewDiffPayload;
+          }
+          if (spec.files === null) {
+            throw new Error("No base branch found (looked for main and master). Create a main or master branch, then refresh.");
+          }
+          const baseArg = typeof args.baseBranch === "string" ? args.baseBranch.trim() : "";
+          const files = [...spec.files].sort((a, b) => a.path.localeCompare(b.path));
+          return {
+            base: baseArg || spec.base,
+            files,
+          } satisfies ReviewDiffPayload;
+        }
         case "get_worktree_diff": {
-          const list: WorktreeChangedFile[] = [];
-          return list;
+          const worktreePath = String(args.worktreePath ?? "");
+          const info = findWorktree(worktreePath);
+          if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
+          if (info.isMain) return [] as WorktreeChangedFile[];
+          const spec = worktreeSpecFor(info);
+          return [...(spec?.files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
+        }
+        case "get_review_rules":
+          return { rules: getCurrentReviewRules() } satisfies ReviewRules;
+        case "set_review_rules": {
+          const rawArg = args.rules as unknown;
+          const list = Array.isArray(rawArg)
+            ? rawArg
+            : rawArg &&
+                typeof rawArg === "object" &&
+                Array.isArray((rawArg as { rules?: unknown }).rules)
+              ? (rawArg as { rules: unknown[] }).rules
+              : null;
+          if (!list) throw new Error("Rules payload is missing.");
+          const normalized = normalizeAndValidateRules(list as ReviewRule[]);
+          savedReviewRules = normalized;
+          return { rules: normalized.map(cloneRule) } satisfies ReviewRules;
+        }
+        case "run_review_checks": {
+          const worktreePath = String(args.worktreePath ?? "");
+          const info = findWorktree(worktreePath);
+          if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
+          await sleep(320);
+          return validationFor(info, args.baseBranch, "deterministic");
+        }
+        case "validate_review": {
+          const requestId = String(args.requestId ?? "");
+          const worktreePath = String(args.worktreePath ?? "");
+          const agent = String(args.agent ?? "claude") as AgentId;
+          const info = findWorktree(worktreePath);
+          if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
+          const agentInfo = agents.find((a) => a.id === agent);
+          if (!agentInfo || !agentInfo.installed) throw new Error(`${agent} is not installed`);
+          for (let i = 0; i < 6; i++) {
+            if (cancelled.has(requestId)) {
+              cancelled.delete(requestId);
+              throw new Error("Cancelled by user");
+            }
+            await sleep(110);
+          }
+          if (cancelled.has(requestId)) {
+            cancelled.delete(requestId);
+            throw new Error("Cancelled by user");
+          }
+          return validationFor(info, args.baseBranch, "full");
+        }
+        case "get_review_overview": {
+          const worktreePath = String(args.worktreePath ?? "");
+          const info = findWorktree(worktreePath);
+          if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
+          // Simulate the worktree indexing pass so the calm loading state is exercised.
+          await sleep(450);
+          return overviewFor(info, args.baseBranch) satisfies ReviewOverviewPayload;
+        }
+        case "get_review_file": {
+          const worktreePath = String(args.worktreePath ?? "");
+          const filePath = normalizeWorktreePath(String(args.filePath ?? ""));
+          const info = findWorktree(worktreePath);
+          if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
+          if (info.isMain) {
+            throw new Error("Cannot read a worktree file from the main worktree in review mode.");
+          }
+          const source = MOCK_REVIEW_SOURCES[filePath];
+          if (source) {
+            await sleep(70);
+            return {
+              path: filePath,
+              content: source.content,
+              language: source.language,
+            } satisfies ReviewFileSource;
+          }
+          const fixtureLines = graph.fileLines.get(filePath);
+          if (fixtureLines) {
+            await sleep(70);
+            const spec = FILES.find((f) => f.path === filePath);
+            return {
+              path: filePath,
+              content: fixtureLines.join("\n"),
+              language: spec?.language ?? "ts",
+            } satisfies ReviewFileSource;
+          }
+          throw new Error(`File not found in worktree: ${filePath}`);
         }
         case "commit_and_push_worktree": {
-          await sleep(320);
-          const wtPath = String(args.worktreePath ?? "");
-          const push = Boolean(args.push);
-          const createPr = Boolean(args.createPr);
-          const wt = mockWorktrees.find((w) => w.relativePath === wtPath || w.path === wtPath);
-          const branch = wt?.branch ?? "agent/feature";
-          if (wt) wt.dirtyFiles = 0;
-          const commitHash = hashId(`${wtPath}:${Date.now()}`).slice(0, 7);
+          const worktreePath = String(args.worktreePath ?? "");
+          const message = String(args.message ?? "").trim() || "Update worktree changes";
+          const wantPush = Boolean(args.push);
+          const wantPr = Boolean(args.createPr) && wantPush;
+          const prTitle = typeof args.prTitle === "string" ? args.prTitle.trim() : "";
+          const info = findWorktree(worktreePath);
+          if (!info) throw new Error(`Worktree not found: ${worktreePath}`);
+          if (info.isMain) {
+            throw new Error("Create PR works on linked worktrees under .worktrees/<name>.");
+          }
+          await sleep(450);
+          const spec = worktreeSpecFor(info);
+          const dirtyNow = spec ? spec.dirtyFiles : info.dirtyFiles;
+          const committed = dirtyNow > 0;
+          const commitHash = committed
+            ? hashId(`${worktreePath}:${message}:${Date.now()}`).slice(0, 7)
+            : null;
+          if (committed) {
+            if (spec) {
+              spec.dirtyFiles = 0;
+              spec.head = commitHash as string;
+            }
+            const created = createdWorktrees.find((w) => w.path === worktreePath || w.relativePath === worktreePath);
+            if (created) created.dirtyFiles = 0;
+          }
+          const pushed = wantPush;
+          const prUrl = wantPush && wantPr ? "https://github.com/acme/acme-web/pull/42" : null;
+          const parts: string[] = [];
+          if (committed) parts.push(`Committed ${commitHash} with “${message}”.`);
+          if (pushed) parts.push(`Pushed ${info.branch} to origin.`);
+          if (prUrl) {
+            parts.push(`Opened pull request${prTitle ? ` “${prTitle}”` : ""}: ${prUrl}`);
+          }
+          const summary = parts.length > 0 ? parts.join(" ") : "Nothing to commit or push.";
           return {
-            committed: true,
+            committed,
             commitHash,
-            pushed: push,
-            branch,
-            prUrl: createPr ? `https://github.com/JasonHonKL/wecode/pull/new/${branch}` : null,
-            summary: createPr
-              ? `Committed (${commitHash}), pushed ${branch}, and opened PR.`
-              : push
-                ? `Committed (${commitHash}) & pushed ${branch} from ${wtPath}.`
-                : `Committed (${commitHash}) in worktree ${wtPath}.`,
+            pushed,
+            branch: info.branch,
+            prUrl,
+            summary,
           } satisfies WorktreeSyncResult;
         }
-        case "predict_prompt_paths": {
-          const prompt = String(args.prompt ?? "").toLowerCase();
-          const limit = Number(args.limit ?? 5);
-          const stop = new Set([
-            "the", "and", "for", "with", "that", "this", "from", "into", "when", "make",
-            "add", "update", "fix", "modify", "change", "create", "new", "file", "function",
-            "please", "help", "should", "need", "want", "agent", "work",
-          ]);
-          const tokens = Array.from(
-            new Set(
-              prompt
-                .split(/[^a-z0-9_/]+/)
-                .filter((t) => t.length >= 3 && !stop.has(t)),
-            ),
-          );
-          const byFile = new Map<string, { score: number; symbols: string[]; reason: string }>();
-          for (const tok of tokens) {
-            for (const hit of search(tok, 10)) {
-              const cur = byFile.get(hit.node.filePath) ?? {
-                score: 0,
-                symbols: [],
-                reason: `Matches "${tok}" in code graph`,
-              };
-              cur.score += hit.score;
-              if (
-                hit.node.kind !== "file" &&
-                !cur.symbols.includes(hit.node.name) &&
-                cur.symbols.length < 3
-              ) {
-                cur.symbols.push(hit.node.name);
-              }
-              byFile.set(hit.node.filePath, cur);
+        case "list_agent_runs":
+          return agentRuns.map((r) => ({ ...r })) satisfies AgentRun[];
+        case "start_agent_run": {
+          const title = String(args.title ?? "").trim();
+          const prompt = String(args.prompt ?? "").trim();
+          if (!title) throw new Error("Add a title for this agent run.");
+          if (!prompt) throw new Error("Add a prompt for this agent run.");
+          const agent = String(args.agent ?? "claude") as AgentId;
+          const agentInfo = agents.find((a) => a.id === agent);
+          if (!agentInfo || !agentInfo.installed) throw new Error(`${agent} is not installed`);
+          const root =
+            (requireProject().root || DEFAULT_PROJECT_ROOT).replace(/\/+$/, "") ||
+            DEFAULT_PROJECT_ROOT;
+          const reusePath =
+            typeof args.worktreePath === "string" && args.worktreePath.trim()
+              ? args.worktreePath.trim()
+              : null;
+          let slug = slugifyForRun(String(args.slug ?? ""), slugifyForRun(title, "agent-run"));
+          let worktreePath: string;
+          if (reusePath) {
+            worktreePath = reusePath;
+          } else {
+            const baseSlug = slug;
+            let attempt = 1;
+            worktreePath = `${root}/.worktrees/${slug}`;
+            while (
+              agentRuns.some((r) => r.worktreePath === worktreePath) ||
+              createdWorktrees.some((w) => w.path === worktreePath) ||
+              MOCK_WORKTREES.some((spec) => `.worktrees/${slug}` === spec.relativePath)
+            ) {
+              attempt += 1;
+              slug = `${baseSlug}-${attempt}`;
+              worktreePath = `${root}/.worktrees/${slug}`;
             }
           }
-          // Sensible fallback suggestions if prompt uses high-level concepts
-          if (byFile.size === 0 && prompt.trim().length > 2) {
-            byFile.set("src/core/config.ts", {
-              score: 3,
-              symbols: ["loadSettings", "saveSettings"],
-              reason: "Core configuration & persistence boundary",
-            });
-            byFile.set("src/lib/ipc.ts", {
-              score: 2.5,
-              symbols: ["callBackend"],
-              reason: "Shared backend IPC bridge",
-            });
-          }
-          return Array.from(byFile.entries())
-            .sort((a, b) => b[1].score - a[1].score)
-            .slice(0, Math.max(1, limit))
-            .map(([path, v]): PredictedPath => ({
-              path,
-              reason: v.reason,
-              symbols: v.symbols,
-              confidence: v.score >= 3 ? "high" : "medium",
-            }));
+          const branch =
+            typeof args.branch === "string" && args.branch.trim()
+              ? args.branch.trim()
+              : `feat/${slug}`;
+          const createdAt = Date.now();
+          const id = `run-${hashId(`${title}:${createdAt}:${agentRuns.length}`)}`;
+          const modelArg =
+            typeof args.model === "string" && args.model.trim()
+              ? args.model.trim()
+              : MODELS[agent] ?? null;
+          const run: AgentRun = {
+            id,
+            title,
+            prompt,
+            agent,
+            model: modelArg,
+            worktreePath,
+            branch,
+            slug,
+            status: "queued",
+            createdAt,
+            startedAt: null,
+            finishedAt: null,
+            exitCode: null,
+            error: null,
+          };
+          agentRuns.push(run);
+          agentRunLogs.set(run.id, "");
+          persistAgentRuns();
+          void simulateAgentRun(run);
+          return { ...run } satisfies AgentRun;
         }
+        case "stop_agent_run": {
+          const runId = String(args.runId ?? "");
+          const run = agentRuns.find((r) => r.id === runId);
+          if (!run) throw new Error(`Agent run not found: ${runId}`);
+          if (run.status === "running" || run.status === "queued") {
+            stoppedRunIds.add(runId);
+            run.status = "cancelled";
+            run.finishedAt = Date.now();
+            run.error = "Stopped by user";
+            const line = "\n[stopped by user]\n";
+            agentRunLogs.set(runId, (agentRunLogs.get(runId) ?? "") + line);
+            persistAgentRuns();
+            emitAgent({ runId, type: "chunk", delta: line, run: { ...run } });
+            emitAgent({ runId, type: "done", message: "Stopped by user", run: { ...run } });
+          }
+          return null;
+        }
+        case "get_agent_run_log": {
+          const runId = String(args.runId ?? "");
+          if (!agentRuns.some((r) => r.id === runId)) {
+            throw new Error(`Agent run not found: ${runId}`);
+          }
+          const raw = agentRunLogs.get(runId) ?? "";
+          const maxChars = Number(args.maxChars ?? 0);
+          if (Number.isFinite(maxChars) && maxChars > 0 && raw.length > maxChars) {
+            return raw.slice(raw.length - Math.floor(maxChars));
+          }
+          return raw;
+        }
+        case "manager_chat": {
+          const requestId = String(args.requestId ?? "");
+          if (!requestId) throw new Error("Missing requestId");
+          const message = String(args.message ?? "").trim();
+          if (!message) throw new Error("Message is empty.");
+          const agent = String(args.agent ?? "claude") as AgentId;
+          const agentInfo = agents.find((a) => a.id === agent);
+          if (!agentInfo || !agentInfo.installed) {
+            emitManager({ requestId, type: "error", message: `${agent} is not installed` });
+            throw new Error(`${agent} is not installed`);
+          }
+          emitManager({ requestId, type: "status", message: `Asking ${agentInfo.name}…` });
+          // One-shot simulated failure for exercising the error/Retry path.
+          if (!managerErrorUsed && /trigger error|\[error\]/i.test(message)) {
+            managerErrorUsed = true;
+            await sleep(220);
+            if (cancelled.has(requestId)) {
+              cancelled.delete(requestId);
+              emitManager({ requestId, type: "error", message: "Cancelled by user" });
+              throw new Error("Cancelled by user");
+            }
+            const failure = "The manager could not reach the coding agent.";
+            emitManager({ requestId, type: "error", message: failure });
+            throw new Error(failure);
+          }
+          const reply = managerReplyFor(message, agent);
+          const chunkCount = 5;
+          for (let i = 0; i < chunkCount; i++) {
+            if (cancelled.has(requestId)) {
+              cancelled.delete(requestId);
+              emitManager({ requestId, type: "error", message: "Cancelled by user" });
+              throw new Error("Cancelled by user");
+            }
+            const start = Math.floor((i * reply.reply.length) / chunkCount);
+            const end = Math.floor(((i + 1) * reply.reply.length) / chunkCount);
+            const slice = reply.reply.slice(start, end);
+            if (slice) emitManager({ requestId, type: "chunk", delta: slice });
+            await sleep(130);
+          }
+          if (cancelled.has(requestId)) {
+            cancelled.delete(requestId);
+            emitManager({ requestId, type: "error", message: "Cancelled by user" });
+            throw new Error("Cancelled by user");
+          }
+          emitManager({ requestId, type: "done", reply });
+          return reply satisfies ManagerChatReply;
+        }
+        case "cancel_manager_chat": {
+          const requestId = String(args.requestId ?? "");
+          if (requestId) cancelled.add(requestId);
+          return null;
+        }
+        case "predict_prompt_paths":
+          return predictPaths(String(args.prompt ?? ""), Number(args.limit ?? 5));
         case "plugin:dialog|open":
           return "/Users/demo/acme-web";
         default:

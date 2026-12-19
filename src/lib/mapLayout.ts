@@ -5,8 +5,16 @@
 
 import type { MapPayload, ModuleLink, ModuleNode } from "../types/wire";
 import { clamp } from "./format";
-import { edgeColor } from "./kindMeta";
+import { edgeColor, edgeLabel } from "./kindMeta";
 import { normalizeFolderPath } from "./tree";
+import { t, tCount } from "../i18n";
+
+/** Approximate rendered width in Latin-character units (CJK glyphs count ~2x). */
+function visualUnits(text: string): number {
+  let units = 0;
+  for (const ch of text) units += ch.charCodeAt(0) > 0x2e7f ? 2 : 1;
+  return units;
+}
 
 export const MAP_BOX_H = 56;
 const H_GAP = 46;
@@ -167,8 +175,21 @@ export function layoutMap(map: MapPayload | null | undefined): MapLayout {
   const byId = new Map(modules.map((m) => [m.id, m]));
   const sizes = new Map<string, { w: number; meta: string }>();
   for (const m of modules) {
-    const meta = `${m.fileCount} files · ${m.symbolCount} sym · ${m.dependents} deps`;
-    const w = clamp(Math.round(Math.max(m.label.length * 7.7 + 46, meta.length * 5.6 + 34)), 172, 352);
+    const filesText = tCount(m.fileCount, "{n} file", "{n} files");
+    const symText = tCount(m.symbolCount, "{n} sym", "{n} sym");
+    const depsText = tCount(m.dependents, "{n} dep", "{n} deps");
+    const meta = `${filesText} · ${symText} · ${depsText}`;
+    const labelText = m.label || m.path || m.id;
+    const w = clamp(
+      Math.round(
+        Math.max(
+          visualUnits(labelText) * 7.7 + 46,
+          visualUnits(meta) * 5.6 + 34,
+        ),
+      ),
+      172,
+      352,
+    );
     sizes.set(m.id, { w, meta });
   }
 
@@ -270,14 +291,16 @@ export function mapEdgeTitle(e: MapEdge): string {
   const l = e.link;
   const kinds = Object.entries(l.kinds ?? {})
     .sort((a, b) => b[1] - a[1])
-    .map(([k, v]) => `${k} ${v}`)
+    .map(([k, v]) => `${edgeLabel(k)} ${v}`)
     .join(", ");
   const pairs = l.pairs ?? [];
-  const lines = pairs.slice(0, 8).map((p) => `${p.from} → ${p.to} (${p.kind})`);
-  const more = pairs.length > 8 ? `\n+${pairs.length - 8} more` : "";
+  const lines = pairs.slice(0, 8).map((p) => `${p.from} → ${p.to} (${edgeLabel(p.kind)})`);
+  const more = pairs.length > 8 ? `\n${t("+{n} more", { n: pairs.length - 8 })}` : "";
+  const linkText = tCount(l.count, "{n} link", "{n} links");
+  const declaredText = t("({n} declared)", { n: l.declared });
   return [
     `${e.from.module.path} → ${e.to.module.path}`,
-    `${l.count} link${l.count === 1 ? "" : "s"}${kinds ? ` · ${kinds}` : ""} (${l.declared} declared)`,
+    `${linkText}${kinds ? ` · ${kinds}` : ""} ${declaredText}`,
     ...(lines.length ? [lines.join("\n") + more] : []),
   ].join("\n");
 }

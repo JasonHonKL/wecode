@@ -4,8 +4,12 @@ use serde::{Deserialize, Serialize};
 
 pub const TARGET_NODE: &str = "node";
 pub const TARGET_FOLDER: &str = "folder";
+pub const TARGET_CHANGE: &str = "change";
+pub const TARGET_CHANGE_SET: &str = "change_set";
 pub const KIND_BRIEF: &str = "brief";
 pub const KIND_FOLDER_SUMMARY: &str = "folder_summary";
+pub const KIND_CHANGE_BRIEF: &str = "change_brief";
+pub const KIND_CHANGE_SET_BRIEF: &str = "change_set_brief";
 
 /// Annotation kind for a target kind (`node` -> `brief`, `folder` -> `folder_summary`).
 pub fn kind_for_target(target_kind: &str) -> Option<&'static str> {
@@ -267,11 +271,50 @@ impl AskEvent {
     }
 }
 
+/// Verdict returned by an agent-judged review rule (`run_agent_rule_check`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRuleVerdict {
+    pub id: String,
+    /// `"pass"` | `"fail"` | `"warn"`.
+    pub status: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AskResult {
     pub thread: ThreadInfo,
     pub reply: ThreadMessage,
+}
+
+/// A symbol that still needs a brief, used by the one-click batch explain job
+/// (`BriefCandidate` in wire.ts).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BriefCandidate {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub qualified_name: String,
+    pub file_path: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    #[serde(default)]
+    pub signature: Option<String>,
+    pub is_exported: bool,
+}
+
+/// Coverage of stored briefs plus the next unexplained symbols (`BriefCoverage` in wire.ts).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BriefCoverage {
+    /// Explainable symbols (function / method / class / interface) in the graph.
+    pub total: usize,
+    /// Symbols that already have at least one stored brief.
+    pub explained: usize,
+    /// Unexplained symbols, in explain order (functions first, then by file/line).
+    pub candidates: Vec<BriefCandidate>,
 }
 
 #[cfg(test)]

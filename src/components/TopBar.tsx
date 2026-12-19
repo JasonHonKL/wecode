@@ -4,6 +4,7 @@ import {
   Code2,
   FolderOpen,
   GitPullRequest,
+  GraduationCap,
   House,
   LogIn,
   Map as MapIcon,
@@ -17,6 +18,8 @@ import {
   Route,
   Search,
   Settings,
+  ShieldCheck,
+  Users,
   Waypoints,
 } from "lucide-react";
 import { getModelForAgent, useAppSettings } from "../lib/appSettings";
@@ -25,6 +28,7 @@ import { usePopover } from "../hooks/usePopover";
 import { computePathConflicts, toggleWatchPanel, useAgentWorkspace } from "../lib/agentWorkspace";
 import type { AgentId, AgentInfo } from "../types/wire";
 import type { ViewId } from "../types/ui";
+import { useI18n } from "../i18n";
 
 const VIEW_TABS: { id: ViewId; label: string; Icon: typeof Waypoints }[] = [
   { id: "graph", label: "Graph", Icon: Waypoints },
@@ -32,6 +36,10 @@ const VIEW_TABS: { id: ViewId; label: string; Icon: typeof Waypoints }[] = [
   { id: "map", label: "Map", Icon: MapIcon },
   { id: "flow", label: "Flow", Icon: Route },
   { id: "entries", label: "Entries", Icon: LogIn },
+  { id: "review", label: "Review", Icon: GitPullRequest },
+  { id: "agents", label: "Agents", Icon: Users },
+  { id: "rules", label: "Rules", Icon: ShieldCheck },
+  { id: "learn", label: "Learn", Icon: GraduationCap },
 ];
 
 interface TopBarProps {
@@ -80,6 +88,7 @@ export function TopBar({
   onToggleInspector,
   hasSelection = true,
 }: TopBarProps) {
+  const { t } = useI18n();
   const project = usePopover<HTMLDivElement>();
   // Subscribe so the model portion of the chip updates as soon as settings change.
   useAppSettings();
@@ -95,10 +104,12 @@ export function TopBar({
   const model = selectedInfo ? getModelForAgent(selectedInfo.id) : null;
 
   const agentChipTitle = selectedInfo
-    ? `Coding agent: ${agentName}${model ? ` · ${model}` : " · CLI default"} — open Settings`
+    ? model
+      ? t("Coding agent: {agent} · {model} — open Settings", { agent: agentName, model })
+      : t("Coding agent: {agent} · CLI default — open Settings", { agent: agentName })
     : detecting
-      ? "Detecting coding agents…"
-      : "No coding agent detected — open Settings";
+      ? t("Detecting coding agents…")
+      : t("No coding agent detected — open Settings");
 
   const showSidebar = !sidebarCollapsed;
 
@@ -109,8 +120,8 @@ export function TopBar({
           type="button"
           className="icon-btn topbar-sidebar-toggle"
           onClick={onToggleSidebar}
-          title={showSidebar ? "Hide sidebar" : "Show sidebar"}
-          aria-label={showSidebar ? "Hide sidebar" : "Show sidebar"}
+          title={showSidebar ? t("Hide sidebar") : t("Show sidebar")}
+          aria-label={showSidebar ? t("Hide sidebar") : t("Show sidebar")}
           aria-pressed={showSidebar}
         >
           {showSidebar ? <PanelLeftClose size={16} /> : <PanelLeft size={16} />}
@@ -140,7 +151,7 @@ export function TopBar({
           {project.open ? (
             <div className="popover project-popover" role="menu">
               <div className="popover-head">
-                <span>Project</span>
+                <span>{t("Project")}</span>
               </div>
               <div className="popover-path" title={projectRoot}>
                 {projectRoot}
@@ -154,7 +165,7 @@ export function TopBar({
                   onOpenAnother();
                 }}
               >
-                <FolderOpen size={14} /> Open another folder…
+                <FolderOpen size={14} /> {t("Open another folder…")}
               </button>
               <button
                 type="button"
@@ -167,7 +178,7 @@ export function TopBar({
                 disabled={indexing}
               >
                 <RefreshCw size={14} className={indexing ? "spin" : ""} />{" "}
-                {indexing ? "Indexing…" : "Reindex project"}
+                {indexing ? t("Indexing…") : t("Reindex project")}
               </button>
               <div className="popover-sep" />
               <button
@@ -179,25 +190,27 @@ export function TopBar({
                   onGoHome();
                 }}
               >
-                <House size={14} /> Back to start
+                <House size={14} /> {t("Back to start")}
               </button>
             </div>
           ) : null}
         </div>
       </div>
 
-      <nav className="topbar-tabs" role="tablist" aria-label="Views">
+      <nav className="topbar-tabs" role="tablist" aria-label={t("Views")}>
         {VIEW_TABS.map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
             role="tab"
             aria-selected={view === id}
+            aria-label={t(label)}
+            title={t(label)}
             className={`view-tab${view === id ? " is-active" : ""}`}
             onClick={() => onViewChange(id)}
           >
             <Icon size={14} />
-            <span>{label}</span>
+            <span>{t(label)}</span>
           </button>
         ))}
       </nav>
@@ -206,11 +219,11 @@ export function TopBar({
         type="button"
         className="topbar-search"
         onClick={onOpenPalette}
-        title={`Search symbols (${shortcut})`}
-        aria-label="Search symbols"
+        title={t("Search symbols ({shortcut})", { shortcut })}
+        aria-label={t("Search symbols")}
       >
         <Search size={14} className="topbar-search-icon" />
-        <span className="topbar-search-text">Search symbols…</span>
+        <span className="topbar-search-text">{t("Search symbols…")}</span>
         <kbd className="topbar-kbd">{shortcut}</kbd>
       </button>
 
@@ -224,7 +237,7 @@ export function TopBar({
         >
           <Bot size={14} className="settings-agent-chip-icon" aria-hidden="true" />
           {detecting ? (
-            <span className="settings-agent-chip-label">Detecting…</span>
+            <span className="settings-agent-chip-label">{t("Detecting…")}</span>
           ) : selectedInfo ? (
             <>
               <span className="settings-agent-chip-name">{agentName}</span>
@@ -240,7 +253,7 @@ export function TopBar({
               ) : null}
             </>
           ) : (
-            <span className="settings-agent-chip-label">No agent</span>
+            <span className="settings-agent-chip-label">{t("No agent")}</span>
           )}
           <span
             className={`status-dot ${
@@ -253,8 +266,8 @@ export function TopBar({
           type="button"
           className="icon-btn topbar-inspector-toggle"
           onClick={onToggleInspector}
-          title={inspectorCollapsed ? "Show inspector" : "Hide inspector"}
-          aria-label={inspectorCollapsed ? "Show inspector" : "Hide inspector"}
+          title={inspectorCollapsed ? t("Show inspector") : t("Hide inspector")}
+          aria-label={inspectorCollapsed ? t("Show inspector") : t("Hide inspector")}
           aria-pressed={!inspectorCollapsed}
           disabled={focusMode || !hasSelection}
         >
@@ -265,8 +278,8 @@ export function TopBar({
           type="button"
           className={`icon-btn settings-topbar-btn${focusMode ? " is-active" : ""}`}
           onClick={onToggleFocus}
-          title={focusMode ? "Exit focus mode" : "Focus mode — hide panels"}
-          aria-label={focusMode ? "Exit focus mode" : "Focus mode — hide panels"}
+          title={focusMode ? t("Exit focus mode") : t("Focus mode — hide panels")}
+          aria-label={focusMode ? t("Exit focus mode") : t("Focus mode — hide panels")}
           aria-pressed={focusMode}
         >
           {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
@@ -276,8 +289,8 @@ export function TopBar({
           type="button"
           className="icon-btn settings-topbar-btn"
           onClick={onOpenSettings}
-          title="Settings"
-          aria-label="Settings"
+          title={t("Settings")}
+          aria-label={t("Settings")}
         >
           <Settings size={16} />
         </button>
@@ -287,10 +300,10 @@ export function TopBar({
           className="btn btn-ghost btn-sm topbar-reindex"
           onClick={onReindex}
           disabled={indexing}
-          title="Rebuild the code graph from source"
+          title={t("Rebuild the code graph from source")}
         >
           <RefreshCw size={13} className={indexing ? "spin" : ""} />
-          <span className="topbar-reindex-label">{indexing ? "Indexing…" : "Reindex"}</span>
+          <span className="topbar-reindex-label">{indexing ? t("Indexing…") : t("Reindex")}</span>
         </button>
 
         <button

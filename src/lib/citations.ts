@@ -1,5 +1,6 @@
 import type { Citation, EdgeInfo, RelatedEdge } from "../types/wire";
-import { edgePriority } from "./kindMeta";
+import { t } from "../i18n";
+import { edgeLabel, edgePriority } from "./kindMeta";
 
 export function citationText(c: Citation): string {
   const file = (c.file ?? "").trim();
@@ -13,9 +14,9 @@ export function citationText(c: Citation): string {
   }
   if (c.nodeId) {
     const label = (c.label ?? "").trim();
-    return label || `symbol ${c.nodeId.slice(0, 8)}`;
+    return label || t("symbol {id}", { id: c.nodeId.slice(0, 8) });
   }
-  return (c.label ?? "").trim() || "reference";
+  return (c.label ?? "").trim() || t("reference");
 }
 
 export interface CitationLocation {
@@ -40,7 +41,7 @@ export function isCitationClickable(c: Citation): boolean {
 export function citationTitle(c: Citation): string {
   const parts = [citationText(c)];
   if (c.label?.trim()) parts.push(c.label.trim());
-  if (c.nodeId) parts.push(`node ${c.nodeId}`);
+  if (c.nodeId) parts.push(t("node {id}", { id: c.nodeId }));
   return parts.join(" · ");
 }
 
@@ -83,7 +84,7 @@ export function groupRelated(related: RelatedEdge[], excludeKinds?: string[]): R
 export function edgeSummary(edges: EdgeInfo[]): string {
   if (edges.length === 0) return "";
   const first = edges[0];
-  const base = first.kind === "calls" ? "calls" : String(first.kind);
+  const base = edgeLabel(first.kind);
   const line = first.line != null ? ` · L${first.line}` : "";
   return edges.length > 1 ? `${base} ×${edges.length}` : `${base}${line}`;
 }

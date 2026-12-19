@@ -9,7 +9,8 @@ import {
   Route,
 } from "lucide-react";
 import { getEntryPoints } from "../../lib/ipc";
-import { dependentsLabel, entryFileMeta } from "../../lib/entries";
+import { dependentsLabel, entryFileMeta, rootKindLabel } from "../../lib/entries";
+import { useI18n } from "../../i18n";
 import { basename, dirname, errMsg, formatNumber, shortenPath } from "../../lib/format";
 import type { EntryHub, EntryPointFile, EntryPointsPayload } from "../../types/wire";
 import type { Selection } from "../../types/ui";
@@ -34,6 +35,7 @@ interface FileRowsProps {
 }
 
 function EntryFileRows({ rows, test = false, selection, onOpenNode }: FileRowsProps) {
+  const { t } = useI18n();
   return (
     <div className="entry-card" role="list">
       {rows.map((row) => {
@@ -51,7 +53,7 @@ function EntryFileRows({ rows, test = false, selection, onOpenNode }: FileRowsPr
               type="button"
               className="entry-row-main"
               onClick={() => onOpenNode(row.node.id)}
-              title={`Open ${filePath} in Symbol view`}
+              title={t("Open {path} in Symbol view", { path: filePath })}
             >
               <KindGlyph kind={row.node.kind === "file" ? "file" : row.node.kind} size="sm" />
               <span className="entry-row-body">
@@ -60,8 +62,8 @@ function EntryFileRows({ rows, test = false, selection, onOpenNode }: FileRowsPr
                     {base}
                   </span>
                   {test ? (
-                    <span className="entry-root-pill entry-root-pill--test" title="Test file">
-                      test
+                    <span className="entry-root-pill entry-root-pill--test" title={t("Test file")}>
+                      {rootKindLabel("test")}
                     </span>
                   ) : null}
                   {dir ? (
@@ -89,6 +91,7 @@ interface HubRowsProps {
 }
 
 function EntryHubRows({ rows, selection, onOpenNode, onTraceNode }: HubRowsProps) {
+  const { t } = useI18n();
   return (
     <div className="entry-card" role="list">
       {rows.map((hub) => {
@@ -105,7 +108,7 @@ function EntryHubRows({ rows, selection, onOpenNode, onTraceNode }: HubRowsProps
               type="button"
               className="entry-row-main entry-hub-main"
               onClick={() => onOpenNode(hub.node.id)}
-              title={`${label}\n${loc}\nOpen in Symbol view`}
+              title={`${label}\n${loc}\n${t("Open in Symbol view")}`}
             >
               <KindGlyph kind={hub.node.kind} size="sm" />
               <span className="entry-row-body">
@@ -123,7 +126,9 @@ function EntryHubRows({ rows, selection, onOpenNode, onTraceNode }: HubRowsProps
               </span>
               <span
                 className="entry-hub-deps"
-                title={`${formatNumber(hub.dependents)} distinct callers or referrers`}
+                title={t("{n} distinct callers or referrers", {
+                n: formatNumber(hub.dependents),
+              })}
               >
                 {dependentsLabel(hub.dependents)}
               </span>
@@ -132,9 +137,9 @@ function EntryHubRows({ rows, selection, onOpenNode, onTraceNode }: HubRowsProps
               type="button"
               className="entry-row-action"
               onClick={() => onTraceNode(hub.node.id)}
-              title={`Show entry → ${hub.node.name} call paths in Flow`}
+              title={t("Show entry → {name} call paths in Flow", { name: hub.node.name })}
             >
-              <Route size={12} /> Entry paths
+              <Route size={12} /> {t("Entry paths")}
             </button>
           </div>
         );
@@ -144,8 +149,9 @@ function EntryHubRows({ rows, selection, onOpenNode, onTraceNode }: HubRowsProps
 }
 
 function EntriesSkeleton() {
+  const { t } = useI18n();
   return (
-    <div className="entries-skeleton" role="status" aria-label="Loading entry points">
+    <div className="entries-skeleton" role="status" aria-label={t("Loading entry points")}>
       {[0, 1, 2].map((section) => (
         <div key={section} className="entry-section">
           <div className="entry-section-head">
@@ -187,6 +193,7 @@ export function EntriesView({
   onReindex,
   indexing,
 }: EntriesViewProps) {
+  const { t } = useI18n();
   const [data, setData] = useState<EntryPointsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -223,27 +230,27 @@ export function EntriesView({
       <div className="entries-inner">
         <div className="entries-header">
           <div className="entries-eyebrow-row">
-            <div className="eyebrow">Entry points</div>
+            <div className="eyebrow">{t("Entry points")}</div>
             {refreshing ? (
               <span className="entries-refreshing">
-                <LoaderCircle size={11} className="spin" /> Refreshing…
+                <LoaderCircle size={11} className="spin" /> {t("Refreshing…")}
               </span>
             ) : null}
           </div>
-          <h1 className="entries-title">Where execution starts</h1>
+          <h1 className="entries-title">{t("Where execution starts")}</h1>
           <p className="entries-sub">
-            Entry points are derived from the graph — module-level calls, test files and incoming
-            references — never declared. Click a file or symbol to open it, or trace the call paths
-            that reach a hub.
+            {t("Entry points are derived from the graph — module-level calls, test files and incoming references — never declared. Click a file or symbol to open it, or trace the call paths that reach a hub.")}
           </p>
         </div>
 
         {error ? (
           <div className="banner banner--error entries-error" role="alert">
             <AlertTriangle size={15} />
-            <span className="banner-grow">Couldn’t load entry points: {error}</span>
+            <span className="banner-grow">
+              {t("Couldn’t load entry points: {error}", { error })}
+            </span>
             <button type="button" className="link-btn" onClick={reload}>
-              Retry
+              {t("Retry")}
             </button>
           </div>
         ) : null}
@@ -256,10 +263,9 @@ export function EntriesView({
               <div className="entry-empty-icon" aria-hidden="true">
                 <LogIn size={20} />
               </div>
-              <div className="entry-empty-title">No entry points detected yet</div>
+              <div className="entry-empty-title">{t("No entry points detected yet")}</div>
               <p className="entry-empty-text">
-                The graph didn’t surface any module-level calls, test files or hubs. Reindex the
-                project to rebuild the graph — entry points are computed from it on every load.
+                {t("The graph didn’t surface any module-level calls, test files or hubs. Reindex the project to rebuild the graph — entry points are computed from it on every load.")}
               </p>
               <button
                 type="button"
@@ -268,7 +274,7 @@ export function EntriesView({
                 disabled={indexing}
               >
                 <RefreshCw size={13} className={indexing ? "spin" : ""} />
-                {indexing ? "Indexing…" : "Reindex project"}
+                {indexing ? t("Indexing…") : t("Reindex project")}
               </button>
             </div>
           ) : (
@@ -276,22 +282,24 @@ export function EntriesView({
               <section className="entry-section" aria-labelledby="entries-section-toplevel">
                 <div className="entry-section-head">
                   <div className="entry-section-copy">
-                    <div className="section-label">Entry files — module-level execution</div>
+                    <div className="section-label">{t("Entry files — module-level execution")}</div>
                     <h2 className="entry-section-title" id="entries-section-toplevel">
-                      Code that runs when the module loads
+                      {t("Code that runs when the module loads")}
                     </h2>
                     <p className="entry-section-sub">
-                      “Top-level” means code outside any named function — it executes as soon as the
-                      module is imported.
+                      {t("“Top-level” means code outside any named function — it executes as soon as the module is imported.")}
                     </p>
                   </div>
-                  <span className="entry-section-count" title="Entry files with module-level calls">
+                  <span
+                    className="entry-section-count"
+                    title={t("Entry files with module-level calls")}
+                  >
                     {topLevel.length}
                   </span>
                 </div>
                 {topLevel.length === 0 ? (
                   <div className="entry-section-empty">
-                    No module-level entry files detected in this graph.
+                    {t("No module-level entry files detected in this graph.")}
                   </div>
                 ) : (
                   <EntryFileRows rows={topLevel} selection={selection} onOpenNode={onOpenNode} />
@@ -301,21 +309,24 @@ export function EntriesView({
               <section className="entry-section" aria-labelledby="entries-section-tests">
                 <div className="entry-section-head">
                   <div className="entry-section-copy">
-                    <div className="section-label">Tests</div>
+                    <div className="section-label">{t("Tests")}</div>
                     <h2 className="entry-section-title" id="entries-section-tests">
-                      Test entry points
+                      {t("Test entry points")}
                     </h2>
                     <p className="entry-section-sub">
-                      Files matching test patterns (<code>.test.</code>, <code>.spec.</code>,{" "}
-                      <code>__tests__</code>) — the suite starts here.
+                      {t("Files matching test patterns (")}
+                      <code>.test.</code>, <code>.spec.</code>, <code>__tests__</code>
+                      {t(") — the suite starts here.")}
                     </p>
                   </div>
-                  <span className="entry-section-count" title="Test files">
+                  <span className="entry-section-count" title={t("Test files")}>
                     {tests.length}
                   </span>
                 </div>
                 {tests.length === 0 ? (
-                  <div className="entry-section-empty">No test files detected in this graph.</div>
+                  <div className="entry-section-empty">
+                    {t("No test files detected in this graph.")}
+                  </div>
                 ) : (
                   <EntryFileRows rows={tests} test selection={selection} onOpenNode={onOpenNode} />
                 )}
@@ -324,22 +335,21 @@ export function EntriesView({
               <section className="entry-section" aria-labelledby="entries-section-hubs">
                 <div className="entry-section-head">
                   <div className="entry-section-copy">
-                    <div className="section-label">Most depended on (hubs)</div>
+                    <div className="section-label">{t("Most depended on (hubs)")}</div>
                     <h2 className="entry-section-title" id="entries-section-hubs">
-                      Symbols with the most dependents
+                      {t("Symbols with the most dependents")}
                     </h2>
                     <p className="entry-section-sub">
-                      Ranked by distinct incoming callers and referrers. Open one, or trace the entry
-                      paths that reach it.
+                      {t("Ranked by distinct incoming callers and referrers. Open one, or trace the entry paths that reach it.")}
                     </p>
                   </div>
-                  <span className="entry-section-count" title="Most depended-on symbols">
+                  <span className="entry-section-count" title={t("Most depended-on symbols")}>
                     {hubs.length}
                   </span>
                 </div>
                 {hubs.length === 0 ? (
                   <div className="entry-section-empty">
-                    No incoming references found — hubs appear once symbols call each other.
+                    {t("No incoming references found — hubs appear once symbols call each other.")}
                   </div>
                 ) : (
                   <EntryHubRows
@@ -354,8 +364,7 @@ export function EntriesView({
               <div className="entry-footnote">
                 <Info size={13} aria-hidden="true" />
                 <span>
-                  Derived from the graph — module-level calls, test files and incoming references —
-                  never declared. Reindex after large changes to refresh entry points.
+                  {t("Derived from the graph — module-level calls, test files and incoming references — never declared. Reindex after large changes to refresh entry points.")}
                 </span>
               </div>
             </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, AlertTriangle, PanelRightOpen } from "lucide-react";
+import { AlertCircle, AlertTriangle, ArrowLeft, PanelRightOpen } from "lucide-react";
 import { AgentEventsProvider } from "./hooks/useAgentEvents";
 import { useProject } from "./hooks/useProject";
 import { useMap } from "./hooks/useMap";
@@ -9,6 +9,7 @@ import { errMsg } from "./lib/format";
 import { fetchNodeDetail, resolveFileNodeId } from "./lib/nodes";
 import { normalizeFolderPath, normalizeTree } from "./lib/tree";
 import { refreshOpenPrs, toggleWatchPanel, useAgentWorkspace } from "./lib/agentWorkspace";
+import { useI18n } from "./i18n";
 import type { AgentId, Citation, NodeRef } from "./types/wire";
 import type { ToastItem, ToastKind, ViewId } from "./types/ui";
 import { AgentWatchPanel } from "./components/AgentWatchPanel";
@@ -23,13 +24,28 @@ import { Toasts } from "./components/Toasts";
 import { TopBar } from "./components/TopBar";
 import { AgentPlanGraphView } from "./components/views/AgentPlanGraphView";
 import { EntriesView } from "./components/views/EntriesView";
-import { FlowView } from "./components/views/FlowView";
+import { FlowView, type FlowLaunch } from "./components/views/FlowView";
 import { GraphView } from "./components/views/GraphView";
 import { MapView } from "./components/views/MapView";
 import { OverviewView } from "./components/views/OverviewView";
+import { AgentsView } from "./components/views/AgentsView";
+import { PrReviewView } from "./components/views/PrReviewView";
+import { RulesView } from "./components/views/RulesView";
+import { LearnView } from "./components/views/LearnView";
+import { resetReviewSession } from "./lib/reviewSession";
 import { SymbolView } from "./components/views/SymbolView";
 
-const KNOWN_VIEWS: ViewId[] = ["graph", "symbol", "map", "flow", "entries"];
+const KNOWN_VIEWS: ViewId[] = [
+  "graph",
+  "symbol",
+  "map",
+  "flow",
+  "entries",
+  "review",
+  "agents",
+  "rules",
+  "learn",
+];
 const INSPECTOR_COLLAPSED_KEY = "wecode.inspectorCollapsed";
 
 function readInspectorCollapsed(): boolean {
@@ -50,6 +66,7 @@ export default function App() {
 }
 
 function AppRoot() {
+  const { t } = useI18n();
   const ctrl = useProject();
   const {
     boot,
@@ -93,6 +110,17 @@ function AppRoot() {
   const agentWs = useAgentWorkspace();
   const [activeView, setActiveView] = useState<ViewId>("graph");
   const [showStatsOverview, setShowStatsOverview] = useState(false);
+  // One-shot handoff from Agents → Review (preselected worktree, keyed by nonce).
+  const [reviewWorktree, setReviewWorktree] = useState<{ path: string; nonce: number } | null>(
+    null,
+  );
+  const reviewWorktreeSeqRef = useRef(0);
+  // Marker set when leaving Review via a symbol/graph link; shows "Back to Review" while away.
+  const [reviewReturn, setReviewReturn] = useState<{ nonce: number } | null>(null);
+  const reviewReturnSeqRef = useRef(0);
+  // One-shot intent from Entries → "Entry paths"; cleared on normal tab navigation.
+  const [flowLaunch, setFlowLaunch] = useState<FlowLaunch | null>(null);
+  const flowLaunchSeqRef = useRef(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
     () => typeof window !== "undefined" && window.innerWidth < 1060,
@@ -169,6 +197,9 @@ function AppRoot() {
     prevEpochRef.current = projectEpoch;
     reset();
     setActiveView("graph");
+    setReviewWorktree(null);
+    setReviewReturn(null);
+    resetReviewSession();
     setPaletteOpen(false);
   }, [project?.root, projectEpoch, reset]);
 
@@ -221,6 +252,33 @@ function AppRoot() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [focusMode, settingsOpen, paletteOpen]);
+
+  const handleViewChange = useCallback((view: ViewId) => {
+    setFlowLaunch(null);
+    // A normal top-bar click on Review clears any stale Agents handoff and return marker.
+    if (view === "review") {
+      setReviewWorktree(null);
+      setReviewReturn(null);
+    }
+    setActiveView(view);
+  }, []);
+
+  const openReviewForWorktree = useCallback((worktreePath: string) => {
+    reviewWorktreeSeqRef.current += 1;
+    setReviewWorktree({ path: worktreePath, nonce: reviewWorktreeSeqRef.current });
+    setReviewReturn(null);
+    setActiveView("review");
+  }, []);
+
+  // Reindexing invalidates any Review return marker.
+  useEffect(() => {
+    if (indexing) setReviewReturn(null);
+  }, [indexing]);
+
+  // Leaving Flow consumes any pending launch intent.
+  useEffect(() => {
+    if (activeView !== "flow") setFlowLaunch(null);
+  }, [activeView]);
 
   const openSettings = useCallback(() => setSettingsOpen(true), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
@@ -275,10 +333,39 @@ function AppRoot() {
   );
   const traceEntryPaths = useCallback(
     (id: string) => {
+      flowLaunchSeqRef.current += 1;
+      setFlowLaunch({ mode: "entries", nonce: flowLaunchSeqRef.current });
       selectNode(id, { view: "flow" });
     },
     [selectNode],
   );
+
+  // Leaving Review through a symbol/graph link remembers a one-click way back.
+  const openSymbolFromReview = useCallback(
+    (id: string) => {
+      setReviewWorktree(null);
+      reviewReturnSeqRef.current += 1;
+      setReviewReturn({ nonce: reviewReturnSeqRef.current });
+      openSymbol(id);
+    },
+    [openSymbol],
+  );
+
+  const openInGraphFromReview = useCallback(
+    (id: string) => {
+      setReviewWorktree(null);
+      reviewReturnSeqRef.current += 1;
+      setReviewReturn({ nonce: reviewReturnSeqRef.current });
+      focusInGraph(id);
+    },
+    [focusInGraph],
+  );
+
+  const backToReview = useCallback(() => {
+    setFlowLaunch(null);
+    setReviewReturn(null);
+    setActiveView("review");
+  }, []);
 
   const openFileNode = useCallback(
     async (filePath: string, fileNodeId: string | null) => {
@@ -287,12 +374,17 @@ function AppRoot() {
         try {
           id = await resolveFileNodeId(filePath);
         } catch (e) {
-          pushToast("error", `Couldn’t locate the file node: ${errMsg(e)}`);
+          pushToast("error", t("Couldn’t locate the file node: {error}", { error: errMsg(e) }));
           return;
         }
       }
       if (!id) {
-        pushToast("info", `No file node found for ${filePath}. Reindex the project and try again.`);
+        pushToast(
+          "info",
+          t("No file node found for {path}. Reindex the project and try again.", {
+            path: filePath,
+          }),
+        );
         return;
       }
       selectNode(id, { view: "symbol" });
@@ -346,11 +438,11 @@ function AppRoot() {
           }
         }
         if (seq === citationSeqRef.current) {
-          pushToast("info", "That citation couldn’t be located in the current graph.");
+          pushToast("info", t("That citation couldn’t be located in the current graph."));
         }
       } catch (e) {
         if (seq === citationSeqRef.current) {
-          pushToast("error", `Couldn’t open citation: ${errMsg(e)}`);
+          pushToast("error", t("Couldn’t open citation: {error}", { error: errMsg(e) }));
         }
       }
     },
@@ -360,14 +452,17 @@ function AppRoot() {
   const handleOpenAnother = useCallback(async () => {
     const res = await openFolder();
     if (!res.ok && !res.canceled) {
-      pushToast("error", `Couldn’t open folder: ${res.error ?? "unknown error"}`);
+      pushToast(
+        "error",
+        t("Couldn’t open folder: {error}", { error: res.error ?? t("unknown error") }),
+      );
     }
   }, [openFolder, pushToast]);
 
   const handleChooseAgent = useCallback(
     async (id: AgentId) => {
       const err = await chooseAgent(id);
-      if (err) pushToast("error", `Couldn’t save agent preference: ${err}`);
+      if (err) pushToast("error", t("Couldn’t save agent preference: {error}", { error: err }));
     },
     [chooseAgent, pushToast],
   );
@@ -515,9 +610,11 @@ function AppRoot() {
           selection={selection}
           onSelectNode={selectNodeStay}
           refreshTick={refreshTick}
+          launch={flowLaunch}
+          sessionKey={project.root}
         />
       );
-    } else {
+    } else if (activeView === "entries") {
       mainContent = (
         <EntriesView
           refreshTick={refreshTick}
@@ -526,6 +623,47 @@ function AppRoot() {
           onTraceNode={traceEntryPaths}
           onReindex={() => void startIndex()}
           indexing={indexing}
+        />
+      );
+    } else if (activeView === "review") {
+      mainContent = (
+        <PrReviewView
+          refreshTick={refreshTick}
+          agents={agents}
+          agentsLoading={agentsLoading}
+          agentsError={agentsError}
+          selectedAgent={selectedAgent}
+          onOpenSymbol={openSymbolFromReview}
+          onOpenInGraph={openInGraphFromReview}
+          onOpenRules={() => setActiveView("rules")}
+          initialWorktreePath={reviewWorktree?.path ?? null}
+          initialWorktreeNonce={reviewWorktree?.nonce ?? 0}
+        />
+      );
+    } else if (activeView === "agents") {
+      mainContent = (
+        <AgentsView
+          refreshTick={refreshTick}
+          projectRoot={project.root}
+          agents={agents}
+          agentsLoading={agentsLoading}
+          agentsError={agentsError}
+          selectedAgent={selectedAgent}
+          onChooseAgent={(id) => void handleChooseAgent(id)}
+          onOpenReview={openReviewForWorktree}
+        />
+      );
+    } else if (activeView === "rules") {
+      mainContent = <RulesView />;
+    } else {
+      mainContent = (
+        <LearnView
+          projectName={project.name}
+          projectRoot={project.root}
+          refreshTick={refreshTick}
+          anyAgent={installedAgents.length > 0}
+          onOpenView={handleViewChange}
+          onOpenNode={openSymbol}
         />
       );
     }
@@ -540,7 +678,7 @@ function AppRoot() {
           projectName={project.name}
           projectRoot={project.root}
           view={activeView}
-          onViewChange={setActiveView}
+          onViewChange={handleViewChange}
           onOpenPalette={openPalette}
           agents={agents}
           agentsLoading={agentsLoading}
@@ -564,9 +702,11 @@ function AppRoot() {
           {!indexing && indexError ? (
             <div className="banner banner--error banner--strip" role="alert">
               <AlertCircle size={14} />
-              <span className="banner-grow">Indexing failed: {indexError}</span>
+              <span className="banner-grow">
+                {t("Indexing failed: {error}", { error: indexError })}
+              </span>
               <button type="button" className="link-btn" onClick={clearIndexError}>
-                Dismiss
+                {t("Dismiss")}
               </button>
             </div>
           ) : null}
@@ -576,9 +716,11 @@ function AppRoot() {
           {dataError ? (
             <div className="banner banner--warn banner--strip" role="status">
               <AlertTriangle size={14} />
-              <span className="banner-grow">Couldn’t refresh graph data: {dataError}</span>
+              <span className="banner-grow">
+                {t("Couldn’t refresh graph data: {error}", { error: dataError })}
+              </span>
               <button type="button" className="link-btn" onClick={reloadData}>
-                Retry
+                {t("Retry")}
               </button>
             </div>
           ) : null}
@@ -599,7 +741,23 @@ function AppRoot() {
             />
           ) : null}
 
-          <main className="main-area">{mainContent}</main>
+          <main className="main-area">
+            {activeView !== "review" && reviewReturn ? (
+              <div className="review-return-bar">
+                <button
+                  type="button"
+                  className="review-return-pill"
+                  onClick={backToReview}
+                  aria-label={t("Back to Review")}
+                  title={t("Return to Review with your worktree and focused change")}
+                >
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  <span>{t("Back to Review")}</span>
+                </button>
+              </div>
+            ) : null}
+            <div className="main-area-content">{mainContent}</div>
+          </main>
 
           {!focusMode && agentWs.panelOpen ? (
             <AgentWatchPanel
@@ -650,12 +808,12 @@ function AppRoot() {
               type="button"
               className="inspector-rail"
               onClick={() => setInspectorCollapsed(false)}
-              title="Show inspector"
-              aria-label="Show inspector"
+              title={t("Show inspector")}
+              aria-label={t("Show inspector")}
             >
               <PanelRightOpen size={15} aria-hidden="true" />
               <span className="inspector-rail-label" aria-hidden="true">
-                Inspector
+                {t("Inspector")}
               </span>
             </button>
           ) : null}
@@ -668,7 +826,7 @@ function AppRoot() {
     <div className="app">
       {boot === "loading" ? <BootSplash /> : null}
       {boot === "error" ? (
-        <BootErrorScreen message={bootError ?? "Unknown error"} onRetry={retryBoot} />
+        <BootErrorScreen message={bootError ?? t("Unknown error")} onRetry={retryBoot} />
       ) : null}
       {landingVisible ? (
         <Landing

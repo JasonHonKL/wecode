@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   AlertTriangle,
   ChevronRight,
@@ -8,12 +16,19 @@ import {
   Sparkles,
   Square,
 } from "lucide-react";
-import { cancelExplain, explainTarget, getAnnotation } from "../lib/ipc";
-import { agentDisplayName, errMsg, formatRelativeTime, formatTimestamp, genRequestId } from "../lib/format";
+import { getAnnotation } from "../lib/ipc";
+import { agentDisplayName, errMsg, formatRelativeTime, formatTimestamp } from "../lib/format";
 import { normalizeBrief } from "../lib/brief";
-import { setBriefPresence } from "../lib/caches";
-import { getModelForAgent, useAppSettings } from "../lib/appSettings";
-import { useAgentEvents } from "../hooks/useAgentEvents";
+import { getModelForAgent, getUiLanguage, useAppSettings } from "../lib/appSettings";
+import { useI18n } from "../i18n";
+import {
+  briefRunKey,
+  cancelBriefRun,
+  dismissBriefRunError,
+  getBriefRunState,
+  startBriefRun,
+  subscribeBriefRun,
+} from "../lib/briefRuns";
 import type { AgentId, AgentInfo, AnnotationRecord, Citation, TargetKind } from "../types/wire";
 import { AgentSelect, agentNameMap } from "./AgentSelect";
 import { CitationList } from "./Citations";
@@ -31,25 +46,12 @@ interface BriefPanelProps {
   onNavigateCitation: (citation: Citation) => void;
 }
 
-interface ActiveRun {
-  requestId: string;
-  cancelled: boolean;
-  unsub: (() => void) | null;
-}
-
-interface RunView {
-  requestId: string;
-  status: string;
-  startedAt: number;
-  running: boolean;
-  error: string | null;
-}
-
 type Phase = "loading" | "empty" | "ready" | "error";
 
 function BriefSkeleton() {
+  const { t } = useI18n();
   return (
-    <div className="brief-skeleton" aria-label="Loading brief">
+    <div className="brief-skeleton" aria-label={t("Loading brief")}>
       <span className="skel skel-line" style={{ width: 64 }} />
       <span className="skel skel-line" style={{ width: "92%" }} />
       <span className="skel skel-line" style={{ width: "84%" }} />
@@ -62,12 +64,16 @@ function BriefSkeleton() {
 }
 
 function ConfidenceMeta({ level }: { level: string }) {
+  const { t } = useI18n();
   const conf = level === "high" || level === "medium" || level === "low" ? level : "low";
   const label = conf.charAt(0).toUpperCase() + conf.slice(1);
   return (
-    <span className={`brief-confidence brief-confidence--${conf}`} title={`Model confidence: ${conf}`}>
+    <span
+      className={`brief-confidence brief-confidence--${conf}`}
+      title={t("Model confidence: {level}", { level: t(conf) })}
+    >
       <span className="brief-confidence-dot" aria-hidden="true" />
-      {label} confidence
+      {t(`${label} confidence`)}
     </span>
   );
 }
@@ -113,29 +119,39 @@ export function BriefPanel({
   onRefreshAgents,
   onNavigateCitation,
 }: BriefPanelProps) {
-  const { subscribeExplain } = useAgentEvents();
+  const { t, lang } = useI18n();
   useAppSettings();
   const [record, setRecord] = useState<AnnotationRecord | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadNonce, setLoadNonce] = useState(0);
-  const [run, setRun] = useState<RunView | null>(null);
-  const [raw, setRaw] = useState("");
   const [now, setNow] = useState(() => Date.now());
-  const [briefRev, setBriefRev] = useState(0);
-  const activeRef = useRef<ActiveRun | null>(null);
   const rawBoxRef = useRef<HTMLPreElement | null>(null);
 
+  // Runs live in the module-level store; this panel only reflects the run for its key.
+  const runKey = briefRunKey(targetKind, targetId, lang);
+  const subscribeRun = useCallback(
+    (listener: () => void) => subscribeBriefRun(runKey, listener),
+    [runKey],
+  );
+  const getRunSnapshot = useCallback(() => getBriefRunState(runKey), [runKey]);
+  const runState = useSyncExternalStore(subscribeRun, getRunSnapshot, getRunSnapshot);
+
   const agentNames = useMemo(() => agentNameMap(agents), [agents]);
-  const agentLabel = selectedAgent ? agentNames[selectedAgent] ?? agentDisplayName(selectedAgent) : null;
+  const agentLabel = selectedAgent
+    ? (agentNames[selectedAgent] ?? agentDisplayName(selectedAgent))
+    : null;
   const configuredModel = selectedAgent ? getModelForAgent(selectedAgent) : null;
 
-  // Load cached annotation on mount (panel is keyed per target by the inspector).
+  // Load cached annotation on mount / retry. A store record (from a run that kept
+  // going in the background) takes precedence over the fetched one.
   useEffect(() => {
     let alive = true;
     setPhase("loading");
     setLoadError(null);
-    getAnnotation(targetKind, targetId)
+    // Drop the previous (maybe other-language) record so the right-language fetch wins.
+    setRecord(null);
+    getAnnotation(targetKind, targetId, getUiLanguage())
       .then((rec) => {
         if (!alive) return;
         setRecord(rec ?? null);
@@ -149,141 +165,61 @@ export function BriefPanel({
     return () => {
       alive = false;
     };
-  }, [targetKind, targetId, loadNonce]);
+  }, [targetKind, targetId, lang, loadNonce]);
 
-  // Cancel an in-flight run when the panel unmounts (target changed / inspector closed).
-  useEffect(
-    () => () => {
-      const a = activeRef.current;
-      if (a) {
-        a.cancelled = true;
-        a.unsub?.();
-        activeRef.current = null;
-        void cancelExplain(a.requestId).catch(() => {});
-      }
-    },
-    [],
-  );
+  const effectiveRecord = runState?.record ?? record;
+  const runRunning = Boolean(runState?.running);
+  const runError = runState?.error ?? null;
+  const runStream = runState?.stream ?? "";
+  const runStartedAt = runState?.startedAt ?? 0;
 
-  const elapsed = run ? Math.max(0, Math.floor((now - run.startedAt) / 1000)) : 0;
+  const elapsed = runRunning ? Math.max(0, Math.floor((now - runStartedAt) / 1000)) : 0;
 
   useEffect(() => {
-    if (!run || !run.running) return;
+    if (!runRunning) return;
     setNow(Date.now());
     const id = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(id);
-  }, [run?.requestId, run?.running]);
+  }, [runState?.requestId, runRunning]);
 
   useEffect(() => {
     const el = rawBoxRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [raw]);
+  }, [runStream]);
 
   const cancelRun = () => {
-    const a = activeRef.current;
-    if (!a) return;
-    a.cancelled = true;
-    a.unsub?.();
-    activeRef.current = null;
-    void cancelExplain(a.requestId).catch(() => {});
-    setRun(null);
-    setRaw("");
+    cancelBriefRun(runKey);
   };
 
   const dismissError = () => {
-    setRun((prev) => (prev && prev.error ? null : prev));
-    setRaw("");
+    dismissBriefRunError(runKey);
   };
 
   const startExplain = (force: boolean) => {
     if (!selectedAgent) return;
-    const prev = activeRef.current;
-    if (prev) {
-      prev.cancelled = true;
-      prev.unsub?.();
-      activeRef.current = null;
-      void cancelExplain(prev.requestId).catch(() => {});
-    }
-
-    const requestId = genRequestId();
-    const local: ActiveRun = { requestId, cancelled: false, unsub: null };
-    activeRef.current = local;
-    let finished = false;
-    let rawAcc = "";
-    let status = agentLabel ? `Asking ${agentLabel}…` : "Starting agent…";
-
-    setRaw("");
-    setNow(Date.now());
-    setRun({ requestId, status, startedAt: Date.now(), running: true, error: null });
-
-    const finishOk = (rec: AnnotationRecord) => {
-      if (activeRef.current !== local || local.cancelled || finished) return;
-      finished = true;
-      local.unsub?.();
-      activeRef.current = null;
-      setRecord(rec);
-      setBriefRev((n) => n + 1);
-      setPhase("ready");
-      setLoadError(null);
-      setRun(null);
-      setRaw("");
-      if (targetKind === "node") setBriefPresence(targetId, true);
-    };
-
-    const finishErr = (message: string) => {
-      if (activeRef.current !== local || local.cancelled || finished) return;
-      finished = true;
-      local.unsub?.();
-      activeRef.current = null;
-      setRun((prevRun) =>
-        prevRun && prevRun.requestId === requestId
-          ? { ...prevRun, running: false, status: "Failed", error: message || "The agent returned an error." }
-          : prevRun,
-      );
-    };
-
-    local.unsub = subscribeExplain(requestId, (ev) => {
-      if (activeRef.current !== local || local.cancelled) return;
-      if (ev.type === "status") {
-        status = ev.message?.trim() || status;
-        setRun((prevRun) =>
-          prevRun && prevRun.requestId === requestId
-            ? { ...prevRun, status, running: true }
-            : prevRun,
-        );
-      } else if (ev.type === "chunk") {
-        rawAcc += ev.delta ?? "";
-        setRaw(rawAcc);
-      } else if (ev.type === "done") {
-        if (ev.record) finishOk(ev.record);
-      } else if (ev.type === "error") {
-        finishErr(ev.message?.trim() || "The agent run failed.");
-      }
-    });
-
-    explainTarget({
-      requestId,
+    startBriefRun({
       targetKind,
       targetId,
       agent: selectedAgent,
       model: getModelForAgent(selectedAgent),
+      language: getUiLanguage(),
       force,
-    })
-      .then((rec) => {
-        if (activeRef.current === local && !local.cancelled) finishOk(rec);
-      })
-      .catch((e) => {
-        finishErr(errMsg(e));
-      });
+    });
   };
 
-  const brief = useMemo(() => (record ? normalizeBrief(record.payload) : null), [record]);
-  const canExplain = Boolean(selectedAgent) && !run?.running;
-  const stale = record ? !record.fresh : false;
-  const targetWord = targetKind === "folder" ? "folder" : "symbol";
+  const brief = useMemo(
+    () => (effectiveRecord ? normalizeBrief(effectiveRecord.payload) : null),
+    [effectiveRecord],
+  );
+  const canExplain = Boolean(selectedAgent) && !runRunning;
+  const stale = effectiveRecord ? !effectiveRecord.fresh : false;
+  const targetWord = targetKind === "folder" ? t("folder") : t("symbol");
+  const showSkeleton = phase === "loading" && !effectiveRecord && !runRunning && !runError;
+  const showLoadError = phase === "error" && !effectiveRecord && !runRunning && !runError;
+  const showEmpty = phase === "empty" && !effectiveRecord && !runRunning && !runError;
 
   return (
-    <section className="brief-panel" aria-label="Explain">
+    <section className="brief-panel" aria-label={t("Explain")}>
       <div className="brief-controls">
         <div className="brief-controls-left">
           <AgentSelect
@@ -291,31 +227,31 @@ export function BriefPanel({
             agentsLoading={agentsLoading}
             selectedAgent={selectedAgent}
             onChooseAgent={onChooseAgent}
-            disabled={Boolean(run?.running)}
+            disabled={runRunning}
           />
           {selectedAgent ? (
             <span
               className="brief-model"
               title={
                 configuredModel
-                  ? `Model for ${agentLabel}: ${configuredModel}`
-                  : "Using the agent's default model"
+                  ? t("Model for {agent}: {model}", { agent: agentLabel ?? "", model: configuredModel })
+                  : t("Using the agent's default model")
               }
             >
-              {configuredModel ?? "Default model"}
+              {configuredModel ?? t("Default model")}
             </span>
           ) : null}
         </div>
-        {record ? (
+        {effectiveRecord ? (
           <button
             type="button"
             className="icon-btn icon-btn--sm"
             onClick={() => startExplain(true)}
             disabled={!canExplain}
-            title={stale ? "Source changed — regenerate this brief" : "Refresh this brief"}
-            aria-label={stale ? "Regenerate brief" : "Refresh brief"}
+            title={stale ? t("Source changed — regenerate this brief") : t("Refresh this brief")}
+            aria-label={stale ? t("Regenerate brief") : t("Refresh brief")}
           >
-            {run?.running ? (
+            {runRunning ? (
               <LoaderCircle size={13} className="spin" />
             ) : (
               <RefreshCw size={13} />
@@ -324,13 +260,13 @@ export function BriefPanel({
         ) : null}
       </div>
 
-      {phase === "loading" && !record ? <BriefSkeleton /> : null}
+      {showSkeleton ? <BriefSkeleton /> : null}
 
-      {phase === "error" && !record ? (
+      {showLoadError ? (
         <div className="brief-error" role="alert">
           <AlertTriangle size={15} />
           <div className="brief-error-main">
-            <strong>Couldn’t load the brief for {targetName}</strong>
+            <strong>{t("Couldn’t load the brief for {name}", { name: targetName })}</strong>
             <span>{loadError}</span>
           </div>
           <button
@@ -338,22 +274,23 @@ export function BriefPanel({
             className="btn btn-ghost btn-sm"
             onClick={() => setLoadNonce((n) => n + 1)}
           >
-            <RefreshCw size={12} /> Retry
+            <RefreshCw size={12} /> {t("Retry")}
           </button>
         </div>
       ) : null}
 
-      {phase === "empty" && !record && !run ? (
+      {showEmpty ? (
         <div className="brief-empty">
           <p className="brief-empty-text">
-            Get a grounded explanation of this {targetWord} — what it does, how it works, and where
-            to look.
+            {t("Get a grounded explanation of this {target} — what it does, how it works, and where to look.", {
+              target: targetWord,
+            })}
           </p>
           {agentsError ? (
             <div className="inline-error">
-              Agent detection failed: {agentsError}.{" "}
+              {t("Agent detection failed: {error}.", { error: agentsError })}{" "}
               <button type="button" className="link-btn" onClick={onRefreshAgents}>
-                Re-scan
+                {t("Re-scan")}
               </button>
             </div>
           ) : null}
@@ -361,10 +298,10 @@ export function BriefPanel({
             <div className="agent-missing" role="status">
               <AlertTriangle size={14} aria-hidden="true" />
               <div>
-                <strong>No coding-agent CLI found.</strong> Install Claude Code, Codex, or opencode,
-                then re-scan — or choose an agent in Settings.{" "}
+                <strong>{t("No coding-agent CLI found.")}</strong>{" "}
+                {t("Install Claude Code, Codex, or opencode, then re-scan — or choose an agent in Settings.")}{" "}
                 <button type="button" className="link-btn" onClick={onRefreshAgents}>
-                  Re-scan
+                  {t("Re-scan")}
                 </button>
               </div>
             </div>
@@ -376,8 +313,8 @@ export function BriefPanel({
             disabled={!selectedAgent || agentsLoading}
             title={
               selectedAgent
-                ? `Generate a brief using ${agentLabel}`
-                : "Install a coding-agent CLI to enable Explain"
+                ? t("Generate a brief using {agent}", { agent: agentLabel ?? "" })
+                : t("Install a coding-agent CLI to enable Explain")
             }
           >
             {agentsLoading && !selectedAgent ? (
@@ -386,80 +323,78 @@ export function BriefPanel({
               <Sparkles size={15} />
             )}
             {agentsLoading && !selectedAgent
-              ? "Looking for coding agents…"
+              ? t("Looking for coding agents…")
               : selectedAgent
-                ? `Explain with ${agentLabel}`
-                : "Explain unavailable"}
+                ? t("Explain with {agent}", { agent: agentLabel ?? "" })
+                : t("Explain unavailable")}
           </button>
           {agentsLoading && !selectedAgent ? (
             <div className="brief-empty-note">
-              <LoaderCircle size={12} className="spin" /> Checking PATH for installed agents…
+              <LoaderCircle size={12} className="spin" /> {t("Checking PATH for installed agents…")}
             </div>
           ) : null}
         </div>
       ) : null}
 
-      {run ? (
-        run.error ? (
-          <div className="run-error" role="alert">
-            <div className="run-error-head">
-              <AlertTriangle size={15} />
-              <div>
-                <strong>Explain failed</strong>
-                <div className="run-error-msg">{run.error}</div>
-              </div>
-            </div>
-            <div className="run-error-actions">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => startExplain(true)}
-                disabled={!selectedAgent}
-              >
-                <RefreshCw size={12} /> Retry
-              </button>
-              <button type="button" className="btn btn-quiet btn-sm" onClick={dismissError}>
-                Dismiss
-              </button>
+      {runRunning ? (
+        <div className="run-panel" role="status" aria-live="polite">
+          <div className="run-head">
+            <LoaderCircle size={14} className="spin run-spin" aria-hidden="true" />
+            <span className="run-status">{runState?.status || t("Working…")}</span>
+            <span className="run-elapsed" title={t("Elapsed time")}>
+              {elapsed}s
+            </span>
+            <button type="button" className="btn btn-quiet btn-sm run-cancel" onClick={cancelRun}>
+              <Square size={10} /> {t("Cancel")}
+            </button>
+          </div>
+          {runStream ? (
+            <details className="run-raw-details">
+              <summary>{t("Show raw output")}</summary>
+              <pre className="run-raw" ref={rawBoxRef}>
+                {runStream}
+              </pre>
+            </details>
+          ) : null}
+        </div>
+      ) : runError ? (
+        <div className="run-error" role="alert">
+          <div className="run-error-head">
+            <AlertTriangle size={15} />
+            <div>
+              <strong>{t("Explain failed")}</strong>
+              <div className="run-error-msg">{runError}</div>
             </div>
           </div>
-        ) : (
-          <div className="run-panel" role="status" aria-live="polite">
-            <div className="run-head">
-              <LoaderCircle size={14} className="spin run-spin" aria-hidden="true" />
-              <span className="run-status">{run.status || "Working…"}</span>
-              <span className="run-elapsed" title="Elapsed time">
-                {elapsed}s
-              </span>
-              <button type="button" className="btn btn-quiet btn-sm run-cancel" onClick={cancelRun}>
-                <Square size={10} /> Cancel
-              </button>
-            </div>
-            {raw ? (
-              <details className="run-raw-details">
-                <summary>Show raw output</summary>
-                <pre className="run-raw" ref={rawBoxRef}>
-                  {raw}
-                </pre>
-              </details>
-            ) : null}
+          <div className="run-error-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => startExplain(true)}
+              disabled={!selectedAgent}
+            >
+              <RefreshCw size={12} /> {t("Retry")}
+            </button>
+            <button type="button" className="btn btn-quiet btn-sm" onClick={dismissError}>
+              {t("Dismiss")}
+            </button>
           </div>
-        )
+        </div>
       ) : null}
 
-      {record && brief ? (
-        <div className="brief" key={`brief-${briefRev}`}>
+      {effectiveRecord && brief ? (
+        <div className="brief" key={`brief-${effectiveRecord.id}`}>
           {stale ? (
             <div className="stale-banner" role="status">
               <History size={14} className="stale-icon" aria-hidden="true" />
-              <span className="stale-text">Source changed since this brief was generated.</span>
+              <span className="stale-text">{t("Source changed since this brief was generated.")}</span>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm stale-action"
                 onClick={() => startExplain(true)}
                 disabled={!canExplain}
               >
-                <RefreshCw size={12} /> Regenerate
+                <RefreshCw size={12} /> {t("Regenerate")}
               </button>
             </div>
           ) : null}
@@ -469,13 +404,13 @@ export function BriefPanel({
           </div>
 
           <section className="brief-section brief-purpose">
-            <div className="section-label">Purpose</div>
-            <p className="purpose-text">{brief.purpose || "No purpose was provided."}</p>
+            <div className="section-label">{t("Purpose")}</div>
+            <p className="purpose-text">{brief.purpose || t("No purpose was provided.")}</p>
           </section>
 
           {brief.steps.length > 0 ? (
             <section className="brief-section">
-              <div className="section-label">Steps</div>
+              <div className="section-label">{t("Steps")}</div>
               <ol className="brief-steps">
                 {brief.steps.map((s, i) => (
                   <li key={i}>
@@ -490,14 +425,14 @@ export function BriefPanel({
           ) : null}
 
           {brief.inputs.length > 0 ? (
-            <Disclosure title="Inputs" count={brief.inputs.length} defaultOpen={brief.inputs.length <= 3}>
+            <Disclosure title={t("Inputs")} count={brief.inputs.length} defaultOpen={brief.inputs.length <= 3}>
               <ul className="brief-inputs">
                 {brief.inputs.map((inp, i) => (
                   <li key={`${inp.name}-${i}`} className="brief-input">
                     <div className="brief-input-head">
-                      <code className="brief-input-name">{inp.name || "input"}</code>
+                      <code className="brief-input-name">{inp.name || t("input")}</code>
                       {inp.source ? (
-                        <span className="brief-input-source" title="Where this input comes from">
+                        <span className="brief-input-source" title={t("Where this input comes from")}>
                           {inp.source}
                         </span>
                       ) : null}
@@ -510,13 +445,13 @@ export function BriefPanel({
           ) : null}
 
           {brief.outputs ? (
-            <Disclosure title="Outputs" defaultOpen={brief.outputs.length <= 220}>
+            <Disclosure title={t("Outputs")} defaultOpen={brief.outputs.length <= 220}>
               <p className="brief-text">{brief.outputs}</p>
             </Disclosure>
           ) : null}
 
           {brief.sideEffects.length > 0 ? (
-            <Disclosure title="Side effects" count={brief.sideEffects.length}>
+            <Disclosure title={t("Side effects")} count={brief.sideEffects.length}>
               <ul className="brief-list brief-list--warn">
                 {brief.sideEffects.map((s, i) => (
                   <li key={i}>{s}</li>
@@ -526,7 +461,7 @@ export function BriefPanel({
           ) : null}
 
           {brief.caveats.length > 0 ? (
-            <Disclosure title="Caveats" count={brief.caveats.length}>
+            <Disclosure title={t("Caveats")} count={brief.caveats.length}>
               <ul className="brief-list brief-list--caveat">
                 {brief.caveats.map((s, i) => (
                   <li key={i}>{s}</li>
@@ -537,7 +472,7 @@ export function BriefPanel({
 
           {brief.citations.length > 0 ? (
             <Disclosure
-              title="Citations"
+              title={t("Citations")}
               count={brief.citations.length}
               defaultOpen={brief.citations.length <= 4}
             >
@@ -547,17 +482,17 @@ export function BriefPanel({
 
           <div className="brief-footer">
             <span>
-              Generated by{" "}
-              <strong>{agentNames[record.agent] ?? agentDisplayName(record.agent)}</strong>
-              {record.model ? (
+              {t("Generated by")}{" "}
+              <strong>{agentNames[effectiveRecord.agent] ?? agentDisplayName(effectiveRecord.agent)}</strong>
+              {effectiveRecord.model ? (
                 <>
                   {" "}
-                  · <span className="brief-footer-model">{record.model}</span>
+                  · <span className="brief-footer-model">{effectiveRecord.model}</span>
                 </>
               ) : null}
             </span>
-            <span title={formatTimestamp(record.createdAt)}>
-              {formatRelativeTime(record.createdAt)}
+            <span title={formatTimestamp(effectiveRecord.createdAt)}>
+              {formatRelativeTime(effectiveRecord.createdAt)}
             </span>
           </div>
         </div>

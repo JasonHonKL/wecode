@@ -1,0 +1,1392 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FileCode,
+  GitPullRequest,
+  LoaderCircle,
+  Maximize2,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Square,
+  X,
+} from "lucide-react";
+import { getModelForAgent, getUiLanguage, useAppSettings } from "../../lib/appSettings";
+import { t, tCount, useI18n } from "../../i18n";
+import { errMsg } from "../../lib/format";
+import { getReviewOverview, listWorktrees } from "../../lib/ipc";
+import {
+  countChangeKinds,
+  fileReviewId,
+  loadReviewedPaths,
+  nextUnreviewedSymbol,
+  normReviewPath,
+  otherChangedFiles,
+  pickDefaultFocusSymbol,
+  prefersReducedMotion,
+  reviewStorageKey,
+  saveReviewedPaths,
+  shortHash,
+  statusLetter,
+  statusWord,
+  symbolReviewId,
+} from "../../lib/prReview";
+import { layoutAllChanges, layoutFocusGraph, sortSymbolChanges } from "../../lib/reviewLayout";
+import {
+  cacheReviewOverview,
+  cancelReviewBatch,
+  dismissReviewBatch,
+  getCachedReviewOverview,
+  getReviewScroll,
+  getReviewSessionSnapshot,
+  invalidateReviewOverviewCache,
+  recordReviewAnnotation,
+  rememberReviewFocus,
+  rememberReviewGraphMode,
+  rememberReviewScroll,
+  rememberReviewWorktree,
+  runReviewBatch,
+  useReviewSession,
+  type ReviewBatchState as BatchState,
+} from "../../lib/reviewSession";
+import type {
+  AgentId,
+  AgentInfo,
+  AnnotationRecord,
+  ReviewOverviewPayload,
+  WorktreeInfo,
+} from "../../types/wire";
+import { FlowViewport, MIN_ALL_FIT_SCALE } from "../flow/FlowViewport";
+import { PathText } from "../PathText";
+import { ReviewCreatePr } from "../review/ReviewCreatePr";
+import { ReviewDetail } from "../review/ReviewDetail";
+import { ReviewFilePreview, type PreviewTarget } from "../review/ReviewFilePreview";
+import { ReviewGraph } from "../review/ReviewGraph";
+import { ReviewGraphFullscreen } from "../review/ReviewGraphFullscreen";
+import { ReviewPrPurpose } from "../review/ReviewPrPurpose";
+
+/** Legible floor for automatic Focus-node fit (keeps the focused change centered + readable). */
+const REVIEW_FOCUS_FIT_SCALE = 0.75;
+
+const EMPTY_EXPLAINED_IDS = new Set<string>();
+
+interface PrReviewViewProps {
+  refreshTick: number;
+  agents: AgentInfo[];
+  agentsLoading: boolean;
+  agentsError: string | null;
+  selectedAgent: AgentId | null;
+  /** Opens a symbol in Symbol view (inspector offers Explain / Ask there). */
+  onOpenSymbol: (id: string) => void;
+  /** Opens a symbol in the full program graph (Graph view). */
+  onOpenInGraph: (id: string) => void;
+  /** Switches to the Rules tab (used by the Create PR wizard when no rules are enabled). */
+  onOpenRules: () => void;
+  /** Optional handoff from Agents: preselect this worktree path once loaded. */
+  initialWorktreePath?: string | null;
+  /** Increments on every handoff so repeated jumps re-apply the selection. */
+  initialWorktreeNonce?: number;
+}
+
+function batchSummaryText(state: BatchState): string {
+  if (state.cancelled) {
+    const parts = [t("Cancelled — {explained} explained", { explained: state.explained })];
+    if (state.failed.length > 0) parts.push(t("{n} failed", { n: state.failed.length }));
+    if (state.skipped > 0) parts.push(t("{n} already cached", { n: state.skipped }));
+    return parts.join(" · ");
+  }
+  if (state.explained === 0 && state.failed.length === 0 && state.skipped > 0) {
+    return t("All changes already explained");
+  }
+  const parts = [t("{n} explained", { n: state.explained })];
+  if (state.failed.length > 0) parts.push(t("{n} failed", { n: state.failed.length }));
+  if (state.skipped > 0) parts.push(t("{n} already cached", { n: state.skipped }));
+  return parts.join(" · ");
+}
+
+function normalizeOverview(payload: ReviewOverviewPayload | null | undefined): ReviewOverviewPayload {
+  const files = Array.isArray(payload?.files)
+    ? [...payload.files].sort((a, b) => a.path.localeCompare(b.path))
+    : [];
+  const symbols = Array.isArray(payload?.symbols)
+    ? payload.symbols.filter((s) => s && s.node && s.node.id)
+    : [];
+  const neighbors = Array.isArray(payload?.neighbors)
+    ? payload.neighbors.filter((n) => n && n.id)
+    : [];
+  const edges = Array.isArray(payload?.edges)
+    ? payload.edges.filter((e) => e && e.source && e.target)
+    : [];
+  return {
+    base: payload?.base?.trim() || "main",
+    files,
+    symbols,
+    neighbors,
+    edges,
+  };
+}
+
+export function PrReviewView({
+  refreshTick,
+  agents,
+  agentsLoading,
+  agentsError,
+  selectedAgent,
+  onOpenSymbol,
+  onOpenInGraph,
+  onOpenRules,
+  initialWorktreePath = null,
+  initialWorktreeNonce = 0,
+}: PrReviewViewProps) {
+  const { t, lang } = useI18n();
+  useAppSettings();
+  const model = selectedAgent ? getModelForAgent(selectedAgent) : null;
+
+  /* ------------------------------- worktrees ------------------------------- */
+
+  const [worktrees, setWorktrees] = useState<WorktreeInfo[] | null>(null);
+  const [worktreesLoading, setWorktreesLoading] = useState(true);
+  const [worktreesError, setWorktreesError] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(() => {
+    const stored = getReviewSessionSnapshot().worktreePath;
+    const handoff = initialWorktreePath?.trim() || "";
+    if (handoff && (initialWorktreeNonce ?? 0) > 0 && stored !== handoff) return null;
+    return stored;
+  });
+  const [missingWorktreePath, setMissingWorktreePath] = useState<string | null>(null);
+  const missingWorktreePathRef = useRef<string | null>(null);
+  const appliedInitialNonceRef = useRef<number | null>(null);
+  const worktreePickerRef = useRef<HTMLElement | null>(null);
+
+  /* -------------------------------- overview ------------------------------- */
+
+  const [overview, setOverview] = useState<{
+    path: string;
+    payload: ReviewOverviewPayload;
+  } | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [overviewRev, setOverviewRev] = useState(0);
+  const [nonce, setNonce] = useState(0);
+
+  /* ------------------------------ review state ----------------------------- */
+
+  const [reviewed, setReviewed] = useState<Set<string>>(new Set());
+  const [focusSel, setFocusSel] = useState<{ path: string; id: string } | null>(
+    () => getReviewSessionSnapshot().focus,
+  );
+  const [graphMode, setGraphMode] = useState<"focus" | "all">(
+    () => getReviewSessionSnapshot().graphMode,
+  );
+  const [graphExpanded, setGraphExpanded] = useState(false);
+  const [createPrOpen, setCreatePrOpen] = useState(false);
+  const [detailFlash, setDetailFlash] = useState(0);
+  const [otherFlash, setOtherFlash] = useState<{ path: string; tick: number } | null>(null);
+  const [scrollRequest, setScrollRequest] = useState<{
+    kind: "detail" | "other";
+    path?: string;
+    nonce: number;
+  } | null>(null);
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
+
+  /* --------------------------- explanations (batch) ------------------------ */
+
+  const session = useReviewSession();
+  const explainedIds =
+    session.explainedWorktreePath === selectedPath ? session.explainedIds : EMPTY_EXPLAINED_IDS;
+  const batch = session.batch && session.batch.worktreePath === selectedPath ? session.batch : null;
+  const liveAnnotation = session.lastAnnotation;
+
+  const reviewViewRef = useRef<HTMLDivElement | null>(null);
+  const restoredScrollRef = useRef(false);
+  const prevSelectedPathRef = useRef<string | null>(selectedPath);
+  const detailAnchorRef = useRef<HTMLDivElement | null>(null);
+  const otherRowRefs = useRef<Map<string, HTMLLIElement>>(new Map());
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  const closeFullscreen = useCallback(() => setGraphExpanded(false), []);
+
+  const linkedWorktrees = useMemo(
+    () => (worktrees ?? []).filter((w) => !w.isMain),
+    [worktrees],
+  );
+  const selectedWorktree = useMemo(
+    () => linkedWorktrees.find((w) => w.path === selectedPath) ?? null,
+    [linkedWorktrees, selectedPath],
+  );
+  const currentOverview = overview && overview.path === selectedPath ? overview.payload : null;
+
+  /* ----------------------------- load worktrees ---------------------------- */
+
+  useEffect(() => {
+    let alive = true;
+    setWorktreesLoading(true);
+    setWorktreesError(null);
+    listWorktrees()
+      .then((list) => {
+        if (!alive) return;
+        const next = Array.isArray(list) ? list : [];
+        const linked = next.filter((w) => !w.isMain);
+        setWorktrees(next);
+        setWorktreesLoading(false);
+
+        const wantedPath = initialWorktreePath?.trim() || "";
+        const wantedNonce = initialWorktreeNonce ?? 0;
+        if (wantedPath && wantedNonce > 0 && appliedInitialNonceRef.current !== wantedNonce) {
+          appliedInitialNonceRef.current = wantedNonce;
+          const match = linked.find((w) => w.path === wantedPath || w.relativePath === wantedPath);
+          if (match) {
+            missingWorktreePathRef.current = null;
+            setMissingWorktreePath(null);
+            setSelectedPath(match.path);
+          } else {
+            missingWorktreePathRef.current = wantedPath;
+            setMissingWorktreePath(wantedPath);
+            setSelectedPath(null);
+          }
+          return;
+        }
+
+        // Keep the calm "worktree not found" notice until the worktree appears, the user
+        // changes worktree, or a new handoff arrives.
+        if (missingWorktreePathRef.current) {
+          const missingPath = missingWorktreePathRef.current;
+          const recovered = linked.find(
+            (w) => w.path === missingPath || w.relativePath === missingPath,
+          );
+          if (recovered) {
+            missingWorktreePathRef.current = null;
+            setMissingWorktreePath(null);
+            setSelectedPath(recovered.path);
+            return;
+          }
+          setSelectedPath((prev) =>
+            prev && linked.some((w) => w.path === prev) ? prev : null,
+          );
+          return;
+        }
+
+        setSelectedPath((prev) => {
+          if (prev && linked.some((w) => w.path === prev)) return prev;
+          if (linked.length === 1) return linked[0].path;
+          return null;
+        });
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setWorktreesError(errMsg(e));
+        setWorktreesLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [refreshTick, nonce, initialWorktreePath, initialWorktreeNonce]);
+
+  /* ------------------------------ load overview ---------------------------- */
+
+  useEffect(() => {
+    if (!selectedPath) {
+      setOverview(null);
+      setOverviewError(null);
+      setOverviewLoading(false);
+      return;
+    }
+    let alive = true;
+    // Show the cached overview immediately when returning to a worktree; refresh quietly after.
+    const cached = getCachedReviewOverview(selectedPath);
+    if (cached) setOverview({ path: selectedPath, payload: cached });
+    setOverviewLoading(true);
+    setOverviewError(null);
+    getReviewOverview(selectedPath)
+      .then((payload) => {
+        if (!alive) return;
+        const normalized = normalizeOverview(payload);
+        cacheReviewOverview(selectedPath, normalized);
+        setOverview({ path: selectedPath, payload: normalized });
+        setOverviewRev((n) => n + 1);
+        setOverviewLoading(false);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setOverview(null);
+        setOverviewError(errMsg(e));
+        setOverviewLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedPath, refreshTick, nonce]);
+
+  // Reset per-worktree view state only when the worktree actually changes (not on restored mounts).
+  useEffect(() => {
+    if (prevSelectedPathRef.current === selectedPath) return;
+    prevSelectedPathRef.current = selectedPath;
+    rememberReviewWorktree(selectedPath);
+    setFocusSel(null);
+    rememberReviewFocus(null);
+    setGraphMode("focus");
+    rememberReviewGraphMode("focus");
+    restoredScrollRef.current = false;
+    if (reviewViewRef.current) reviewViewRef.current.scrollTop = 0;
+    setGraphExpanded(false);
+    setCreatePrOpen(false);
+    setPreview(null);
+    setDetailFlash(0);
+    setOtherFlash(null);
+    setScrollRequest(null);
+  }, [selectedPath]);
+
+  useEffect(() => {
+    rememberReviewFocus(focusSel);
+  }, [focusSel]);
+
+  useEffect(() => {
+    rememberReviewGraphMode(graphMode);
+  }, [graphMode]);
+
+  // Restore the scroll position once the worktree content is present again.
+  useEffect(() => {
+    if (restoredScrollRef.current) return;
+    if (!selectedPath) return;
+    if (!currentOverview && !overviewError) return;
+    const el = reviewViewRef.current;
+    if (!el) return;
+    el.scrollTop = getReviewScroll(selectedPath);
+    restoredScrollRef.current = true;
+  }, [selectedPath, currentOverview, overviewError]);
+
+  /* ------------------------------ derived data ----------------------------- */
+
+  const orderedSymbols = useMemo(
+    () => (currentOverview ? sortSymbolChanges(currentOverview.symbols) : []),
+    [currentOverview],
+  );
+  const defaultFocusId = useMemo(
+    () => pickDefaultFocusSymbol(currentOverview)?.node.id ?? null,
+    [currentOverview],
+  );
+  const activeFocusId = useMemo(() => {
+    if (!currentOverview) return null;
+    if (
+      focusSel &&
+      focusSel.path === selectedPath &&
+      orderedSymbols.some((s) => s.node.id === focusSel.id)
+    ) {
+      return focusSel.id;
+    }
+    return defaultFocusId;
+  }, [currentOverview, orderedSymbols, focusSel, selectedPath, defaultFocusId]);
+  const focusSymbol = useMemo(
+    () => orderedSymbols.find((s) => s.node.id === activeFocusId) ?? null,
+    [orderedSymbols, activeFocusId],
+  );
+  const focusIdx = useMemo(
+    () => orderedSymbols.findIndex((s) => s.node.id === activeFocusId),
+    [orderedSymbols, activeFocusId],
+  );
+  const otherFiles = useMemo(
+    () => (currentOverview ? otherChangedFiles(currentOverview.files, orderedSymbols) : []),
+    [currentOverview, orderedSymbols],
+  );
+  const reviewItems = useMemo(
+    () => [
+      ...orderedSymbols.map((s) => ({
+        id: symbolReviewId(s.node.id),
+        kind: "symbol" as const,
+        path: s.node.filePath,
+      })),
+      ...otherFiles.map((f) => ({
+        id: fileReviewId(f.path),
+        kind: "file" as const,
+        path: f.path,
+      })),
+    ],
+    [orderedSymbols, otherFiles],
+  );
+  const changeCounts = useMemo(() => countChangeKinds(orderedSymbols), [orderedSymbols]);
+
+  const storageKey = useMemo(() => {
+    if (!selectedWorktree || !currentOverview) return null;
+    return reviewStorageKey(selectedWorktree.path, selectedWorktree.head, currentOverview.base);
+  }, [selectedWorktree, currentOverview]);
+
+  useEffect(() => {
+    if (!storageKey) {
+      setReviewed(new Set());
+      return;
+    }
+    setReviewed(loadReviewedPaths(storageKey));
+  }, [storageKey]);
+
+  const reviewedCount = useMemo(
+    () => reviewItems.reduce((count, item) => count + (reviewed.has(item.id) ? 1 : 0), 0),
+    [reviewItems, reviewed],
+  );
+  const allReviewed = reviewItems.length > 0 && reviewedCount === reviewItems.length;
+
+  const focusLayout = useMemo(
+    () =>
+      focusSymbol && currentOverview
+        ? layoutFocusGraph(focusSymbol, currentOverview.neighbors, currentOverview.edges)
+        : null,
+    [focusSymbol, currentOverview, lang],
+  );
+  const allLayout = useMemo(
+    () => (currentOverview ? layoutAllChanges(orderedSymbols, currentOverview.edges) : null),
+    [currentOverview, orderedSymbols, lang],
+  );
+  const activeLayout = graphMode === "all" ? allLayout : focusLayout;
+
+  const fitKey = `${selectedWorktree?.path ?? ""}|${overviewRev}|${graphMode}`;
+  const fitTargetKey = `${graphMode}:${activeFocusId ?? "all"}:${overviewRev}`;
+  const fitMinScale = graphMode === "all" ? MIN_ALL_FIT_SCALE : REVIEW_FOCUS_FIT_SCALE;
+  const graphAriaLabel =
+    graphMode === "all"
+      ? t("All changed symbols grouped by file")
+      : t("Callers and callees of {name}", {
+          name: focusSymbol?.node.name ?? t("the focused change"),
+        });
+
+  const busy = worktreesLoading || overviewLoading;
+  const refreshing = overviewLoading && currentOverview !== null;
+  const fileCount = currentOverview?.files.length ?? 0;
+  const symbolCount = orderedSymbols.length;
+  const batchRunning = batch?.status === "running";
+
+  /* -------------------------------- actions -------------------------------- */
+
+  const handleAnnotationKnown = useCallback((symbolId: string, record: AnnotationRecord) => {
+    if (!record) return;
+    recordReviewAnnotation(symbolId, record);
+  }, []);
+
+  const handleSelectWorktree = (path: string) => {
+    if (path === selectedPath) return;
+    missingWorktreePathRef.current = null;
+    setMissingWorktreePath(null);
+    setOverviewError(null);
+    setSelectedPath(path);
+  };
+
+  const focusWorktreePicker = () => {
+    missingWorktreePathRef.current = null;
+    setMissingWorktreePath(null);
+    const el = worktreePickerRef.current;
+    if (!el) return;
+    const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth";
+    el.scrollIntoView({ block: "start", behavior });
+    const current =
+      el.querySelector<HTMLElement>(".review-worktree.is-selected") ??
+      el.querySelector<HTMLElement>(".review-worktree");
+    current?.focus({ preventScroll: true });
+  };
+
+  const setFocusId = useCallback(
+    (id: string) => {
+      if (selectedPath) setFocusSel({ path: selectedPath, id });
+    },
+    [selectedPath],
+  );
+
+  const toggleReviewed = (itemId: string) => {
+    if (!storageKey) return;
+    const next = new Set(reviewed);
+    if (next.has(itemId)) next.delete(itemId);
+    else next.add(itemId);
+    setReviewed(next);
+    saveReviewedPaths(storageKey, next);
+  };
+
+  const resetChecks = () => {
+    if (!storageKey) return;
+    const empty = new Set<string>();
+    setReviewed(empty);
+    saveReviewedPaths(storageKey, empty);
+    setDetailFlash(0);
+    setOtherFlash(null);
+  };
+
+  const stepFocus = (delta: number) => {
+    if (orderedSymbols.length === 0) return;
+    const base = focusIdx < 0 ? 0 : focusIdx;
+    const nextIdx =
+      (((base + delta) % orderedSymbols.length) + orderedSymbols.length) % orderedSymbols.length;
+    setFocusId(orderedSymbols[nextIdx].node.id);
+    setGraphMode("focus");
+  };
+
+  const focusFromAll = (id: string) => {
+    setFocusId(id);
+    setGraphMode("focus");
+  };
+
+  const handleNextUnreviewed = () => {
+    if (!currentOverview || reviewItems.length === 0 || allReviewed) return;
+    const nextSymbol = nextUnreviewedSymbol(orderedSymbols, reviewed, activeFocusId);
+    if (nextSymbol) {
+      setFocusId(nextSymbol.node.id);
+      setGraphMode("focus");
+      setDetailFlash((n) => n + 1);
+      setScrollRequest((prev) => ({ kind: "detail", nonce: (prev?.nonce ?? 0) + 1 }));
+      return;
+    }
+    const nextFile = otherFiles.find((f) => !reviewed.has(fileReviewId(f.path)));
+    if (nextFile) {
+      setOtherFlash((prev) => ({ path: nextFile.path, tick: (prev?.tick ?? 0) + 1 }));
+      setScrollRequest((prev) => ({
+        kind: "other",
+        path: nextFile.path,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+    }
+  };
+
+  const openPreview = useCallback(
+    (filePath: string, line: number | null = null, endLine: number | null = null) => {
+      const trimmed = (filePath ?? "").trim();
+      if (!trimmed) return;
+      const norm = normReviewPath(trimmed);
+      const file = currentOverview?.files.find((f) => normReviewPath(f.path) === norm);
+      setPreview({ path: file?.path ?? trimmed, status: file?.status, line, endLine });
+    },
+    [currentOverview],
+  );
+
+  /* --------------------------- batch explain-all --------------------------- */
+
+  const cancelExplanationBatch = () => {
+    cancelReviewBatch();
+  };
+
+  const runExplanationBatch = (targetIds?: string[]) => {
+    if (!selectedAgent || !selectedWorktree || !currentOverview) return;
+    if (batch?.status === "running") return;
+    const targets = targetIds
+      ? orderedSymbols.filter((s) => targetIds.includes(s.node.id))
+      : orderedSymbols;
+    if (targets.length === 0) return;
+    void runReviewBatch({
+      worktreePath: selectedWorktree.path,
+      targets: targets.map((s) => ({ id: s.node.id, name: s.node.name })),
+      agent: selectedAgent,
+      model: model ?? null,
+      language: getUiLanguage(),
+    });
+  };
+
+  // Clear the "jumped here" detail highlight after a moment.
+  useEffect(() => {
+    if (detailFlash <= 0) return;
+    const timer = window.setTimeout(() => setDetailFlash(0), 1800);
+    return () => window.clearTimeout(timer);
+  }, [detailFlash]);
+
+  // Clear the other-file highlight after a moment.
+  useEffect(() => {
+    if (!otherFlash) return;
+    const tick = otherFlash.tick;
+    const timer = window.setTimeout(() => {
+      setOtherFlash((cur) => (cur && cur.tick === tick ? null : cur));
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [otherFlash]);
+
+  // Scroll the requested target (focused detail or an other-file row) into view.
+  useEffect(() => {
+    if (!scrollRequest) return;
+    const el =
+      scrollRequest.kind === "detail"
+        ? detailAnchorRef.current
+        : scrollRequest.path
+          ? otherRowRefs.current.get(scrollRequest.path) ?? null
+          : null;
+    if (!el) return;
+    const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth";
+    el.scrollIntoView({ block: "nearest", behavior });
+  }, [scrollRequest]);
+
+  /* --------------------------------- render -------------------------------- */
+
+  const branchLabel = selectedWorktree
+    ? selectedWorktree.branch?.trim() || selectedWorktree.relativePath
+    : "";
+  const liveForFocus =
+    liveAnnotation && focusSymbol && liveAnnotation.symbolId === focusSymbol.node.id
+      ? liveAnnotation
+      : null;
+
+  return (
+    <div
+      className="review-view"
+      ref={reviewViewRef}
+      onScroll={(e) => {
+        if (selectedPath) rememberReviewScroll(selectedPath, e.currentTarget.scrollTop);
+      }}
+    >
+      <div className="review-inner">
+        <header className="review-header">
+          <div className="eyebrow">{t("Review changes")}</div>
+          <h1 className="review-title">{t("Review what changed, one change at a time")}</h1>
+          <p className="review-sub">
+            {t("Pick a worktree to review its changed symbols, how they connect, and why they changed.")}
+          </p>
+        </header>
+
+        <section
+          className="review-section"
+          aria-labelledby="review-worktrees-heading"
+          ref={worktreePickerRef}
+        >
+          <div className="review-section-head">
+            <div className="review-section-copy">
+              <div className="section-label" id="review-worktrees-heading">
+                {t("Worktrees")}
+              </div>
+              <p className="review-section-sub">
+                {t("Linked worktrees under")} <code>.worktrees/</code>{" "}
+                {t("are compared with the base branch")} (<code>main</code> {t("or")}{" "}
+                <code>master</code>).
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-quiet btn-sm review-refresh"
+              onClick={reload}
+              disabled={busy}
+              title={t("Reload worktrees and review data")}
+            >
+              <RefreshCw size={13} className={busy ? "spin" : ""} />
+              {busy ? t("Refreshing…") : t("Refresh")}
+            </button>
+          </div>
+
+          {worktreesError ? (
+            <div className="banner banner--error review-banner" role="alert">
+              <AlertTriangle size={15} />
+              <span className="banner-grow">
+                {t("Couldn’t list worktrees: {error}", { error: worktreesError })}
+              </span>
+              <button type="button" className="link-btn" onClick={reload}>
+                {t("Retry")}
+              </button>
+            </div>
+          ) : null}
+
+          {worktreesLoading && worktrees === null ? (
+            <div
+              className="review-card review-skel-card"
+              role="status"
+              aria-label={t("Loading worktrees")}
+            >
+              {[0, 1].map((row) => (
+                <div key={row} className="review-skel-row">
+                  <div className="review-skel-lines">
+                    <span className="skel skel-line" style={{ width: `${38 + row * 12}%`, margin: 0 }} />
+                    <span className="skel skel-line" style={{ width: "26%", margin: 0 }} />
+                  </div>
+                  <span className="skel skel-block review-skel-check" />
+                </div>
+              ))}
+            </div>
+          ) : worktrees !== null && linkedWorktrees.length === 0 && !worktreesError ? (
+            <div className="review-empty">
+              <div className="review-empty-icon" aria-hidden="true">
+                <GitPullRequest size={20} />
+              </div>
+              <div className="review-empty-title">{t("No worktrees to review yet")}</div>
+              <p className="review-empty-text">
+                {t("Review works on linked agent worktrees under")}{" "}
+                <code>.worktrees/&lt;name&gt;</code>{" "}
+                {t("— for example one created by another agent or with")}{" "}
+                <code>git worktree add</code>
+                {t(". Create a worktree, then refresh. After switching branches, reindex the project so the graph reflects the current checkout.")}
+              </p>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={reload} disabled={busy}>
+                <RefreshCw size={13} className={busy ? "spin" : ""} /> {t("Refresh")}
+              </button>
+            </div>
+          ) : linkedWorktrees.length > 0 ? (
+            <div
+              className="review-worktrees"
+              role="radiogroup"
+              aria-label={t("Worktrees to review")}
+            >
+              {linkedWorktrees.map((wt) => {
+                const selected = wt.path === selectedPath;
+                const branch = wt.branch?.trim() || t("detached HEAD");
+                const dirty = Number.isFinite(wt.dirtyFiles) ? wt.dirtyFiles : 0;
+                return (
+                  <button
+                    key={wt.path}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={`review-worktree${selected ? " is-selected" : ""}`}
+                    onClick={() => handleSelectWorktree(wt.path)}
+                    title={wt.path}
+                  >
+                    <span className="review-worktree-main">
+                      <span className="review-worktree-title">
+                        <span className="review-worktree-branch">{branch}</span>
+                        <span className="review-worktree-head" title={`HEAD ${wt.head}`}>
+                          {shortHash(wt.head)}
+                        </span>
+                        {dirty > 0 ? (
+                          <span className="review-worktree-dirty">
+                            {tCount(dirty, "{n} uncommitted file", "{n} uncommitted files")}
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="review-worktree-path">{wt.relativePath || wt.path}</span>
+                    </span>
+                    <span
+                      className={`review-radio${selected ? " is-selected" : ""}`}
+                      aria-hidden="true"
+                    >
+                      {selected ? <Check size={11} /> : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
+
+        {!selectedWorktree &&
+        missingWorktreePath &&
+        worktrees !== null &&
+        !worktreesLoading &&
+        !worktreesError ? (
+          <div className="review-empty review-missing-worktree" role="status">
+            <div className="review-empty-icon" aria-hidden="true">
+              <GitPullRequest size={20} />
+            </div>
+            <div className="review-empty-title">{t("That worktree isn’t available to review")}</div>
+            <p className="review-empty-text">
+              {t(
+                "We couldn’t find this worktree under .worktrees/. It may have been removed, or it might still be starting up:",
+              )}{" "}
+              <code>{missingWorktreePath}</code>
+            </p>
+            <div className="review-missing-actions">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={reload} disabled={busy}>
+                <RefreshCw size={13} className={busy ? "spin" : ""} aria-hidden="true" />{" "}
+                {t("Refresh")}
+              </button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={focusWorktreePicker}>
+                {t("Change worktree")}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {selectedWorktree ? (
+          overviewError ? (
+            <div className="banner banner--error review-banner review-overview-error" role="alert">
+              <AlertTriangle size={15} />
+              <span className="banner-grow">
+                {t("Couldn’t compare {branch} with its base branch: {error}", {
+                  branch: selectedWorktree.branch || selectedWorktree.relativePath,
+                  error: overviewError,
+                })}
+              </span>
+              <button type="button" className="link-btn" onClick={reload} disabled={busy}>
+                {t("Retry")}
+              </button>
+            </div>
+          ) : currentOverview ? (
+            <>
+              <section
+                className="review-summary review-summary--compact"
+                aria-label={t("Review summary")}
+              >
+                <div className="review-summary-meta">
+                  <span className="review-summary-branch">{branchLabel}</span>
+                  <span className="review-worktree-head" title={`HEAD ${selectedWorktree.head}`}>
+                    {shortHash(selectedWorktree.head)}
+                  </span>
+                  <span className="dot-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span>
+                    {t("against")}{" "}
+                    <span className="review-summary-base">{currentOverview.base}</span>
+                  </span>
+                  <span className="dot-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="review-summary-counts">
+                    {tCount(fileCount, "{n} file", "{n} files")} ·{" "}
+                    {tCount(symbolCount, "{n} symbol", "{n} symbols")}
+                  </span>
+                  <button
+                    type="button"
+                    className="link-btn review-change-worktree"
+                    onClick={focusWorktreePicker}
+                    title={t("Pick a different worktree")}
+                  >
+                    {t("Change worktree")}
+                  </button>
+                  {orderedSymbols.length > 0 ? (
+                    <span
+                      className="review-change-counts"
+                      title={t(
+                        "{added} added · {modified} modified · {deleted} deleted symbols",
+                        {
+                          added: changeCounts.added,
+                          modified: changeCounts.modified,
+                          deleted: changeCounts.deleted,
+                        },
+                      )}
+                    >
+                      <span className="review-count-add">+{changeCounts.added}</span>
+                      <span className="review-count-mod">~{changeCounts.modified}</span>
+                      <span className="review-count-del">−{changeCounts.deleted}</span>
+                    </span>
+                  ) : null}
+                  {refreshing ? (
+                    <span className="review-refreshing">
+                      <LoaderCircle size={11} className="spin" /> {t("Refreshing…")}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="review-summary-progress-row">
+                  <div className="review-progress-inline">
+                    <span className="review-progress-label">
+                      {reviewItems.length === 0
+                        ? t("Nothing to review")
+                        : t("{reviewed} of {total} reviewed", {
+                            reviewed: reviewedCount,
+                            total: reviewItems.length,
+                          })}
+                    </span>
+                    {allReviewed ? (
+                      <span className="review-progress-done">
+                        <Check size={12} aria-hidden="true" /> {t("All reviewed")}
+                      </span>
+                    ) : null}
+                  </div>
+                  {reviewItems.length > 0 ? (
+                    <div
+                      className="review-progress-track"
+                      role="progressbar"
+                      aria-label={t("Review progress")}
+                      aria-valuemin={0}
+                      aria-valuemax={reviewItems.length}
+                      aria-valuenow={reviewedCount}
+                      aria-valuetext={t("{reviewed} of {total} review items reviewed", {
+                        reviewed: reviewedCount,
+                        total: reviewItems.length,
+                      })}
+                    >
+                      <div
+                        className="review-progress-fill"
+                        style={{
+                          width: `${Math.round((reviewedCount / reviewItems.length) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                  <div className="review-summary-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={handleNextUnreviewed}
+                      disabled={reviewItems.length === 0 || allReviewed}
+                      title={
+                        allReviewed
+                          ? t("Everything has been reviewed")
+                          : t("Jump to the next change you haven’t reviewed")
+                      }
+                    >
+                      {t("Next unreviewed")} <ArrowRight size={13} aria-hidden="true" />
+                    </button>
+                    {allReviewed ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={resetChecks}
+                        title={t("Clear all reviewed ticks for this worktree")}
+                      >
+                        <RotateCcw size={12} aria-hidden="true" /> {t("Reset checks")}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm review-explain-all-btn"
+                      onClick={() => void runExplanationBatch()}
+                      disabled={!selectedAgent || batchRunning || orderedSymbols.length === 0}
+                      title={
+                        !selectedAgent
+                          ? t("Install a coding-agent CLI to explain changes")
+                          : batchRunning
+                            ? t("Explanations are running…")
+                            : t("Explain every changed symbol that isn’t explained yet")
+                      }
+                    >
+                      {batchRunning ? (
+                        <LoaderCircle size={13} className="spin" aria-hidden="true" />
+                      ) : (
+                        <Sparkles size={13} aria-hidden="true" />
+                      )}
+                      {t("Explain all changes")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm review-create-pr-btn"
+                      onClick={() => setCreatePrOpen(true)}
+                      disabled={!currentOverview}
+                      title={t("Validate changes and open a pull request")}
+                    >
+                      <GitPullRequest size={13} aria-hidden="true" /> {t("Create PR")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={reload}
+                      disabled={busy}
+                      title={t("Reload worktrees and review data")}
+                    >
+                      <RefreshCw size={13} className={busy ? "spin" : ""} /> {t("Refresh")}
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              {!selectedAgent && !agentsLoading && orderedSymbols.length > 0 ? (
+                <p className="review-agent-note is-warn review-explain-all-note">
+                  {t("No coding agent found — install Claude Code, Codex, or opencode to explain changes.")}
+                </p>
+              ) : null}
+
+              {batch ? (
+                <div
+                  className={`review-batch-bar${batch.status === "running" ? " is-running" : " is-done"}${
+                    batch.cancelled ? " is-cancelled" : ""
+                  }`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  {batch.status === "running" ? (
+                    <>
+                      <LoaderCircle size={13} className="spin review-batch-icon" aria-hidden="true" />
+                      <span className="review-batch-label">
+                        {t("Explaining {current} of {total}…", {
+                          current: Math.min(batch.processed + 1, batch.total),
+                          total: batch.total,
+                        })}
+                        {batch.currentName ? (
+                          <span className="review-batch-current"> · {batch.currentName}</span>
+                        ) : null}
+                      </span>
+                      <div
+                        className="review-batch-track"
+                        role="progressbar"
+                        aria-label={t("Explain all changes progress")}
+                        aria-valuemin={0}
+                        aria-valuemax={batch.total}
+                        aria-valuenow={batch.processed}
+                      >
+                        <div
+                          className="review-batch-fill"
+                          style={{
+                            width: `${
+                              batch.total > 0
+                                ? Math.round((batch.processed / batch.total) * 100)
+                                : 0
+                            }%`,
+                          }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-quiet btn-sm review-batch-cancel"
+                        onClick={cancelExplanationBatch}
+                      >
+                        <Square size={10} aria-hidden="true" /> {t("Cancel")}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {batch.cancelled ? (
+                        <X size={13} className="review-batch-icon" aria-hidden="true" />
+                      ) : batch.failed.length > 0 ? (
+                        <AlertTriangle
+                          size={13}
+                          className="review-batch-icon is-warn"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Check size={13} className="review-batch-icon is-ok" aria-hidden="true" />
+                      )}
+                      <span className="review-batch-label">{batchSummaryText(batch)}</span>
+                      {batch.failed.length > 0 ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm review-batch-retry"
+                          onClick={() =>
+                            void runExplanationBatch(batch.failed.map((f) => f.symbolId))
+                          }
+                        >
+                          <RefreshCw size={12} aria-hidden="true" /> {t("Retry failed")}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn--sm review-batch-dismiss"
+                        onClick={() => dismissReviewBatch()}
+                        title={t("Dismiss")}
+                        aria-label={t("Dismiss explanation summary")}
+                      >
+                        <X size={13} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : null}
+
+              <ReviewPrPurpose
+                key={`${selectedWorktree.path}:${lang}`}
+                worktreePath={selectedWorktree.path}
+                base={currentOverview.base}
+                files={currentOverview.files}
+                refreshToken={overviewRev}
+                agents={agents}
+                agentsError={agentsError}
+                selectedAgent={selectedAgent}
+                model={model}
+                onOpenPreview={openPreview}
+              />
+
+              {orderedSymbols.length === 0 ? (
+                <div className="review-empty review-empty--diff">
+                  <div className="review-empty-title">{t("No changed symbols detected")}</div>
+                  <p className="review-empty-text">
+                    {t("This worktree changes files but no indexed symbols were found. Open the changed files below to review them.")}
+                  </p>
+                </div>
+              ) : (
+                <section
+                  className="review-section review-graph-section"
+                  aria-label={t("Changed symbols graph")}
+                >
+                  <div className="review-graph-bar">
+                    <div
+                      className="seg review-graph-seg"
+                      role="group"
+                      aria-label={t("Graph scope")}
+                    >
+                      <button
+                        type="button"
+                        className={`seg-btn${graphMode === "focus" ? " is-active" : ""}`}
+                        aria-pressed={graphMode === "focus"}
+                        onClick={() => setGraphMode("focus")}
+                      >
+                        {t("Focus")}
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-btn${graphMode === "all" ? " is-active" : ""}`}
+                        aria-pressed={graphMode === "all"}
+                        onClick={() => setGraphMode("all")}
+                      >
+                        {t("All changes")}
+                      </button>
+                    </div>
+                    <span className="review-graph-caption">
+                      {graphMode === "focus" && focusSymbol
+                        ? t("Callers and callees around {name}", {
+                            name: focusSymbol.node.name,
+                          })
+                        : tCount(
+                            orderedSymbols.length,
+                            "{n} changed symbol by file",
+                            "{n} changed symbols by file",
+                          )}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn review-expand-btn"
+                      onClick={() => setGraphExpanded(true)}
+                      title={t("Expand graph to full page")}
+                      aria-label={t("Expand graph")}
+                    >
+                      <Maximize2 size={15} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <div className="review-graph">
+                    {activeLayout ? (
+                      <FlowViewport
+                        contentWidth={activeLayout.width}
+                        contentHeight={activeLayout.height}
+                        fitKey={fitKey}
+                        fitTarget={activeLayout.bounds}
+                        fitTargetKey={fitTargetKey}
+                        fitMinScale={fitMinScale}
+                        ariaLabel={graphAriaLabel}
+                      >
+                        <ReviewGraph
+                          layout={activeLayout}
+                          onOpenNeighbor={onOpenSymbol}
+                          onFocusSymbol={focusFromAll}
+                          explainedIds={explainedIds}
+                          onSeeAllChanges={() => setGraphMode("all")}
+                        />
+                      </FlowViewport>
+                    ) : null}
+                  </div>
+                  <p className="review-graph-hint">
+                    {t("Drag to pan · scroll to zoom ·")}{" "}
+                    {graphMode === "all"
+                      ? t("click a changed symbol to focus its change")
+                      : t("click a neighbor to open it in Symbol view")}
+                  </p>
+                </section>
+              )}
+
+              {focusSymbol ? (
+                <>
+                  <div className="review-stepper-row">
+                    <span className="review-stepper-caption">{t("Changed symbol")}</span>
+                    <div
+                      className="review-stepper"
+                      role="group"
+                      aria-label={t("Changed symbols")}
+                    >
+                      <button
+                        type="button"
+                        className="review-stepper-btn"
+                        onClick={() => stepFocus(-1)}
+                        disabled={orderedSymbols.length <= 1}
+                        aria-label={t("Previous changed symbol")}
+                        title={t("Previous changed symbol (wraps)")}
+                      >
+                        <ChevronLeft size={14} aria-hidden="true" />
+                      </button>
+                      <span className="review-stepper-label" aria-live="polite">
+                        {t("{current} of {total}", {
+                          current: Math.max(focusIdx, 0) + 1,
+                          total: orderedSymbols.length,
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        className="review-stepper-btn"
+                        onClick={() => stepFocus(1)}
+                        disabled={orderedSymbols.length <= 1}
+                        aria-label={t("Next changed symbol")}
+                        title={t("Next changed symbol (wraps)")}
+                      >
+                        <ChevronRight size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                  <div ref={detailAnchorRef} className="review-detail-anchor">
+                    <ReviewDetail
+                      worktreePath={selectedWorktree.path}
+                      symbol={focusSymbol}
+                      reviewed={reviewed.has(symbolReviewId(focusSymbol.node.id))}
+                      onToggleReviewed={() => toggleReviewed(symbolReviewId(focusSymbol.node.id))}
+                      onOpenSymbol={onOpenSymbol}
+                      onOpenInGraph={onOpenInGraph}
+                      onOpenPreview={openPreview}
+                      liveRecord={liveForFocus}
+                      onRecord={handleAnnotationKnown}
+                      agents={agents}
+                      agentsLoading={agentsLoading}
+                      agentsError={agentsError}
+                      selectedAgent={selectedAgent}
+                      model={model}
+                      refreshTick={refreshTick}
+                      flash={detailFlash > 0}
+                    />
+                  </div>
+                </>
+              ) : null}
+
+              {otherFiles.length > 0 ? (
+                <section className="review-other-section" aria-labelledby="review-other-heading">
+                  <div className="review-section-head">
+                    <div className="review-section-copy">
+                      <div className="section-label" id="review-other-heading">
+                        {t("Other changed files")}
+                      </div>
+                      <p className="review-section-sub">
+                        {t("Files with changes but no indexed symbols — open them to review.")}
+                      </p>
+                    </div>
+                  </div>
+                  <ul className="review-other-list">
+                    {otherFiles.map((file) => {
+                      const itemId = fileReviewId(file.path);
+                      const isReviewed = reviewed.has(itemId);
+                      const flashing = otherFlash?.path === file.path;
+                      return (
+                        <li
+                          key={file.path}
+                          ref={(el) => {
+                            if (el) otherRowRefs.current.set(file.path, el);
+                            else otherRowRefs.current.delete(file.path);
+                          }}
+                          className={`review-other-row${isReviewed ? " is-reviewed" : ""}${
+                            flashing ? " is-flash" : ""
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={isReviewed}
+                            aria-label={
+                              isReviewed
+                                ? t("Mark {path} as not reviewed", { path: file.path })
+                                : t("Mark {path} as reviewed", { path: file.path })
+                            }
+                            className={`review-check${isReviewed ? " is-checked" : ""}`}
+                            onClick={() => toggleReviewed(itemId)}
+                            title={
+                              isReviewed
+                                ? t("Reviewed — click to unmark")
+                                : t("Mark as reviewed")
+                            }
+                          >
+                            {isReviewed ? <Check size={12} strokeWidth={2.5} /> : null}
+                          </button>
+                          <button
+                            type="button"
+                            className="review-other-main"
+                            onClick={() => openPreview(file.path)}
+                            title={t("Preview {path}", { path: file.path })}
+                          >
+                            <span
+                              className={`review-status is-${file.status}`}
+                              title={statusWord(file.status)}
+                              aria-label={statusWord(file.status)}
+                            >
+                              {statusLetter(file.status)}
+                            </span>
+                            <PathText
+                              path={file.path}
+                              maxDirChars={46}
+                              className="review-other-path"
+                            />
+                          </button>
+                          <span
+                            className="review-stats review-other-stats"
+                            aria-label={t("{added} added, {deleted} deleted", {
+                              added: file.additions,
+                              deleted: file.deletions,
+                            })}
+                          >
+                            <span className="review-add">+{file.additions}</span>{" "}
+                            <span className="review-del">−{file.deletions}</span>
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm review-open-btn"
+                            onClick={() => openPreview(file.path)}
+                            title={t("Open {path} in the file preview", {
+                              path: file.path,
+                            })}
+                          >
+                            <FileCode size={12} aria-hidden="true" /> {t("Open file")}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ) : null}
+            </>
+          ) : (
+            <div className="review-overview-loading" role="status" aria-live="polite">
+              <div className="review-loading-row">
+                <LoaderCircle size={15} className="spin" aria-hidden="true" />
+                <span>{t("Reading changes in this worktree…")}</span>
+              </div>
+              <p className="review-loading-sub">
+                {t("Indexing the worktree and comparing its symbols with the base branch. This can take a few seconds.")}
+              </p>
+              <div className="review-loading-skel" aria-hidden="true">
+                <span className="skel skel-line" style={{ width: "42%", height: 10 }} />
+                <span className="skel skel-line" style={{ width: "88%", height: 10 }} />
+                <span className="skel skel-line" style={{ width: "64%", height: 10 }} />
+              </div>
+            </div>
+          )
+        ) : null}
+
+        {createPrOpen && currentOverview && selectedWorktree ? (
+          <ReviewCreatePr
+            worktree={selectedWorktree}
+            overview={currentOverview}
+            symbols={orderedSymbols}
+            changeCounts={changeCounts}
+            reviewedCount={reviewedCount}
+            reviewedTotal={reviewItems.length}
+            agents={agents}
+            agentsError={agentsError}
+            selectedAgent={selectedAgent}
+            model={model}
+            onClose={() => setCreatePrOpen(false)}
+            onOpenRules={() => {
+              setCreatePrOpen(false);
+              onOpenRules();
+            }}
+            onDone={() => {
+              setCreatePrOpen(false);
+              invalidateReviewOverviewCache(selectedWorktree.path);
+              setOverview(null);
+              reload();
+            }}
+          />
+        ) : null}
+      </div>
+
+      {graphExpanded && currentOverview && activeLayout && selectedWorktree && focusSymbol ? (
+        <ReviewGraphFullscreen
+          branch={branchLabel}
+          head={selectedWorktree.head}
+          base={currentOverview.base}
+          graphMode={graphMode}
+          onGraphModeChange={setGraphMode}
+          layout={activeLayout}
+          fitKey={fitKey}
+          fitTargetKey={fitTargetKey}
+          fitMinScale={fitMinScale}
+          ariaLabel={graphAriaLabel}
+          focusSymbol={focusSymbol}
+          focusIndex={focusIdx}
+          symbolCount={orderedSymbols.length}
+          focusReviewed={reviewed.has(symbolReviewId(focusSymbol.node.id))}
+          onStepFocus={stepFocus}
+          onOpenNeighbor={onOpenSymbol}
+          onFocusSymbol={focusFromAll}
+          onSeeAllChanges={() => setGraphMode("all")}
+          explainedIds={explainedIds}
+          onToggleReviewed={() => toggleReviewed(symbolReviewId(focusSymbol.node.id))}
+          onExplainFocused={() => {
+            if (batchRunning || !focusSymbol) return;
+            void runExplanationBatch([focusSymbol.node.id]);
+          }}
+          batchRunning={batchRunning}
+          hasAgent={Boolean(selectedAgent)}
+          onOpenPreview={openPreview}
+          onClose={closeFullscreen}
+          suspendEsc={Boolean(preview || createPrOpen)}
+        />
+      ) : null}
+
+      {preview ? (
+        <ReviewFilePreview
+          worktreePath={selectedPath ?? ""}
+          target={preview}
+          onClose={() => setPreview(null)}
+        />
+      ) : null}
+    </div>
+  );
+}
