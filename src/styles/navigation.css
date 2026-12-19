@@ -1,0 +1,709 @@
+/* Navigation / code-view / resizable panel styles (navigation & highlighting workstream). */
+
+/* ==========================================================================
+   PathText — dimmed leading-ellipsized dir + prominent basename + muted line
+   ========================================================================== */
+
+.path-text {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-family: var(--font-mono);
+  line-height: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.path-text-dir {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+}
+
+.path-text-base {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-weight: 550;
+}
+
+.path-text-line {
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--faint);
+  font-weight: 400;
+}
+
+/* ==========================================================================
+   Resizable panels — sidebar (right edge) & inspector (left edge)
+   ========================================================================== */
+
+.sidebar {
+  position: relative;
+  min-width: 0;
+  z-index: 1;
+}
+
+.inspector {
+  position: relative;
+  min-width: 0;
+  z-index: 1;
+}
+
+.inspector-topbar,
+.inspector-scroll,
+.insp-head {
+  min-width: 0;
+}
+
+.panel-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  z-index: 8;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+  background: transparent;
+}
+
+.panel-resizer--right {
+  right: -3px;
+}
+
+.panel-resizer--left {
+  left: -3px;
+}
+
+.panel-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms var(--ease);
+}
+
+.panel-resizer:hover::after,
+.panel-resizer:focus-visible::after,
+.panel-resizer.is-dragging::after {
+  opacity: 1;
+}
+
+.panel-resizer:focus-visible {
+  outline: none;
+}
+
+.panel-resizer:focus-visible::after {
+  box-shadow: 0 0 0 2px rgba(212, 139, 150, 0.28);
+}
+
+body.is-panel-resizing,
+body.is-panel-resizing * {
+  cursor: col-resize !important;
+}
+
+body.is-panel-resizing {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* ==========================================================================
+   Symbol view — breadcrumb toolbar, container outline, member grid
+   ========================================================================== */
+
+.sym-toolbar {
+  gap: 10px;
+  padding: 0 12px;
+}
+
+.sym-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.sym-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+button.sym-crumb:hover {
+  background: var(--paper-3);
+  border-color: var(--hairline-soft);
+  color: var(--ink);
+}
+
+.sym-crumb--file {
+  flex: 0 60 auto;
+  min-width: 42px;
+  max-width: 55%;
+  color: var(--muted);
+}
+
+.sym-crumb--file .path-text {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.sym-crumb--file .path-text-base {
+  color: var(--ink-2);
+  font-weight: 550;
+}
+
+button.sym-crumb--file:hover .path-text-base {
+  color: var(--ink);
+}
+
+.sym-crumb-icon {
+  flex-shrink: 0;
+  color: var(--teal);
+}
+
+.sym-crumb--ancestor {
+  flex: 0 20 auto;
+  max-width: 170px;
+  color: var(--ink-2);
+}
+
+.sym-crumb--ancestor .kind-glyph--xs {
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+}
+
+.sym-crumb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sym-crumb--ancestor .sym-crumb-name {
+  color: var(--ink-2);
+  font-weight: 550;
+}
+
+.sym-crumb--current {
+  flex: 0 1 auto;
+  max-width: 45%;
+  border-color: var(--hairline-soft);
+  background: var(--paper-3);
+  color: var(--ink);
+  font-weight: 650;
+  cursor: default;
+}
+
+.sym-crumb--file.sym-crumb--current {
+  max-width: 100%;
+  border-color: transparent;
+  background: transparent;
+  cursor: default;
+}
+
+.sym-crumb-sep {
+  flex-shrink: 0;
+  color: var(--ghost);
+}
+
+.sym-breadcrumbs .sym-range {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--paper-inset);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.sym-outline {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 7px 14px 8px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--paper-2);
+}
+
+.sym-outline-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.sym-outline-label {
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.sym-outline-parent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.sym-outline-parent:hover {
+  background: var(--paper-3);
+  border-color: var(--hairline-soft);
+  color: var(--ink);
+}
+
+.sym-outline-parent .path-text {
+  min-width: 0;
+}
+
+.sym-outline-icon {
+  flex-shrink: 0;
+  color: var(--teal);
+}
+
+.sym-outline-parent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--purple);
+}
+
+.sym-outline-kind {
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.sym-outline-count {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-left: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.sym-outline-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 4px;
+  min-width: 0;
+  max-height: 74px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.outline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 200px;
+  height: 22px;
+  padding: 0 6px 0 3px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: 3px;
+  background: var(--paper-inset);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.outline-chip:hover {
+  background: var(--paper-3);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.outline-chip.is-current {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.outline-chip .kind-glyph--xs {
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+}
+
+.outline-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sym-outline-more {
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.sym-members--class {
+  max-height: 190px;
+}
+
+.member-name,
+.sym-row-name,
+.insp-name,
+.insp-parent-name {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Rail item path */
+.path-text.rail-item-loc {
+  display: flex;
+  width: 100%;
+}
+
+.path-text.rail-item-loc .path-text-base {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* ==========================================================================
+   Inspector — location chip, parent link, folder path, module files
+   ========================================================================== */
+
+.insp-loc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 9px;
+}
+
+.insp-loc-row .insp-loc {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  height: 24px;
+  margin-top: 0;
+  padding: 0 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: var(--paper-inset);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: left;
+  overflow: hidden;
+  overflow-wrap: normal;
+  transition:
+    border-color var(--speed) var(--ease),
+    background var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.insp-loc-row .insp-loc:hover {
+  border-color: var(--accent-line);
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.insp-loc-row .insp-loc svg {
+  flex-shrink: 0;
+  color: var(--teal);
+}
+
+.insp-loc-row .insp-loc .path-text {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.insp-loc-row .insp-loc .path-text-base {
+  font-weight: 550;
+}
+
+.insp-loc-row .insp-loc:hover .path-text-base {
+  color: var(--ink);
+}
+
+.insp-parent-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--hairline-soft);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+  transition:
+    border-color var(--speed) var(--ease),
+    background var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.insp-parent-link:hover {
+  border-color: var(--hairline-strong);
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.insp-parent-link .kind-glyph--xs {
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+}
+
+.insp-parent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--purple);
+  font-weight: 550;
+}
+
+.insp-parent-link:hover .insp-parent-name {
+  color: var(--ink);
+}
+
+.insp-folder-path {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.insp-folder-path .path-text {
+  width: 100%;
+  font-size: 11px;
+}
+
+.iff-row {
+  min-width: 0;
+}
+
+.iff-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  font-size: 11.5px;
+}
+
+.iff-row:hover .iff-path .path-text-base {
+  color: var(--ink);
+}
+
+/* Citations — keep file paths single-line & ellipsized */
+.citation-chip {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.citation-chip .citation-loc {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-2);
+}
+
+.citation-chip .citation-loc .path-text {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.citation-chip .citation-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+/* ==========================================================================
+   Graph toolbar — focus caption + File button
+   ========================================================================== */
+
+.graph-focus {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.graph-focus-name {
+  flex-shrink: 0;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 600;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.graph-focus-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 10px;
+}
+
+.graph-focus-path .path-text-base {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* When the main area is narrow (e.g. both side panels widened), hide the
+   legend so it doesn't overlap the toolbar row. */
+.graph-view {
+  container-type: inline-size;
+}
+
+@container (max-width: 780px) {
+  .graph-legend {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   Sidebar Symbols tab rows
+   ========================================================================== */
+
+.sym-row-sub {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+  overflow-wrap: normal;
+}
+
+.sym-row-kind {
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+
+.sym-row-dot {
+  flex-shrink: 0;
+  color: var(--ghost);
+}
+
+.sym-row-sub .path-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 10px;
+}
+
+/* ==========================================================================
+   Markdown code blocks — tokens keep pre formatting
+   ========================================================================== */
+
+.md-pre code span {
+  font-family: var(--font-mono);
+}

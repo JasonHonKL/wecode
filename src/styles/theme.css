@@ -1,0 +1,147 @@
+/* WeCode theme — dark, warm "paper & ink" editorial.
+   Keep hex values for --edge-* in sync with src/lib/kindMeta.ts. */
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --paper: #16150f;
+  --paper-2: #1b1a14;
+  --paper-3: #22201a;
+  --paper-4: #2a2820;
+  --paper-inset: #11100b;
+  --press: #23211b;
+  --hairline: #34322a;
+  --hairline-soft: #29271f;
+  --hairline-strong: #4b483c;
+  --rule-soft: #29271f;
+  --rule: #34322a;
+
+  /* Ink */
+  --ink: #f3f1ea;
+  --ink-2: #d3d0c5;
+  --ink-3: #a19e91;
+  --muted: #a19e91;
+  --faint: #7a776a;
+  --ghost: #575449;
+
+  /* Accent — oxblood rose (reserved for primary actions, active selection & focus) */
+  --accent: #d48b96;
+  --accent-strong: #e9a9b3;
+  --accent-deep: #a35f6b;
+  --accent-dim: rgba(212, 139, 150, 0.12);
+  --accent-line: rgba(212, 139, 150, 0.42);
+  --accent-ink: #2a1015;
+
+  /* Semantic — slightly desaturated for calm */
+  --teal: #78afa7;
+  --purple: #a79dcb;
+  --amber: #cfa76c;
+  --grey: #8f8c80;
+  --green: #8db58c;
+  --red: #d98888;
+  --teal-dim: rgba(120, 175, 167, 0.11);
+  --purple-dim: rgba(167, 157, 203, 0.11);
+  --amber-dim: rgba(207, 167, 108, 0.12);
+  --green-dim: rgba(141, 181, 140, 0.11);
+  --red-dim: rgba(217, 136, 136, 0.11);
+  --grey-dim: rgba(143, 140, 128, 0.11);
+
+  /* Edge colors (mirrored in src/lib/kindMeta.ts) */
+  --edge-calls: #d48b96;
+  --edge-imports: #6fb8ad;
+  --edge-exports: #6fb8ad;
+  --edge-extends: #a99be0;
+  --edge-implements: #a99be0;
+  --edge-references: #8f8c80;
+  --edge-instantiates: #d9a85f;
+  --edge-contains: #4b483c;
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI",
+    system-ui, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", "New York",
+    Georgia, ui-serif, serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono",
+    monospace;
+
+  /* Type scale / spacing scale (overridden by html[data-text-size]) */
+  --ui-size: 14px;
+  --ui-size-sm: 12.5px;
+  --ui-size-xs: 11.5px;
+  --prose-size: 15px;
+  --prose-size-sm: 13.5px;
+  --prose-line: 1.62;
+  --code-size: 12.5px;
+  --code-size-sm: 11.5px;
+  --code-line: 1.65;
+  --label-size: 12.5px;
+  --read-max: 65ch;
+  --row-h: 30px;
+  --row-h-sm: 26px;
+  --control-h: 32px;
+  --control-h-sm: 27px;
+
+  /* Layout */
+  --topbar-h: 48px;
+  --sidebar-w: 256px;
+  --inspector-w: clamp(324px, 27vw, 388px);
+  --radius: 4px;
+  --radius-sm: 2px;
+  --radius-lg: 6px;
+
+  /* Elevation */
+  --shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.025) inset, 0 10px 30px rgba(0, 0, 0, 0.28);
+
+  /* Motion */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --speed: 140ms;
+}
+
+html[data-text-size="compact"] {
+  --ui-size: 13px;
+  --ui-size-sm: 12px;
+  --ui-size-xs: 11px;
+  --prose-size: 13.5px;
+  --prose-size-sm: 12.5px;
+  --prose-line: 1.58;
+  --code-size: 12px;
+  --code-size-sm: 11px;
+  --label-size: 11.5px;
+  --row-h: 27px;
+  --row-h-sm: 24px;
+  --control-h: 30px;
+  --control-h-sm: 25px;
+}
+
+html[data-text-size="large"] {
+  --ui-size: 16px;
+  --ui-size-sm: 14px;
+  --ui-size-xs: 13px;
+  --prose-size: 17px;
+  --prose-size-sm: 15px;
+  --prose-line: 1.65;
+  --code-size: 14.5px;
+  --code-size-sm: 13px;
+  --label-size: 14px;
+  --row-h: 34px;
+  --row-h-sm: 29px;
+  --control-h: 36px;
+  --control-h-sm: 30px;
+}
+
+/* Reduced motion: disable animations/transitions and smooth scrolling globally.
+   Spinners become static rather than blurring. */
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-reduce-motion="true"] .spin {
+  animation: none !important;
+}

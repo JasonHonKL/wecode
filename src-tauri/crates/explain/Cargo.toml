@@ -1,0 +1,18 @@
+[package]
+name = "wecode-explain"
+version = "0.1.0"
+edition = "2021"
+description = "Local coding-agent explanations, annotations and Q&A threads for WeCode"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+hex = "0.4"
+libc = "0.2"
+rusqlite = { version = "0.39", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
