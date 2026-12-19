@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useResolvedTheme } from "../lib/appSettings";
 import { tokenStyle, type HighlightedLine } from "../lib/highlightTokens";
 
 interface CodeBlockProps {
@@ -27,10 +28,12 @@ export function CodeBlock({
   const normalized = useMemo(() => content.replace(/\r\n?/g, "\n"), [content]);
   const lines = useMemo(() => normalized.split("\n"), [normalized]);
   const lang = (language ?? "").trim();
+  const theme = useResolvedTheme();
 
   const [highlighted, setHighlighted] = useState<{
     lang: string;
     code: string;
+    theme: string;
     lines: HighlightedLine[];
   } | null>(null);
 
@@ -42,11 +45,11 @@ export function CodeBlock({
     const timer = window.setTimeout(() => {
       // Lazy-load shiki only when there is actually code to highlight.
       import("../lib/highlight")
-        .then(({ getHighlightLines }) => getHighlightLines(normalized, lang))
+        .then(({ getHighlightLines }) => getHighlightLines(normalized, lang, theme))
         .then((res) => {
           if (cancelled || !res) return;
           if (res.length !== expectedLines) return;
-          setHighlighted({ lang, code: normalized, lines: res });
+          setHighlighted({ lang, code: normalized, theme, lines: res });
         })
         .catch(() => {
           // keep plain rendering
@@ -56,11 +59,14 @@ export function CodeBlock({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [lang, normalized]);
+  }, [lang, normalized, theme]);
 
-  // Only use tokens when they match the current content/language (prevents stale colors on change).
+  // Only use tokens when they match the current content/language/theme (prevents stale colors on change).
   const tokenLines =
-    highlighted && highlighted.lang === lang && highlighted.code === normalized
+    highlighted &&
+    highlighted.lang === lang &&
+    highlighted.code === normalized &&
+    highlighted.theme === theme
       ? highlighted.lines
       : null;
 

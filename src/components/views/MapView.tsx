@@ -160,6 +160,11 @@ export function MapView({
     () => Array.from(new Set(layout.edges.map((e) => e.color))),
     [layout],
   );
+  // SVG ids cannot be CSS var() strings; map each edge color (a var()) to a stable id.
+  const markerIds = useMemo(
+    () => new Map(markerColors.map((color, i) => [color, `map-arrow-${i + 1}`])),
+    [markerColors],
+  );
   const selectedPath = selection?.kind === "folder" ? normalizeFolderPath(selection.path) : null;
 
   const modules = map?.modules ?? [];
@@ -249,10 +254,10 @@ export function MapView({
             aria-label={`Module map for ${projectName}`}
           >
             <defs>
-              {markerColors.map((color) => (
+              {markerColors.map((color, i) => (
                 <marker
                   key={color}
-                  id={`map-arrow-${color.slice(1)}`}
+                  id={`map-arrow-${i + 1}`}
                   viewBox="0 0 8 8"
                   refX="7"
                   refY="4"
@@ -260,7 +265,7 @@ export function MapView({
                   markerHeight="6.5"
                   orient="auto"
                 >
-                  <path d="M0,0.7 L7.5,4 L0,7.3 Z" fill={color} />
+                  <path d="M0,0.7 L7.5,4 L0,7.3 Z" style={{ fill: color }} />
                 </marker>
               ))}
             </defs>
@@ -280,10 +285,10 @@ export function MapView({
                     className="map-edge"
                     d={e.path}
                     fill="none"
-                    stroke={e.color}
+                    style={{ stroke: e.color }}
                     strokeWidth={e.width}
                     strokeLinecap="round"
-                    markerEnd={`url(#map-arrow-${e.color.slice(1)})`}
+                    markerEnd={`url(#${markerIds.get(e.color) ?? "map-arrow-1"})`}
                   />
                   <text className="map-edge-count" x={e.labelX} y={e.labelY} textAnchor="middle">
                     {e.link.count}

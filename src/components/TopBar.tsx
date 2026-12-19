@@ -1,22 +1,27 @@
 import {
   Bot,
-  Check,
   ChevronDown,
   Code2,
   FolderOpen,
   House,
   LogIn,
   Map as MapIcon,
+  Maximize2,
+  Minimize2,
   PanelLeft,
   PanelLeftClose,
+  PanelRightClose,
+  PanelRightOpen,
   RefreshCw,
   Route,
   Search,
+  Settings,
   Waypoints,
 } from "lucide-react";
-import { agentDisplayName, formatNumber } from "../lib/format";
+import { getModelForAgent, useAppSettings } from "../lib/appSettings";
+import { agentDisplayName } from "../lib/format";
 import { usePopover } from "../hooks/usePopover";
-import type { AgentId, AgentInfo, GraphStats } from "../types/wire";
+import type { AgentId, AgentInfo } from "../types/wire";
 import type { ViewId } from "../types/ui";
 
 const VIEW_TABS: { id: ViewId; label: string; Icon: typeof Waypoints }[] = [
@@ -30,52 +35,68 @@ const VIEW_TABS: { id: ViewId; label: string; Icon: typeof Waypoints }[] = [
 interface TopBarProps {
   projectName: string;
   projectRoot: string;
-  stats: GraphStats | null;
   view: ViewId;
   onViewChange: (view: ViewId) => void;
   onOpenPalette: () => void;
   agents: AgentInfo[];
   agentsLoading: boolean;
-  agentsError: string | null;
   selectedAgent: AgentId | null;
-  onChooseAgent: (id: AgentId) => void;
-  onRefreshAgents: () => void;
+  onOpenSettings: () => void;
+  focusMode: boolean;
+  onToggleFocus: () => void;
   indexing: boolean;
   onReindex: () => void;
   onOpenAnother: () => void;
   onGoHome: () => void;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
+  inspectorCollapsed: boolean;
+  onToggleInspector: () => void;
+  /** Whether there is an active selection for the inspector to show. */
+  hasSelection?: boolean;
 }
 
 export function TopBar({
   projectName,
   projectRoot,
-  stats,
   view,
   onViewChange,
   onOpenPalette,
   agents,
   agentsLoading,
-  agentsError,
   selectedAgent,
-  onChooseAgent,
-  onRefreshAgents,
+  onOpenSettings,
+  focusMode,
+  onToggleFocus,
   indexing,
   onReindex,
   onOpenAnother,
   onGoHome,
   sidebarCollapsed,
   onToggleSidebar,
+  inspectorCollapsed,
+  onToggleInspector,
+  hasSelection = true,
 }: TopBarProps) {
   const project = usePopover<HTMLDivElement>();
-  const agent = usePopover<HTMLDivElement>();
+  // Subscribe so the model portion of the chip updates as soon as settings change.
+  useAppSettings();
 
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
   const shortcut = isMac ? "⌘K" : "Ctrl K";
   const selectedInfo = agents.find((a) => a.id === selectedAgent && a.installed) ?? null;
-  const anyInstalled = agents.some((a) => a.installed);
+  const detecting = agentsLoading && agents.length === 0;
+  const agentName = selectedInfo ? selectedInfo.name || agentDisplayName(selectedInfo.id) : "";
+  const model = selectedInfo ? getModelForAgent(selectedInfo.id) : null;
+
+  const agentChipTitle = selectedInfo
+    ? `Coding agent: ${agentName}${model ? ` · ${model}` : " · CLI default"} — open Settings`
+    : detecting
+      ? "Detecting coding agents…"
+      : "No coding agent detected — open Settings";
+
+  const showSidebar = !sidebarCollapsed;
 
   return (
     <header className="topbar">
@@ -84,11 +105,11 @@ export function TopBar({
           type="button"
           className="icon-btn topbar-sidebar-toggle"
           onClick={onToggleSidebar}
-          title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-          aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-          aria-pressed={!sidebarCollapsed}
+          title={showSidebar ? "Hide sidebar" : "Show sidebar"}
+          aria-label={showSidebar ? "Hide sidebar" : "Show sidebar"}
+          aria-pressed={showSidebar}
         >
-          {sidebarCollapsed ? <PanelLeft size={16} /> : <PanelLeftClose size={16} />}
+          {showSidebar ? <PanelLeftClose size={16} /> : <PanelLeft size={16} />}
         </button>
 
         <div className="brand" title="WeCode">
@@ -159,16 +180,6 @@ export function TopBar({
             </div>
           ) : null}
         </div>
-
-        {stats ? (
-          <div className="topbar-stats" title="Indexed files · symbols · edges">
-            <span>{formatNumber(stats.files)} files</span>
-            <span className="dot-sep">·</span>
-            <span>{formatNumber(stats.nodes)} nodes</span>
-            <span className="dot-sep">·</span>
-            <span>{formatNumber(stats.edges)} edges</span>
-          </div>
-        ) : null}
       </div>
 
       <nav className="topbar-tabs" role="tablist" aria-label="Views">
@@ -200,89 +211,72 @@ export function TopBar({
       </button>
 
       <div className="topbar-right">
-        <div className="popover-wrap" ref={agent.ref}>
-          <button
-            type="button"
-            className={`agent-btn${agent.open ? " is-open" : ""}`}
-            onClick={agent.toggle}
-            aria-haspopup="menu"
-            aria-expanded={agent.open}
-            title="Coding agent"
-          >
-            <Bot size={14} />
-            <span className="agent-btn-label">
-              {agentsLoading && agents.length === 0
-                ? "Detecting…"
-                : selectedInfo
-                  ? selectedInfo.name
-                  : "No agent"}
-            </span>
-            <span
-              className={`status-dot ${
-                selectedInfo ? "is-ok" : agentsLoading && agents.length === 0 ? "is-pending" : "is-warn"
-              }`}
-            />
-            <ChevronDown size={12} className="agent-btn-chevron" />
-          </button>
-          {agent.open ? (
-            <div className="popover agent-popover" role="menu">
-              <div className="popover-head">
-                <span>Default coding agent</span>
-                <button
-                  type="button"
-                  className="icon-btn icon-btn--sm"
-                  onClick={onRefreshAgents}
-                  title="Re-scan for installed CLIs"
-                  aria-label="Re-scan for installed CLIs"
-                >
-                  <RefreshCw size={12} className={agentsLoading ? "spin" : ""} />
-                </button>
-              </div>
-              {agentsError ? (
-                <div className="inline-error">Agent detection failed: {agentsError}</div>
+        <button
+          type="button"
+          className="settings-agent-chip"
+          onClick={onOpenSettings}
+          title={agentChipTitle}
+          aria-label={agentChipTitle}
+        >
+          <Bot size={14} className="settings-agent-chip-icon" aria-hidden="true" />
+          {detecting ? (
+            <span className="settings-agent-chip-label">Detecting…</span>
+          ) : selectedInfo ? (
+            <>
+              <span className="settings-agent-chip-name">{agentName}</span>
+              {model ? (
+                <>
+                  <span className="settings-agent-chip-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="settings-agent-chip-model" title={model}>
+                    {model}
+                  </span>
+                </>
               ) : null}
-              <div className="agent-list">
-                {agents.length === 0 && !agentsLoading && !agentsError ? (
-                  <div className="popover-empty">No coding-agent CLIs detected.</div>
-                ) : null}
-                {agents.map((a) => {
-                  const isSelected = a.id === selectedAgent;
-                  return (
-                    <button
-                      key={a.id}
-                      type="button"
-                      className={`agent-row${isSelected ? " is-selected" : ""}`}
-                      disabled={!a.installed}
-                      role="menuitemradio"
-                      aria-checked={isSelected}
-                      onClick={() => {
-                        onChooseAgent(a.id);
-                        agent.setOpen(false);
-                      }}
-                    >
-                      <span className={`status-dot ${a.installed ? "is-ok" : "is-off"}`} />
-                      <span className="agent-row-main">
-                        <span className="agent-row-name">{a.name || agentDisplayName(a.id)}</span>
-                        <span className="agent-row-sub">
-                          {a.installed
-                            ? [a.version, a.path].filter(Boolean).join(" · ") || "installed"
-                            : "not found on PATH"}
-                        </span>
-                      </span>
-                      {isSelected ? <Check size={13} className="agent-row-check" /> : null}
-                    </button>
-                  );
-                })}
-              </div>
-              {!agentsLoading && !anyInstalled ? (
-                <div className="popover-note">
-                  No coding-agent CLI found — install Claude Code, Codex, or opencode, then re-scan.
-                </div>
-              ) : null}
-              <div className="popover-foot">Used for Explain and Ask. Runs locally, read-only.</div>
-            </div>
-          ) : null}
-        </div>
+            </>
+          ) : (
+            <span className="settings-agent-chip-label">No agent</span>
+          )}
+          <span
+            className={`status-dot ${
+              selectedInfo ? "is-ok" : detecting ? "is-pending" : "is-warn"
+            }`}
+          />
+        </button>
+
+        <button
+          type="button"
+          className="icon-btn topbar-inspector-toggle"
+          onClick={onToggleInspector}
+          title={inspectorCollapsed ? "Show inspector" : "Hide inspector"}
+          aria-label={inspectorCollapsed ? "Show inspector" : "Hide inspector"}
+          aria-pressed={!inspectorCollapsed}
+          disabled={focusMode || !hasSelection}
+        >
+          {inspectorCollapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
+        </button>
+
+        <button
+          type="button"
+          className={`icon-btn settings-topbar-btn${focusMode ? " is-active" : ""}`}
+          onClick={onToggleFocus}
+          title={focusMode ? "Exit focus mode" : "Focus mode — hide panels"}
+          aria-label={focusMode ? "Exit focus mode" : "Focus mode — hide panels"}
+          aria-pressed={focusMode}
+        >
+          {focusMode ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
+
+        <button
+          type="button"
+          className="icon-btn settings-topbar-btn"
+          onClick={onOpenSettings}
+          title="Settings"
+          aria-label="Settings"
+        >
+          <Settings size={16} />
+        </button>
 
         <button
           type="button"

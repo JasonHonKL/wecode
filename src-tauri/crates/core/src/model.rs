@@ -186,6 +186,23 @@ pub struct PathResult {
     pub edges: Vec<EdgeInfo>,
 }
 
+/// Branching outgoing call flow from a starting symbol (`CallFlowPayload` in
+/// wire.ts). Nodes are reachable via `calls` / `instantiates` edges within
+/// `depth` hops of the root.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CallFlowPayload {
+    pub root: NodeRef,
+    /// Effective depth limit after defaults/clamping.
+    pub depth: usize,
+    /// Reachable nodes with their minimum depth from root (root has depth 0).
+    pub nodes: Vec<ImpactNode>,
+    pub edges: Vec<EdgeInfo>,
+    /// True when deeper calls or additional symbols were cut off by the depth
+    /// or node limit.
+    pub truncated: bool,
+}
+
 /// File reference used inside module map payloads (`FileRef` in wire.ts).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

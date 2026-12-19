@@ -41,6 +41,9 @@ pub struct UiSettings {
     pub reduce_motion: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_view: Option<String>,
+    /// "dark" | "light" | "system"; stored as given, None = unset/default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
 }
 
 pub fn project_db_path(data_dir: &Path, root: &Path) -> PathBuf {
@@ -62,12 +65,23 @@ mod tests {
         assert_eq!(old.default_agent.as_deref(), Some("claude"));
         assert!(old.models.is_empty());
         assert_eq!(old.ui, UiSettings::default());
+        assert!(old.ui.theme.is_none());
+
+        // Old settings files with ui fields but no theme still load.
+        let old_ui: Settings = serde_json::from_str(
+            r#"{"defaultAgent":"claude","ui":{"textSize":"large","reduceMotion":false,"defaultView":"map"}}"#,
+        )
+        .unwrap();
+        assert_eq!(old_ui.ui.text_size.as_deref(), Some("large"));
+        assert_eq!(old_ui.ui.reduce_motion, Some(false));
+        assert_eq!(old_ui.ui.default_view.as_deref(), Some("map"));
+        assert!(old_ui.ui.theme.is_none());
     }
 
     #[test]
     fn settings_camel_case_roundtrip_and_ui_skips_none() {
         let s: Settings = serde_json::from_str(
-            r#"{"defaultAgent":"opencode","models":{"opencode":"deepseek/flash"},"ui":{"textSize":"compact","reduceMotion":true,"defaultView":"graph"}}"#,
+            r#"{"defaultAgent":"opencode","models":{"opencode":"deepseek/flash"},"ui":{"textSize":"compact","reduceMotion":true,"defaultView":"graph","theme":"light"}}"#,
         )
         .unwrap();
         let v = serde_json::to_value(&s).unwrap();
@@ -75,11 +89,41 @@ mod tests {
         assert_eq!(v["models"]["opencode"], "deepseek/flash");
         assert_eq!(
             v["ui"],
-            serde_json::json!({"textSize": "compact", "reduceMotion": true, "defaultView": "graph"})
+            serde_json::json!({"textSize": "compact", "reduceMotion": true, "defaultView": "graph", "theme": "light"})
         );
         let empty = serde_json::to_value(Settings::default()).unwrap();
         assert_eq!(empty["models"], serde_json::json!({}));
         assert_eq!(empty["ui"], serde_json::json!({}));
+        // UiSettings::default() serializes without a theme key.
+        assert!(UiSettings::default().theme.is_none());
+        assert!(!serde_json::to_value(UiSettings::default()).unwrap().as_object().unwrap().contains_key("theme"));
+    }
+
+    #[test]
+    fn settings_ui_theme_roundtrip_and_values() {
+        for value in ["dark", "light", "system"] {
+            let s: Settings =
+                serde_json::from_str(&format!(r#"{{"ui":{{"theme":"{value}"}}}}"#)).unwrap();
+            assert_eq!(s.ui.theme.as_deref(), Some(value));
+            let v = serde_json::to_value(&s).unwrap();
+            assert_eq!(v["ui"]["theme"], value);
+            let back: Settings = serde_json::from_value(v).unwrap();
+            assert_eq!(back.ui.theme.as_deref(), Some(value));
+        }
+        // Absent or null theme loads as None; None is skipped when serializing.
+        let absent: Settings = serde_json::from_str(r#"{"ui":{}}"#).unwrap();
+        assert!(absent.ui.theme.is_none());
+        let null_theme: Settings = serde_json::from_str(r#"{"ui":{"theme":null}}"#).unwrap();
+        assert!(null_theme.ui.theme.is_none());
+        let v = serde_json::to_value(&absent).unwrap();
+        assert_eq!(v["ui"], serde_json::json!({}));
+        // Stored as given.
+        let custom: Settings = serde_json::from_str(r#"{"ui":{"theme":"high-contrast"}}"#).unwrap();
+        assert_eq!(custom.ui.theme.as_deref(), Some("high-contrast"));
+        assert_eq!(
+            serde_json::to_value(&custom).unwrap()["ui"]["theme"],
+            "high-contrast"
+        );
     }
 }
 
@@ -140,6 +184,7 @@ pub fn run() {
             commands::get_node,
             commands::get_source,
             commands::get_impact,
+            commands::get_call_flow,
             commands::find_path,
             commands::get_map,
             commands::get_file_tree,

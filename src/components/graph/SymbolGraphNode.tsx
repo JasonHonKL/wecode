@@ -20,27 +20,47 @@ export const SymbolGraphNode = memo(function SymbolGraphNode({ data }: NodeProps
     .join("\n");
 
   return (
-    <div className={`sg-node sg-tone--${tone}${isFocus ? " is-focus" : ""}`} title={title}>
-      <Handle type="target" position={Position.Left} isConnectable={false} className="sg-handle" />
-      <div className="sg-node-row">
-        <KindGlyph kind={ref.kind} size="sm" />
-        <span className="sg-node-name">{ref.name}</span>
-        {ref.isExported ? <span className="sg-exported" title="Exported" aria-label="Exported" /> : null}
-        {annotated ? (
-          <span className="sg-brief-badge" title="Has an AI brief">
-            <Sparkles size={11} />
-          </span>
+    <>
+      <Handle
+        type="target"
+        position={Position.Left}
+        isConnectable={false}
+        className={`sg-handle sg-tone--${tone}`}
+      />
+      <div className={`sg-node sg-tone--${tone}${isFocus ? " is-focus" : ""}`} title={title}>
+        <div className="sg-node-row">
+          <KindGlyph kind={ref.kind} size="sm" />
+          <span className="sg-node-name">{ref.name}</span>
+          {ref.isExported ? (
+            <span className="sg-exported" title="Exported" aria-label="Exported" />
+          ) : null}
+          {annotated ? (
+            <span className="sg-brief-badge" title="Has an AI brief">
+              <Sparkles size={11} />
+            </span>
+          ) : null}
+        </div>
+        {isFocus && ref.signature ? (
+          <div className="sg-node-sig" title={ref.signature}>
+            {ref.signature}
+          </div>
         ) : null}
+        <div className="sg-node-sub">
+          <span className="sg-node-loc">
+            {shortenPath(ref.filePath, 24)}:{ref.startLine}
+          </span>
+          {!isFocus && kinds.length > 0 ? (
+            <span className="sg-node-kind">{edgeLabel(kinds[0])}</span>
+          ) : null}
+        </div>
       </div>
-      {isFocus && ref.signature ? <div className="sg-node-sig">{ref.signature}</div> : null}
-      <div className="sg-node-sub">
-        <span className="sg-node-loc">
-          {shortenPath(ref.filePath, 24)}:{ref.startLine}
-        </span>
-        {!isFocus && kinds.length > 0 ? <span className="sg-node-kind">{edgeLabel(kinds[0])}</span> : null}
-      </div>
-      <Handle type="source" position={Position.Right} isConnectable={false} className="sg-handle" />
-    </div>
+      <Handle
+        type="source"
+        position={Position.Right}
+        isConnectable={false}
+        className={`sg-handle sg-tone--${tone}`}
+      />
+    </>
   );
 });
 

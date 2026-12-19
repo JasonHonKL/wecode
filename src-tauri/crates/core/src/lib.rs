@@ -16,7 +16,7 @@ pub use model::*;
 
 pub use indexer::{has_index, index_project, IndexOptions, IndexProgress, IndexSummary};
 pub use query::{
-    find_path, folder_content_hash, folder_files, get_entry_paths, get_entry_points,
+    find_path, folder_content_hash, folder_files, get_call_flow, get_entry_paths, get_entry_points,
     get_file_node, get_file_tree, get_impact, get_map, get_node, get_nodes_by_ids, get_source,
     get_stats, node_content_hash, search_nodes,
 };

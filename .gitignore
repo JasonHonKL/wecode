@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Other agents work in isolated worktrees under .worktrees/
+.worktrees/

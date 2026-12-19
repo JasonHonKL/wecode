@@ -3,6 +3,7 @@
 // **bold** and [links](url) rendered as non-navigating spans (the desktop webview must not navigate).
 
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useResolvedTheme } from "../lib/appSettings";
 import { tokenStyle, type HighlightedLine } from "../lib/highlightTokens";
 
 interface MarkdownProps {
@@ -178,16 +179,21 @@ function renderInline(text: string): ReactNode[] {
 }
 
 function MarkdownCode({ code, lang, caret }: { code: string; lang: string; caret: boolean }) {
-  const [highlighted, setHighlighted] = useState<{ code: string; lines: HighlightedLine[] } | null>(null);
+  const theme = useResolvedTheme();
+  const [highlighted, setHighlighted] = useState<{
+    code: string;
+    theme: string;
+    lines: HighlightedLine[];
+  } | null>(null);
 
   useEffect(() => {
     if (!lang || !code) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       import("../lib/highlight")
-        .then(({ getHighlightLines }) => getHighlightLines(code, lang))
+        .then(({ getHighlightLines }) => getHighlightLines(code, lang, theme))
         .then((lines) => {
-          if (!cancelled && lines) setHighlighted({ code, lines });
+          if (!cancelled && lines) setHighlighted({ code, theme, lines });
         })
         .catch(() => {
           // keep plain rendering
@@ -197,9 +203,12 @@ function MarkdownCode({ code, lang, caret }: { code: string; lang: string; caret
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [code, lang]);
+  }, [code, lang, theme]);
 
-  const lines = highlighted && highlighted.code === code ? highlighted.lines : null;
+  const lines =
+    highlighted && highlighted.code === code && highlighted.theme === theme
+      ? highlighted.lines
+      : null;
   if (!lines) {
     return (
       <>

@@ -189,6 +189,13 @@ export function useResizablePanel({
     setWidth(defaultClamped);
   }, [defaultClamped]);
 
+  // Settings → "Reset panel widths" clears stored widths and broadcasts this event.
+  useEffect(() => {
+    const onLayoutReset = () => reset();
+    window.addEventListener("wecode:layout-reset", onLayoutReset);
+    return () => window.removeEventListener("wecode:layout-reset", onLayoutReset);
+  }, [reset]);
+
   const onKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLDivElement>) => {
       if (e.altKey || e.metaKey || e.ctrlKey) return;

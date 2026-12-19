@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   LoaderCircle,
-  MessageSquareText,
   Plus,
   RefreshCw,
   Send,
@@ -17,6 +16,7 @@ import {
   genRequestId,
   truncate,
 } from "../lib/format";
+import { getModelForAgent, useAppSettings } from "../lib/appSettings";
 import { useAgentEvents } from "../hooks/useAgentEvents";
 import type {
   AgentId,
@@ -37,6 +37,8 @@ interface AskPanelProps {
   agents: AgentInfo[];
   selectedAgent: AgentId | null;
   onNavigateCitation: (citation: Citation) => void;
+  /** True when the Ask tab is visible (used to scroll the thread to the latest message). */
+  active?: boolean;
 }
 
 interface ActiveRun {
@@ -96,8 +98,10 @@ export function AskPanel({
   agents,
   selectedAgent,
   onNavigateCitation,
+  active = true,
 }: AskPanelProps) {
   const { subscribeAsk } = useAgentEvents();
+  useAppSettings();
   const [threads, setThreads] = useState<ThreadInfo[]>([]);
   const [threadsLoading, setThreadsLoading] = useState(true);
   const [threadsError, setThreadsError] = useState<string | null>(null);
@@ -227,6 +231,7 @@ export function AskPanel({
     streaming?.cancelled,
     messagesLoading,
     activeThreadId,
+    active,
   ]);
 
   const selectThread = (t: ThreadInfo) => {
@@ -379,6 +384,7 @@ export function AskPanel({
       targetId,
       question: rawQuestion,
       agent: selectedAgent,
+      model: getModelForAgent(selectedAgent),
     })
       .then((res) => {
         if (activeRunRef.current === local && !local.cancelled) finalize(res.thread, res.reply);
@@ -404,14 +410,23 @@ export function AskPanel({
 
   const threadAgentLabel = nameFor(thread?.agent ?? selectedAgent);
   const busy = Boolean(streaming?.running);
+  const askModel = selectedAgent ? getModelForAgent(selectedAgent) : null;
+  const showThreadBar = threads.length > 1 || activeThreadId !== null;
 
   return (
     <section className="ask-panel" aria-label="Ask follow-up questions">
-      <div className="panel-head">
-        <span className="panel-title">
-          <MessageSquareText size={13} className="panel-title-icon" /> Ask
+      <div className="ask-head">
+        <span className="ask-head-note">
+          Follow-ups on <strong>{targetName}</strong>
         </span>
-        <span className="panel-head-note">Follow-ups on {targetName}</span>
+        {selectedAgent ? (
+          <span
+            className="ask-head-model"
+            title={askModel ? `Model: ${askModel}` : "Using the agent's default model"}
+          >
+            {askModel ?? "Default model"}
+          </span>
+        ) : null}
       </div>
 
       {threadsError ? (
@@ -423,7 +438,7 @@ export function AskPanel({
         </div>
       ) : null}
 
-      {threads.length > 0 ? (
+      {showThreadBar ? (
         <div className="thread-bar">
           <div className="thread-chips" role="tablist" aria-label="Conversation threads">
             {threads.map((t) => (
@@ -529,8 +544,8 @@ export function AskPanel({
           <div className="ask-empty">
             <div className="ask-empty-title">No questions yet</div>
             <p>
-              Ask a follow-up about <strong>{targetName}</strong> — how it works, why it exists, or
-              what might break if you change it.
+              Ask about <strong>{targetName}</strong> — how it works, why it exists, or what might
+              break if you change it.
             </p>
           </div>
         ) : null}
@@ -553,8 +568,10 @@ export function AskPanel({
                   <LoaderCircle size={11} className="spin" /> {streaming.status} · {elapsed}s
                 </span>
               ) : null}
-              {streaming.cancelled ? <span className="pill pill--warn">cancelled</span> : null}
-              {streaming.error ? <span className="pill pill--danger">failed</span> : null}
+              {streaming.cancelled ? <span className="stream-state">Cancelled</span> : null}
+              {streaming.error ? (
+                <span className="stream-state stream-state--error">Failed</span>
+              ) : null}
             </div>
             {streaming.content ? (
               <div className="msg-body">
@@ -594,7 +611,11 @@ export function AskPanel({
           className="ask-input"
           rows={2}
           placeholder={
-            selectedAgent ? `Ask about ${targetName}…` : "Install a coding-agent CLI to ask questions"
+            selectedAgent
+              ? targetKind === "folder"
+                ? "Ask a follow-up about this folder…"
+                : "Ask a follow-up about this symbol…"
+              : "Install a coding-agent CLI to ask questions"
           }
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -610,13 +631,18 @@ export function AskPanel({
         <div className="ask-composer-row">
           <span className="ask-composer-hint">
             {busy
-              ? "Agent is answering — Stop to cancel"
+              ? "Answering — Stop to cancel"
               : selectedAgent
-                ? "Enter to ask · Shift+Enter for a new line"
+                ? "Enter to send · Shift+Enter for a new line"
                 : "No coding-agent CLI available"}
           </span>
           {busy ? (
-            <button type="button" className="btn btn-danger-ghost btn-sm" onClick={cancelAsk}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm ask-stop"
+              onClick={cancelAsk}
+              title="Cancel this answer"
+            >
               <Square size={10} /> Stop
             </button>
           ) : (

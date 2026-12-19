@@ -13,6 +13,11 @@ import {
   pickProjectFolder,
   setSettings,
 } from "../lib/ipc";
+import {
+  getSettingsSnapshot,
+  mergeSettings,
+  setSettingsSnapshot,
+} from "../lib/appSettings";
 import { clearCaches } from "../lib/caches";
 import { errMsg } from "../lib/format";
 import type {
@@ -67,9 +72,13 @@ export interface ProjectController {
   agentsError: string | null;
   refreshAgents: () => Promise<void>;
   settings: Settings;
+  /** True once the initial settings load has finished (even if it failed). */
+  settingsLoaded: boolean;
   selectedAgent: AgentId | null;
   installedAgents: AgentInfo[];
   chooseAgent: (id: AgentId) => Promise<string | null>;
+  /** Merge a partial settings update into the full settings object and persist it. */
+  updateSettings: (patch: Partial<Settings>) => Promise<string | null>;
 }
 
 export function useProject(): ProjectController {
@@ -95,6 +104,7 @@ export function useProject(): ProjectController {
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState<string | null>(null);
   const [settings, setSettingsState] = useState<Settings>({});
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [preferredAgent, setPreferredAgent] = useState<AgentId | null>(null);
 
   const bootSeq = useRef(0);
@@ -102,6 +112,7 @@ export function useProject(): ProjectController {
   const agentsSeq = useRef(0);
   const projectRef = useRef<ProjectInfo | null>(null);
   const indexingRef = useRef(false);
+  const settingsSaveChain = useRef<Promise<unknown>>(Promise.resolve());
 
   const applyProject = useCallback((proj: ProjectInfo | null) => {
     projectRef.current = proj;
@@ -144,12 +155,17 @@ export function useProject(): ProjectController {
   const loadSettings = useCallback(async () => {
     try {
       const s = await getSettings();
-      if (s && typeof s === "object") {
-        setSettingsState(s);
-        setPreferredAgent(s.defaultAgent ?? null);
-      }
+      const loaded: Settings = s && typeof s === "object" ? s : {};
+      setSettingsSnapshot(loaded);
+      setSettingsState(loaded);
+      setPreferredAgent(loaded.defaultAgent ?? null);
     } catch {
-      // Settings are optional; keep defaults.
+      // Settings are optional; fall back to defaults without corrupting the store.
+      setSettingsSnapshot({});
+      setSettingsState({});
+      setPreferredAgent(null);
+    } finally {
+      setSettingsLoaded(true);
     }
   }, []);
 
@@ -267,16 +283,44 @@ export function useProject(): ProjectController {
     return installedAgents[0]?.id ?? null;
   }, [preferredAgent, installedAgents]);
 
-  const chooseAgent = useCallback(async (id: AgentId): Promise<string | null> => {
-    setPreferredAgent(id);
+  const updateSettings = useCallback(async (patch: Partial<Settings>): Promise<string | null> => {
+    const prev = getSettingsSnapshot();
+    const next = mergeSettings(prev, patch);
+    // Optimistic update so controls (and request builders) see the new value immediately.
+    setSettingsSnapshot(next);
+    setSettingsState(next);
+    if (Object.prototype.hasOwnProperty.call(patch, "defaultAgent")) {
+      setPreferredAgent(next.defaultAgent ?? null);
+    }
+
+    // Serialize writes so a full-settings save can never land out of order and drop a change.
+    const request = settingsSaveChain.current.then(() => setSettings(next));
+    settingsSaveChain.current = request.catch(() => undefined);
     try {
-      const saved = await setSettings({ defaultAgent: id });
-      setSettingsState((prev) => ({ ...prev, ...(saved ?? {}), defaultAgent: id }));
+      const saved = await request;
+      const applied: Settings = saved && typeof saved === "object" ? saved : next;
+      // Only apply the response if no newer optimistic update is on top of this one.
+      if (getSettingsSnapshot() === next) {
+        setSettingsSnapshot(applied);
+        setSettingsState(applied);
+        setPreferredAgent(applied.defaultAgent ?? null);
+      }
       return null;
     } catch (e) {
+      // Revert only if the snapshot still reflects this failed write; keep newer edits intact.
+      if (getSettingsSnapshot() === next) {
+        setSettingsSnapshot(prev);
+        setSettingsState(prev);
+        setPreferredAgent(prev.defaultAgent ?? null);
+      }
       return errMsg(e);
     }
   }, []);
+
+  const chooseAgent = useCallback(
+    (id: AgentId): Promise<string | null> => updateSettings({ defaultAgent: id }),
+    [updateSettings],
+  );
 
   const retryBoot = useCallback(() => {
     void bootOnce();
@@ -319,8 +363,10 @@ export function useProject(): ProjectController {
     agentsError,
     refreshAgents: loadAgents,
     settings,
+    settingsLoaded,
     selectedAgent,
     installedAgents,
     chooseAgent,
+    updateSettings,
   };
 }

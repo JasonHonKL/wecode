@@ -105,12 +105,10 @@ export function Landing({
           <span className="brand-mark brand-mark--lg">W</span>
           <span className="landing-brand-name">WeCode</span>
         </div>
-        <h1 className="landing-title">
-          Read your codebase <em>as a graph.</em>
-        </h1>
+        <h1 className="landing-title">Read your codebase as a graph.</h1>
         <p className="landing-pitch">
-          Open a project, trace how symbols connect, and let a local coding agent explain any
-          function, class, or module — grounded in your own call graph.
+          Open a project, trace how symbols connect, and get grounded explanations from a local
+          coding agent.
         </p>
 
         {error ? (
@@ -216,36 +214,36 @@ export function Landing({
 
         <div className="landing-features">
           <div className="lf-item">
-            <span className="lf-icon">
-              <Waypoints size={15} />
+            <span className="lf-icon" aria-hidden="true">
+              <Waypoints size={16} />
             </span>
             <div>
               <strong>See the graph</strong>
-              <p>Callers, callees and dependencies laid out in readable layers — not a hairball.</p>
+              <p>Callers, callees and dependencies in readable layers.</p>
             </div>
           </div>
           <div className="lf-item">
-            <span className="lf-icon">
-              <Sparkles size={15} />
+            <span className="lf-icon" aria-hidden="true">
+              <Sparkles size={16} />
             </span>
             <div>
               <strong>Explain any symbol</strong>
-              <p>Grounded briefs with inputs, steps, caveats and clickable citations — cached and freshness-checked.</p>
+              <p>Grounded briefs with steps, caveats and clickable citations.</p>
             </div>
           </div>
           <div className="lf-item">
-            <span className="lf-icon">
-              <MessageSquareText size={15} />
+            <span className="lf-icon" aria-hidden="true">
+              <MessageSquareText size={16} />
             </span>
             <div>
               <strong>Ask follow-ups</strong>
-              <p>Threaded Q&amp;A anchored to a symbol or module, answered by Claude Code, Codex, or opencode.</p>
+              <p>Threaded Q&amp;A per symbol or module with your local agent.</p>
             </div>
           </div>
         </div>
 
         <div className="landing-foot">
-          Local-first · no API keys · uses your installed coding-agent CLI in read-only mode
+          Local-first · uses your installed coding-agent CLI
         </div>
       </div>
     </div>

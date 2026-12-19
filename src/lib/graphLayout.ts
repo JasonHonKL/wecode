@@ -9,9 +9,13 @@ export const GRAPH_NODE_W = 212;
 export const GRAPH_NODE_H = 68;
 const COL_GAP = 78;
 const ROW_GAP = 14;
-const NOTE_H = 30;
+export const GRAPH_NOTE_H = 30;
+/** Vertical step used when nudging a dropped node to the nearest free slot (node height + row gap). */
+export const GRAPH_NODE_STEP_Y = GRAPH_NODE_H + ROW_GAP;
+const NOTE_GAP = 12;
 const CAP_NEAR = 12;
 const CAP_FAR = 10;
+const NUDGE_MAX_STEPS = 80;
 
 export type GraphNodeRole = "focus" | "caller" | "caller-far" | "callee" | "callee-far";
 
@@ -48,12 +52,18 @@ export interface GraphLayout {
   symbolNodeCount: number;
 }
 
-interface RawEdge {
-  source: string;
-  target: string;
+/** One edge kind's occurrences between an ordered (source, target) pair. */
+interface RawKindEdge {
   kind: EdgeKind;
   line: number | null;
   count: number;
+}
+
+/** All edges between an ordered (source, target) pair, merged across kinds. */
+interface RawEdge {
+  source: string;
+  target: string;
+  kinds: Map<EdgeKind, RawKindEdge>;
 }
 
 interface Entry {
@@ -73,6 +83,23 @@ interface Column {
 
 const HIDDEN_INCOMING = new Set<string>(["contains", "exports"]);
 
+function primaryEdgeLabel(edge: RawKindEdge): string {
+  if (edge.kind === "calls") {
+    if (edge.count > 1) return `calls ×${edge.count}`;
+    return edge.line != null ? `calls · L${edge.line}` : "calls";
+  }
+  const base = edgeLabel(edge.kind);
+  return edge.count > 1 ? `${base} ×${edge.count}` : base;
+}
+
+/** Merged label for one ordered pair: highest-priority kind (+line/count), then "+other" kinds. */
+function mergedEdgeLabel(primary: RawKindEdge, others: RawKindEdge[]): string {
+  const base = primaryEdgeLabel(primary);
+  if (others.length === 0) return base;
+  const extra = others.length === 1 ? edgeLabel(others[0].kind) : `${others.length} kinds`;
+  return `${base} +${extra}`;
+}
+
 export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
   const { detail, depth, impactIncoming, impactOutgoing, annotatedIds } = input;
   const focus = detail.node;
@@ -89,8 +116,24 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
     for (const n of impactOutgoing?.nodes ?? []) if (n.node.id !== focusId) refs.set(n.node.id, n.node);
   }
 
-  // 2. Aggregate edges by (source, target, kind) — detail edges first (they carry line numbers).
+  // 2. Aggregate edges by ordered (source, target) pair, merging every kind into one entry.
+  //    Detail edges come first (they carry line numbers); 2-hop impact edges fill in the rest.
   const edges = new Map<string, RawEdge>();
+  const addKindEdge = (source: string, target: string, kind: EdgeKind, line: number | null) => {
+    const key = `${source}|${target}`;
+    let edge = edges.get(key);
+    if (!edge) {
+      edge = { source, target, kinds: new Map() };
+      edges.set(key, edge);
+    }
+    const existing = edge.kinds.get(kind);
+    if (existing) {
+      existing.count += 1;
+      if (existing.line == null && line != null) existing.line = line;
+    } else {
+      edge.kinds.set(kind, { kind, line, count: 1 });
+    }
+  };
   const addDetail = (related: NodeDetail["incoming"], incoming: boolean) => {
     for (const rel of related ?? []) {
       const kind = rel.edge.kind;
@@ -101,14 +144,7 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
       const source = incoming ? neighborId : focusId;
       const target = incoming ? focusId : neighborId;
       if (source === target) continue;
-      const key = `${source}|${target}|${kind}`;
-      const existing = edges.get(key);
-      if (existing) {
-        existing.count += 1;
-        if (existing.line == null && rel.edge.line != null) existing.line = rel.edge.line;
-      } else {
-        edges.set(key, { source, target, kind, line: rel.edge.line ?? null, count: 1 });
-      }
+      addKindEdge(source, target, kind, rel.edge.line ?? null);
     }
   };
   addDetail(detail.incoming, true);
@@ -122,9 +158,9 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
         if (e.kind === "contains" || e.kind === "exports") continue;
         if (!e.source || !e.target || e.source === e.target) continue;
         if (!known.has(e.source) || !known.has(e.target)) continue;
-        const key = `${e.source}|${e.target}|${e.kind}`;
-        if (edges.has(key)) continue;
-        edges.set(key, { source: e.source, target: e.target, kind: e.kind, line: e.line ?? null, count: 1 });
+        const pair = edges.get(`${e.source}|${e.target}`);
+        if (pair?.kinds.has(e.kind)) continue;
+        addKindEdge(e.source, e.target, e.kind, e.line ?? null);
       }
     };
     addImpact(impactIncoming);
@@ -134,14 +170,16 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
   // 3. Classify nodes into columns based on edge involvement.
   const kindSets = new Map<string, Set<EdgeKind>>();
   for (const e of edges.values()) {
-    for (const id of [e.source, e.target]) {
-      if (id === focusId || !refs.has(id)) continue;
-      let set = kindSets.get(id);
-      if (!set) {
-        set = new Set<EdgeKind>();
-        kindSets.set(id, set);
+    for (const kind of e.kinds.keys()) {
+      for (const id of [e.source, e.target]) {
+        if (id === focusId || !refs.has(id)) continue;
+        let set = kindSets.get(id);
+        if (!set) {
+          set = new Set<EdgeKind>();
+          kindSets.set(id, set);
+        }
+        set.add(kind);
       }
-      set.add(e.kind);
     }
   }
 
@@ -231,14 +269,17 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
   }
 
   // 5. Geometry: columns left → right, each vertically centered around the focus row.
+  //    Every column occupies a disjoint x band (width GRAPH_NODE_W, separated by COL_GAP),
+  //    and rows inside a column are separated by ROW_GAP; notes hang NOTE_GAP below the
+  //    column's last row, so no two node rects can intersect.
   const colWidth = GRAPH_NODE_W + COL_GAP;
   const rowH = GRAPH_NODE_H + ROW_GAP;
   const allCols = [...leftCols, ...rightCols];
   const maxRows = Math.max(1, ...allCols.map((c) => c.entries.length));
   const totalH = maxRows * GRAPH_NODE_H + (maxRows - 1) * ROW_GAP;
   const centerY = totalH / 2;
-  const colTop = (count: number) => centerY - (count * GRAPH_NODE_H + (count - 1) * ROW_GAP) / 2;
-  const colBottom = (count: number) => centerY + (count * GRAPH_NODE_H + (count - 1) * ROW_GAP) / 2;
+  const colTop = (count: number) => centerY - (count * GRAPH_NODE_H + Math.max(0, count - 1) * ROW_GAP) / 2;
+  const colBottom = (count: number) => centerY + (count * GRAPH_NODE_H + Math.max(0, count - 1) * ROW_GAP) / 2;
 
   const nodes: GraphFlowNode[] = [];
   const placed = new Set<string>();
@@ -259,7 +300,7 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
         type: "symbol",
         position: { x, y: top + i * rowH },
         data,
-        draggable: false,
+        draggable: true,
         selectable: false,
         focusable: true,
         width: GRAPH_NODE_W,
@@ -268,20 +309,20 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
         className: `graph-node-role-${col.role}`,
       });
     });
-    if (col.note) {
+    if (col.note && col.entries.length > 0) {
       const noteData: NoteNodeData = { text: col.note };
       nodes.push({
         id: `note:${col.key}`,
         type: "note",
-        position: { x, y: colBottom(col.entries.length) + 12 },
+        position: { x, y: colBottom(col.entries.length) + NOTE_GAP },
         data: noteData,
         draggable: false,
         selectable: false,
         connectable: false,
         focusable: false,
         width: GRAPH_NODE_W,
-        height: NOTE_H,
-        measured: { width: GRAPH_NODE_W, height: NOTE_H },
+        height: GRAPH_NOTE_H,
+        measured: { width: GRAPH_NODE_W, height: GRAPH_NOTE_H },
       });
     }
   };
@@ -300,7 +341,7 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
     type: "symbol",
     position: { x: focusCol * colWidth, y: centerY - GRAPH_NODE_H / 2 },
     data: focusData,
-    draggable: false,
+    draggable: true,
     selectable: false,
     focusable: true,
     width: GRAPH_NODE_W,
@@ -310,41 +351,53 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
   });
   rightCols.forEach((c, i) => pushColumn(focusCol + 1 + i, c));
 
-  // 6. Edges between placed nodes only.
-  const ordered = Array.from(edges.values()).sort(
+  // 6. One edge per ordered (source, target) pair between placed nodes.
+  const mergedEdges: { source: string; target: string; primary: RawKindEdge; others: RawKindEdge[]; count: number }[] =
+    [];
+  for (const e of edges.values()) {
+    if (!placed.has(e.source) || !placed.has(e.target)) continue;
+    const list = Array.from(e.kinds.values()).sort((a, b) => edgePriority(a.kind) - edgePriority(b.kind));
+    if (list.length === 0) continue;
+    mergedEdges.push({
+      source: e.source,
+      target: e.target,
+      primary: list[0],
+      others: list.slice(1),
+      count: list.reduce((sum, k) => sum + k.count, 0),
+    });
+  }
+  mergedEdges.sort(
     (a, b) =>
-      edgePriority(b.kind) - edgePriority(a.kind) ||
+      edgePriority(a.primary.kind) - edgePriority(b.primary.kind) ||
       a.source.localeCompare(b.source) ||
       a.target.localeCompare(b.target),
   );
+
   const flowEdges: FlowEdge[] = [];
-  for (const e of ordered) {
-    if (!placed.has(e.source) || !placed.has(e.target)) continue;
-    const color = edgeColor(e.kind);
-    const label =
-      e.kind === "calls"
-        ? e.count > 1
-          ? `calls ×${e.count}`
-          : e.line != null
-            ? `calls · L${e.line}`
-            : "calls"
-        : e.count > 1
-          ? `${edgeLabel(e.kind)} ×${e.count}`
-          : edgeLabel(e.kind);
+  for (const e of mergedEdges) {
+    const color = edgeColor(e.primary.kind);
     flowEdges.push({
-      id: `${e.source}->${e.target}:${e.kind}`,
+      id: `${e.source}->${e.target}`,
       source: e.source,
       target: e.target,
       type: "default",
-      label,
-      style: { stroke: color, strokeWidth: e.kind === "calls" ? 1.6 : 1.3, opacity: 0.92 },
+      label: mergedEdgeLabel(e.primary, e.others),
+      data: {
+        kinds: [e.primary.kind, ...e.others.map((k) => k.kind)],
+        count: e.count,
+      },
+      style: {
+        stroke: color,
+        strokeWidth: e.primary.kind === "calls" ? 1.6 : 1.3,
+        opacity: 0.92,
+      },
       labelStyle: {
         fill: color,
         fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
         fontSize: 10,
         fontWeight: 500,
       },
-      labelBgStyle: { fill: "#1b1a14", fillOpacity: 0.94, stroke: "#34322a", strokeWidth: 1 },
+      labelBgStyle: { fill: "var(--paper-2)", fillOpacity: 0.94, stroke: "var(--hairline)", strokeWidth: 1 },
       labelBgPadding: [6, 3],
       labelBgBorderRadius: 3,
       markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
@@ -363,4 +416,91 @@ export function computeGraphLayout(input: GraphLayoutInput): GraphLayout {
     edgeCount: flowEdges.length,
     symbolNodeCount: nodes.reduce((n, node) => n + (node.type === "symbol" ? 1 : 0), 0),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Geometry helpers — overlap checks, position merging + drop nudging         */
+/* -------------------------------------------------------------------------- */
+
+export interface NodePosition {
+  x: number;
+  y: number;
+}
+
+type NodeWithPosition = Pick<GraphFlowNode, "position" | "id">;
+
+/**
+ * Merge saved (user-dragged) positions into a freshly computed node list by id.
+ * Existing nodes the user moved keep their saved position; new nodes (no saved entry)
+ * keep the computed layout position; saved ids that no longer exist are ignored.
+ */
+export function mergeLayoutPositions<T extends NodeWithPosition>(
+  nodes: readonly T[],
+  saved: ReadonlyMap<string, NodePosition> | undefined,
+): T[] {
+  if (!saved || saved.size === 0) {
+    return nodes.map((node) => ({ ...node, position: { x: node.position.x, y: node.position.y } }));
+  }
+  return nodes.map((node) => {
+    const pos = saved.get(node.id);
+    return {
+      ...node,
+      position: pos ? { x: pos.x, y: pos.y } : { x: node.position.x, y: node.position.y },
+    };
+  });
+}
+
+export interface GraphRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+type PositionedNode = Pick<GraphFlowNode, "position" | "type">;
+
+export function graphNodeSize(type: GraphFlowNode["type"]): { width: number; height: number } {
+  return { width: GRAPH_NODE_W, height: type === "note" ? GRAPH_NOTE_H : GRAPH_NODE_H };
+}
+
+export function nodeRect(node: PositionedNode): GraphRect {
+  const size = graphNodeSize(node.type);
+  return { x: node.position.x, y: node.position.y, width: size.width, height: size.height };
+}
+
+/** True when two rects overlap, or (with `minGap`) come closer than `minGap` on both axes. */
+export function rectsOverlap(a: GraphRect, b: GraphRect, minGap = 0): boolean {
+  return (
+    a.x < b.x + b.width + minGap &&
+    b.x < a.x + a.width + minGap &&
+    a.y < b.y + b.height + minGap &&
+    b.y < a.y + a.height + minGap
+  );
+}
+
+/**
+ * Nearest non-overlapping drop position for `dragged`: keeps x, walks y outward from the
+ * dropped spot in GRAPH_NODE_STEP_Y increments (one row plus gap), trying down before up.
+ * Stops after NUDGE_MAX_STEPS in each direction so the result is always predictable.
+ */
+export function resolveDropPosition(
+  dragged: PositionedNode & { id: string },
+  nodes: readonly (PositionedNode & { id: string })[],
+): { x: number; y: number } {
+  const x = dragged.position.x;
+  const baseY = dragged.position.y;
+  const size = graphNodeSize(dragged.type);
+  const others = nodes.filter((n) => n.id !== dragged.id).map(nodeRect);
+  const fits = (y: number) => {
+    const rect: GraphRect = { x, y, width: size.width, height: size.height };
+    return !others.some((other) => rectsOverlap(rect, other));
+  };
+  if (fits(baseY)) return { x, y: baseY };
+  for (let step = 1; step <= NUDGE_MAX_STEPS; step++) {
+    const down = baseY + step * GRAPH_NODE_STEP_Y;
+    if (fits(down)) return { x, y: down };
+    const up = baseY - step * GRAPH_NODE_STEP_Y;
+    if (fits(up)) return { x, y: up };
+  }
+  return { x, y: baseY };
 }

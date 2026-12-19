@@ -1,0 +1,523 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
+import {
+  AlertCircle,
+  Braces,
+  Check,
+  Monitor,
+  Moon,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Sun,
+  Terminal,
+  X,
+} from "lucide-react";
+import { agentDisplayName } from "../lib/format";
+import type {
+  AgentId,
+  AgentInfo,
+  DefaultViewSetting,
+  Settings,
+  TextSizeSetting,
+  ThemeSetting,
+  UiSettings,
+} from "../types/wire";
+import { ModelCombobox } from "./settings/ModelCombobox";
+
+const AGENT_ORDER: AgentId[] = ["claude", "codex", "opencode"];
+
+const AGENT_META: Record<
+  AgentId,
+  { label: string; Icon: typeof Sparkles; tone: "claude" | "codex" | "opencode" }
+> = {
+  claude: { label: "Claude Code", Icon: Sparkles, tone: "claude" },
+  codex: { label: "Codex", Icon: Terminal, tone: "codex" },
+  opencode: { label: "opencode", Icon: Braces, tone: "opencode" },
+};
+
+const THEME_OPTIONS: { value: ThemeSetting; label: string; hint: string; Icon: typeof Sun }[] = [
+  { value: "dark", label: "Dark", hint: "Warm charcoal", Icon: Moon },
+  { value: "light", label: "Light", hint: "Warm paper", Icon: Sun },
+  { value: "system", label: "System", hint: "Match your OS", Icon: Monitor },
+];
+
+const TEXT_SIZES: { value: TextSizeSetting; label: string }[] = [
+  { value: "compact", label: "Compact" },
+  { value: "comfortable", label: "Comfortable" },
+  { value: "large", label: "Large" },
+];
+
+const VIEW_OPTIONS: { value: DefaultViewSetting; label: string }[] = [
+  { value: "graph", label: "Graph" },
+  { value: "symbol", label: "Symbol" },
+  { value: "map", label: "Map" },
+  { value: "flow", label: "Flow" },
+  { value: "entries", label: "Entries" },
+];
+
+export interface SettingsPageProps {
+  open: boolean;
+  onClose: () => void;
+  agents: AgentInfo[];
+  agentsLoading: boolean;
+  agentsError: string | null;
+  onRefreshAgents: () => void;
+  selectedAgent: AgentId | null;
+  onChooseAgent: (id: AgentId) => void | Promise<unknown>;
+  settings: Settings;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
+}
+
+export function SettingsPage({
+  open,
+  onClose,
+  agents,
+  agentsLoading,
+  agentsError,
+  onRefreshAgents,
+  selectedAgent,
+  onChooseAgent,
+  settings,
+  onUpdateSettings,
+}: SettingsPageProps) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const resetTimerRef = useRef<number | null>(null);
+  const [interfaceErrors, setInterfaceErrors] = useState<Record<string, string>>({});
+  const [widthsReset, setWidthsReset] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  useEffect(
+    () => () => {
+      if (resetTimerRef.current != null) window.clearTimeout(resetTimerRef.current);
+    },
+    [],
+  );
+
+  if (!open) return null;
+
+  const ui = settings.ui ?? {};
+  const textSize: TextSizeSetting =
+    ui.textSize === "compact" || ui.textSize === "large" ? ui.textSize : "comfortable";
+  const defaultView: DefaultViewSetting = VIEW_OPTIONS.some((v) => v.value === ui.defaultView)
+    ? (ui.defaultView as DefaultViewSetting)
+    : "graph";
+  const reduceMotion = Boolean(ui.reduceMotion);
+  const theme: ThemeSetting = ui.theme === "light" || ui.theme === "system" ? ui.theme : "dark";
+
+  const pendingAgents = agentsLoading && agents.length === 0;
+  const agentRows = AGENT_ORDER.map((id) => {
+    const info = agents.find((a) => a.id === id);
+    const meta = AGENT_META[id];
+    return {
+      id,
+      name: info?.name || meta.label || agentDisplayName(id),
+      installed: Boolean(info?.installed),
+      version: info?.version ?? null,
+      path: info?.path ?? null,
+      Icon: meta.Icon,
+      tone: meta.tone,
+    };
+  });
+  const installedCount = agentRows.filter((row) => row.installed).length;
+
+  const selectedAgentName = selectedAgent
+    ? agents.find((a) => a.id === selectedAgent)?.name ||
+      AGENT_META[selectedAgent].label ||
+      agentDisplayName(selectedAgent)
+    : "";
+
+  const saveUi = async (key: string, patch: UiSettings) => {
+    setInterfaceErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    const err = await onUpdateSettings({ ui: patch });
+    if (err) setInterfaceErrors((prev) => ({ ...prev, [key]: err }));
+  };
+
+  const renderUiError = (key: string, label: string) =>
+    interfaceErrors[key] ? (
+      <div className="settings-inline-error" role="alert">
+        <AlertCircle size={13} />
+        <span>
+          Couldn&rsquo;t save {label}: {interfaceErrors[key]}. Previous setting restored — try again.
+        </span>
+      </div>
+    ) : null;
+
+  const resetPanelWidths = () => {
+    try {
+      window.localStorage.removeItem("wecode.sidebarWidth");
+      window.localStorage.removeItem("wecode.inspectorWidth");
+    } catch {
+      // localStorage can be unavailable — still broadcast the reset to mounted panels.
+    }
+    window.dispatchEvent(new CustomEvent("wecode:layout-reset"));
+    setWidthsReset(true);
+    if (resetTimerRef.current != null) window.clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = window.setTimeout(() => {
+      resetTimerRef.current = null;
+      setWidthsReset(false);
+    }, 2200);
+  };
+
+  const onBackdropMouseDown = (ev: ReactMouseEvent<HTMLDivElement>) => {
+    if (ev.target === ev.currentTarget) onClose();
+  };
+
+  const onBackdropKeyDown = (ev: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (ev.key !== "Escape" || ev.defaultPrevented) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    onClose();
+  };
+
+  return (
+    <div
+      className="settings-modal-backdrop"
+      role="presentation"
+      onMouseDown={onBackdropMouseDown}
+      onKeyDown={onBackdropKeyDown}
+    >
+      <div
+        className="settings-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
+        tabIndex={-1}
+        ref={panelRef}
+      >
+        <header className="settings-modal-head">
+          <h2 id="settings-modal-title" className="settings-modal-title">
+            Settings
+          </h2>
+          <button
+            type="button"
+            className="settings-modal-close"
+            onClick={onClose}
+            title="Close settings"
+            aria-label="Close settings"
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="settings-modal-body">
+          {/* 1. Coding agent */}
+          <section className="settings-section" aria-labelledby="settings-agent-heading">
+            <div className="settings-section-head">
+              <div className="settings-section-headtext">
+                <h3 id="settings-agent-heading" className="settings-section-title">
+                  Coding agent
+                </h3>
+                <p className="settings-section-desc">
+                  Choose which local CLI powers Explain and Ask. It runs locally and only reads your
+                  code.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="settings-refresh"
+                onClick={onRefreshAgents}
+                disabled={agentsLoading}
+                title="Re-scan for installed CLIs"
+              >
+                <RefreshCw size={13} className={agentsLoading ? "spin" : ""} />
+                <span>{agentsLoading ? "Refreshing…" : "Refresh"}</span>
+              </button>
+            </div>
+
+            <div className="settings-agent-list" role="radiogroup" aria-label="Coding agent">
+              {agentRows.map((row) => {
+                const isSelected = selectedAgent === row.id;
+                const disabled = !row.installed || pendingAgents;
+                const rawModel = (settings.models?.[row.id] ?? "").trim();
+                const model = rawModel.toLowerCase() === "default" ? "" : rawModel;
+                const Icon = row.Icon;
+                return (
+                  <button
+                    key={row.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    className={`settings-agent-row${isSelected ? " is-selected" : ""}`}
+                    disabled={disabled}
+                    onClick={() => {
+                      if (!isSelected && !disabled) void onChooseAgent(row.id);
+                    }}
+                    title={row.installed && row.path ? row.path : undefined}
+                  >
+                    <span className={`settings-agent-glyph is-${row.tone}`} aria-hidden="true">
+                      <Icon size={15} />
+                    </span>
+                    <span className="settings-agent-main">
+                      <span className="settings-agent-name-row">
+                        <span className="settings-agent-name">{row.name}</span>
+                        {row.installed ? (
+                          <span className="settings-agent-status is-ok">
+                            <Check size={12} /> Installed
+                            {row.version ? ` · ${row.version}` : ""}
+                          </span>
+                        ) : pendingAgents ? (
+                          <span className="settings-agent-status">Checking…</span>
+                        ) : (
+                          <span className="settings-agent-status is-missing">Not found</span>
+                        )}
+                      </span>
+                      <span className="settings-agent-meta">
+                        Model:{" "}
+                        <span className={`settings-agent-model${model ? " is-set" : ""}`}>
+                          {model || "CLI default"}
+                        </span>
+                      </span>
+                    </span>
+                    <span
+                      className={`settings-radio${isSelected ? " is-selected" : ""}`}
+                      aria-hidden="true"
+                    >
+                      {isSelected ? <Check size={11} /> : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {agentsError ? (
+              <div className="settings-inline-error" role="alert">
+                <AlertCircle size={13} />
+                <span>
+                  Couldn&rsquo;t detect coding agents: {agentsError}. Use Refresh to scan again.
+                </span>
+              </div>
+            ) : null}
+            {!pendingAgents && installedCount === 0 && !agentsError ? (
+              <p className="settings-note">
+                No coding-agent CLI was found on your PATH. Install Claude Code, Codex, or opencode,
+                then refresh.
+              </p>
+            ) : null}
+          </section>
+
+          {/* 2. Model */}
+          <section className="settings-section" aria-labelledby="settings-model-heading">
+            <div className="settings-section-head">
+              <div className="settings-section-headtext">
+                <h3 id="settings-model-heading" className="settings-section-title">
+                  Model
+                </h3>
+                <p className="settings-section-desc">
+                  {selectedAgent
+                    ? `Model used by ${selectedAgentName} for Explain and Ask.`
+                    : "Choose a model once an installed coding agent is selected."}
+                </p>
+              </div>
+            </div>
+            {selectedAgent ? (
+              <ModelCombobox
+                key={selectedAgent}
+                agent={selectedAgent}
+                agentName={selectedAgentName}
+                storedValue={settings.models?.[selectedAgent] ?? ""}
+                onUpdateSettings={onUpdateSettings}
+              />
+            ) : (
+              <p className="settings-note">
+                Select an installed coding agent above to configure its model.
+              </p>
+            )}
+          </section>
+
+          {/* 3. Interface */}
+          <section className="settings-section" aria-labelledby="settings-interface-heading">
+            <div className="settings-section-head">
+              <div className="settings-section-headtext">
+                <h3 id="settings-interface-heading" className="settings-section-title">
+                  Interface
+                </h3>
+                <p className="settings-section-desc">
+                  Adjust how WeCode looks and how projects open. Changes save automatically.
+                </p>
+              </div>
+            </div>
+
+            <div className="settings-rows">
+              <div className="settings-row-block">
+                <div className="settings-row settings-row--stack">
+                  <div className="settings-row-text">
+                    <span className="settings-row-label" id="settings-theme-label">
+                      Theme
+                    </span>
+                    <span className="settings-row-help">
+                      Color theme for the workspace. System follows your OS light or dark appearance.
+                    </span>
+                  </div>
+                  <div
+                    className="settings-theme-options"
+                    role="radiogroup"
+                    aria-labelledby="settings-theme-label"
+                  >
+                    {THEME_OPTIONS.map((opt) => {
+                      const active = theme === opt.value;
+                      const Icon = opt.Icon;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={`settings-theme-card${active ? " is-active" : ""}`}
+                          onClick={() => {
+                            if (!active) void saveUi("theme", { theme: opt.value });
+                          }}
+                        >
+                          <span
+                            className={`settings-theme-swatch is-${opt.value}`}
+                            aria-hidden="true"
+                          >
+                            <span className="settings-theme-swatch-side" />
+                            <span className="settings-theme-swatch-main">
+                              <span className="settings-theme-swatch-line" />
+                              <span className="settings-theme-swatch-line is-short" />
+                              <span className="settings-theme-swatch-accent" />
+                            </span>
+                          </span>
+                          <span className="settings-theme-card-text">
+                            <span className="settings-theme-card-label">
+                              <Icon size={13} /> {opt.label}
+                            </span>
+                            <span className="settings-theme-card-hint">{opt.hint}</span>
+                          </span>
+                          <span
+                            className={`settings-theme-check${active ? " is-active" : ""}`}
+                            aria-hidden="true"
+                          >
+                            {active ? <Check size={11} /> : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {renderUiError("theme", "theme")}
+              </div>
+
+              <div className="settings-row-block">
+                <div className="settings-row">
+                  <div className="settings-row-text">
+                    <span className="settings-row-label" id="settings-text-size-label">
+                      Text size
+                    </span>
+                    <span className="settings-row-help">Base text size across the workspace.</span>
+                  </div>
+                  <div
+                    className="settings-seg"
+                    role="radiogroup"
+                    aria-labelledby="settings-text-size-label"
+                  >
+                    {TEXT_SIZES.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={textSize === opt.value}
+                        className={`settings-seg-btn${textSize === opt.value ? " is-active" : ""}`}
+                        onClick={() => {
+                          if (textSize !== opt.value) {
+                            void saveUi("textSize", { textSize: opt.value });
+                          }
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {renderUiError("textSize", "text size")}
+              </div>
+
+              <div className="settings-row-block">
+                <div className="settings-row">
+                  <div className="settings-row-text">
+                    <span className="settings-row-label" id="settings-reduce-motion-label">
+                      Reduce motion
+                    </span>
+                    <span className="settings-row-help">Turn off animations and transitions</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={reduceMotion}
+                    aria-labelledby="settings-reduce-motion-label"
+                    className={`settings-switch${reduceMotion ? " is-on" : ""}`}
+                    onClick={() => void saveUi("reduceMotion", { reduceMotion: !reduceMotion })}
+                  >
+                    <span className="settings-switch-knob" aria-hidden="true" />
+                  </button>
+                </div>
+                {renderUiError("reduceMotion", "reduce motion")}
+              </div>
+
+              <div className="settings-row-block">
+                <label className="settings-row" htmlFor="settings-default-view">
+                  <span className="settings-row-text">
+                    <span className="settings-row-label">Default view</span>
+                    <span className="settings-row-help">View opened when you enter a project.</span>
+                  </span>
+                  <select
+                    id="settings-default-view"
+                    className="settings-select"
+                    value={defaultView}
+                    onChange={(ev) => {
+                      const value = ev.target.value as DefaultViewSetting;
+                      if (value !== defaultView) void saveUi("defaultView", { defaultView: value });
+                    }}
+                  >
+                    {VIEW_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {renderUiError("defaultView", "default view")}
+              </div>
+
+              <div className="settings-row-block">
+                <div className="settings-row">
+                  <div className="settings-row-text">
+                    <span className="settings-row-label">Panel widths</span>
+                    <span className="settings-row-help">
+                      Restore the sidebar and inspector to their default widths.
+                    </span>
+                  </div>
+                  <div className="settings-reset-group">
+                    {widthsReset ? (
+                      <span className="settings-saved" aria-live="polite">
+                        <Check size={13} /> Reset
+                      </span>
+                    ) : null}
+                    <button type="button" className="settings-btn" onClick={resetPanelWidths}>
+                      <RotateCcw size={13} /> Reset panel widths
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

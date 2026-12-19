@@ -1,213 +1,34 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
   CornerDownRight,
+  Info,
   LoaderCircle,
   LogIn,
   Route,
-  Search,
-  X,
 } from "lucide-react";
-import { findPath, getEntryPaths, searchNodes } from "../../lib/ipc";
+import { findPath, getCallFlow, getEntryPaths, getEntryPoints } from "../../lib/ipc";
 import { errMsg, kindLabel, shortenPath } from "../../lib/format";
 import { edgeColor } from "../../lib/kindMeta";
 import { edgeSummary } from "../../lib/citations";
 import { getCachedNodeDetail } from "../../lib/caches";
 import { fetchNodeDetail } from "../../lib/nodes";
-import { useDebouncedValue } from "../../hooks/useDebouncedValue";
-import type { EntryPath, NodeRef, PathResult, SearchHit } from "../../types/wire";
+import type {
+  CallFlowPayload,
+  EntryPath,
+  EntryPointsPayload,
+  NodeRef,
+  PathResult,
+} from "../../types/wire";
 import type { Selection } from "../../types/ui";
 import { EntryPathStrip } from "../EntryStrip";
 import { KindGlyph } from "../KindGlyph";
-
-interface SymbolFieldProps {
-  label: string;
-  value: NodeRef | null;
-  onChange: (node: NodeRef | null) => void;
-  placeholder: string;
-  selectedNode: NodeRef | null;
-  onUseSelected: () => void;
-}
-
-function SymbolField({ label, value, onChange, placeholder, selectedNode, onUseSelected }: SymbolFieldProps) {
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const [results, setResults] = useState<SearchHit[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [searched, setSearched] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const debounced = useDebouncedValue(query.trim(), 170);
-  const trimmed = query.trim();
-  const pending = trimmed !== debounced;
-
-  useEffect(() => {
-    const onDown = (ev: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(ev.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", onDown, true);
-    return () => document.removeEventListener("pointerdown", onDown, true);
-  }, []);
-
-  useEffect(() => {
-    const q = debounced.trim();
-    if (!q) {
-      setResults([]);
-      setLoading(false);
-      setError(null);
-      setSearched(false);
-      return;
-    }
-    let alive = true;
-    setLoading(true);
-    setError(null);
-    searchNodes(q, 10)
-      .then((hits) => {
-        if (!alive) return;
-        setResults(Array.isArray(hits) ? hits : []);
-        setActiveIndex(0);
-        setSearched(true);
-        setLoading(false);
-      })
-      .catch((e) => {
-        if (!alive) return;
-        setError(errMsg(e));
-        setResults([]);
-        setSearched(true);
-        setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [debounced]);
-
-  const busy = loading || (pending && trimmed.length > 0);
-  const canUseSelected = !!selectedNode && selectedNode.id !== value?.id;
-
-  const pick = (hit: SearchHit) => {
-    onChange(hit.node);
-    setQuery("");
-    setOpen(false);
-  };
-
-  const clear = () => {
-    onChange(null);
-    setQuery("");
-    setOpen(true);
-    window.requestAnimationFrame(() => inputRef.current?.focus());
-  };
-
-  return (
-    <div className="flow-field" ref={wrapRef}>
-      <div className="flow-field-head">
-        <span className="section-label">{label}</span>
-        {canUseSelected && selectedNode ? (
-          <button
-            type="button"
-            className="link-btn flow-use-selected"
-            onClick={onUseSelected}
-            title={`Use the currently selected symbol (${selectedNode.name})`}
-          >
-            <CornerDownRight size={11} /> Use selected: {selectedNode.name}
-          </button>
-        ) : null}
-      </div>
-
-      {value ? (
-        <div className="flow-picked">
-          <KindGlyph kind={value.kind} size="sm" />
-          <div className="flow-picked-main">
-            <div className="flow-picked-name">{value.name}</div>
-            <div className="flow-picked-sub">
-              {kindLabel(value.kind)} · {shortenPath(value.filePath, 30)}:{value.startLine}
-            </div>
-          </div>
-          <button
-            type="button"
-            className="icon-btn icon-btn--sm"
-            onClick={clear}
-            aria-label={`Clear ${label.toLowerCase()}`}
-            title="Choose a different symbol"
-          >
-            <X size={13} />
-          </button>
-        </div>
-      ) : (
-        <div className="flow-input-wrap">
-          <Search size={13} className="flow-input-icon" aria-hidden="true" />
-          <input
-            ref={inputRef}
-            className="text-input flow-input"
-            placeholder={placeholder}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setOpen(true);
-            }}
-            onFocus={() => setOpen(true)}
-            onKeyDown={(ev) => {
-              if (ev.key === "ArrowDown") {
-                ev.preventDefault();
-                if (results.length > 0) setActiveIndex((i) => (i + 1) % results.length);
-              } else if (ev.key === "ArrowUp") {
-                ev.preventDefault();
-                if (results.length > 0) setActiveIndex((i) => (i - 1 + results.length) % results.length);
-              } else if (ev.key === "Enter") {
-                ev.preventDefault();
-                if (open && results.length > 0) pick(results[Math.min(activeIndex, results.length - 1)]);
-              } else if (ev.key === "Escape") {
-                setOpen(false);
-              }
-            }}
-            spellCheck={false}
-            autoComplete="off"
-            aria-label={`Search ${label.toLowerCase()} symbol`}
-          />
-          {busy ? <LoaderCircle size={13} className="spin flow-input-spin" /> : null}
-          {open ? (
-            <div className="flow-dropdown" role="listbox">
-              {!trimmed ? (
-                <div className="flow-dropdown-state">Type a symbol name to search…</div>
-              ) : error ? (
-                <div className="flow-dropdown-state is-error">{error}</div>
-              ) : searched && !busy && results.length === 0 ? (
-                <div className="flow-dropdown-state">No symbols match “{trimmed}”.</div>
-              ) : results.length === 0 ? (
-                <div className="flow-dropdown-state">
-                  <LoaderCircle size={12} className="spin" /> Searching…
-                </div>
-              ) : (
-                results.map((hit, i) => (
-                  <button
-                    key={hit.node.id}
-                    type="button"
-                    role="option"
-                    aria-selected={i === activeIndex}
-                    className={`flow-option${i === activeIndex ? " is-active" : ""}`}
-                    onMouseMove={() => {
-                      if (i !== activeIndex) setActiveIndex(i);
-                    }}
-                    onClick={() => pick(hit)}
-                  >
-                    <KindGlyph kind={hit.node.kind} size="xs" />
-                    <span className="flow-option-name">{hit.node.name}</span>
-                    <span className="flow-option-loc">
-                      {shortenPath(hit.node.filePath, 24)}:{hit.node.startLine}
-                    </span>
-                  </button>
-                ))
-              )}
-            </div>
-          ) : null}
-        </div>
-      )}
-    </div>
-  );
-}
+import { CallFlowGraph } from "../flow/CallFlowGraph";
+import { FlowStartPicker } from "../flow/FlowStartPicker";
+import { SymbolField } from "../flow/SymbolField";
 
 interface FlowViewProps {
   selection: Selection | null;
@@ -215,16 +36,247 @@ interface FlowViewProps {
   refreshTick?: number;
 }
 
-type FlowMode = "path" | "entries";
+type FlowMode = "start" | "entries" | "path";
+type FlowDepthOption = 2 | 3 | 4;
+
+const FLOW_MODES: Array<{
+  id: FlowMode;
+  label: string;
+  hint: string;
+  eyebrow: string;
+  title: string;
+  sub: string;
+}> = [
+  {
+    id: "start",
+    label: "From the start",
+    hint: "Follow calls outward from one starting point",
+    eyebrow: "Flow from the start",
+    title: "Follow a flow from beginning to end",
+    sub: "Follow the code from where it starts. Each card is a function or file, and arrows show what it calls.",
+  },
+  {
+    id: "entries",
+    label: "Where is this called from?",
+    hint: "Trace the callers that lead to one symbol",
+    eyebrow: "Entry paths",
+    title: "Where is this called from?",
+    sub: "See the chains of calls that lead to a symbol. Pick a target below or select one in the graph — each path starts at an entry point and ends at the target.",
+  },
+  {
+    id: "path",
+    label: "How does A reach B?",
+    hint: "Find the shortest chain between two symbols",
+    eyebrow: "Path finder",
+    title: "How does A reach B?",
+    sub: "Pick a starting symbol and a destination. We’ll show the shortest chain of calls, imports, and references between them — click any card to select it.",
+  },
+];
+
+const DEPTH_OPTIONS: FlowDepthOption[] = [2, 3, 4];
 
 function initialFrom(selection: Selection | null): NodeRef | null {
   if (selection?.kind !== "node") return null;
   return getCachedNodeDetail(selection.id)?.node ?? null;
 }
 
-/** Path finder between two symbols, plus upstream entry → target call flows. */
+interface StartState {
+  current: NodeRef | null;
+  history: NodeRef[];
+}
+
+function FlowRunSkeleton({ startName }: { startName: string }) {
+  return (
+    <div className="flow-loading flow-loading--graph" role="status">
+      <div className="flow-loading-head">
+        <LoaderCircle size={14} className="spin" /> Following calls from {startName}…
+      </div>
+      <div className="flow-graph-skel" aria-hidden="true">
+        {[0, 1, 2].map((col) => (
+          <div className="flow-graph-skel-col" key={col}>
+            {(col === 0 ? [0] : [0, 1]).map((row) => (
+              <div className="flow-skeleton-card flow-graph-skel-card" key={row}>
+                <span className="skel skel-line" style={{ width: "58%" }} />
+                <span className="skel skel-line" style={{ width: "36%" }} />
+                <span className="skel skel-line" style={{ width: "74%" }} />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+interface StartFlowResultProps {
+  payload: CallFlowPayload;
+  start: NodeRef;
+  history: NodeRef[];
+  depth: FlowDepthOption;
+  selection: Selection | null;
+  onSelectNode: (id: string) => void;
+  onDepthChange: (depth: FlowDepthOption) => void;
+  onChangeStart: () => void;
+  onBack: () => void;
+  onReroot: (node: NodeRef) => void;
+  onSeeCallers: () => void;
+}
+
+function StartFlowResult({
+  payload,
+  start,
+  history,
+  depth,
+  selection,
+  onSelectNode,
+  onDepthChange,
+  onChangeStart,
+  onBack,
+  onReroot,
+  onSeeCallers,
+}: StartFlowResultProps) {
+  const nodeCount = payload.nodes?.length ?? 0;
+  const callCount = (payload.edges ?? []).filter((e) => e.source !== e.target).length;
+  const isLeaf = nodeCount <= 1 || callCount === 0;
+  const prev = history.length > 0 ? history[history.length - 1] : null;
+  const payloadDepth = Number.isFinite(payload.depth) ? payload.depth : depth;
+  const shallowerDepth = depth > 2 ? Math.max(2, depth - 1) : null;
+
+  return (
+    <div className="flow-result flow-result--start">
+      <div className="flow-run-head">
+        <div className="flow-run-head-main">
+          <div className="flow-run-crumb-row">
+            <span className="flow-run-eyebrow">Flow from</span>
+            {prev ? (
+              <button
+                type="button"
+                className="flow-crumb-back"
+                onClick={onBack}
+                title={`Back to ${prev.name}`}
+              >
+                <ArrowLeft size={11} aria-hidden="true" /> Back to <strong>{prev.name}</strong>
+              </button>
+            ) : null}
+          </div>
+          <h3 className="flow-run-title">
+            <span className="flow-run-title-name">{start.name}</span>
+          </h3>
+          <div className="flow-run-meta">
+            <KindGlyph kind={start.kind} size="xs" />
+            <span>{kindLabel(start.kind)}</span>
+            <span className="dot-sep" aria-hidden="true">
+              ·
+            </span>
+            <span>
+              {shortenPath(start.filePath, 34)}:{start.startLine}
+            </span>
+          </div>
+          <div className="flow-run-stats">
+            {nodeCount} symbol{nodeCount === 1 ? "" : "s"} · {callCount} call
+            {callCount === 1 ? "" : "s"} · depth {payloadDepth}
+          </div>
+        </div>
+
+        <div className="flow-run-controls">
+          <div className="flow-depth">
+            <span className="flow-depth-label" aria-hidden="true">
+              Depth
+            </span>
+            <div className="seg flow-depth-seg" role="group" aria-label="How many calls deep to follow">
+              {DEPTH_OPTIONS.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={`seg-btn${depth === d ? " is-active" : ""}`}
+                  aria-pressed={depth === d}
+                  onClick={() => onDepthChange(d)}
+                  title={`Show calls up to ${d} steps from the start`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onChangeStart}
+            title="Pick a different starting point"
+          >
+            <Route size={13} aria-hidden="true" /> Change start
+          </button>
+        </div>
+      </div>
+
+      {!isLeaf ? (
+        <div className="flow-howto">
+          <Info size={12} aria-hidden="true" />
+          <span>
+            Read left to right: each card is a function or file, and arrows show what it calls.
+            Click a card to select it, or use “Start here” on a card to follow the flow from there.
+          </span>
+        </div>
+      ) : null}
+
+      {payload.truncated && !isLeaf ? (
+        <div className="flow-trunc-note" role="note">
+          <Info size={13} aria-hidden="true" />
+          <span>
+            Showing the first {nodeCount} symbols — deeper calls or more branches exist.{" "}
+            {shallowerDepth
+              ? `Try depth ${shallowerDepth}, or start from a function inside.`
+              : "Start from a function inside to see more."}
+          </span>
+        </div>
+      ) : null}
+
+      {isLeaf ? (
+        <div className="flow-leaf">
+          <div className="flow-leaf-icon" aria-hidden="true">
+            <CornerDownRight size={18} />
+          </div>
+          <div className="flow-leaf-copy">
+            <div className="flow-leaf-title">Nothing else is called from here</div>
+            <p className="flow-leaf-text">
+              <strong>{start.name}</strong> is a leaf in the resolved call graph — it doesn’t call
+              any other resolved symbol yet. Try starting from an entry point, or see where this
+              symbol is called from.
+            </p>
+            <div className="flow-leaf-actions">
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onChangeStart}>
+                Pick a different start
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onSeeCallers}>
+                <LogIn size={13} aria-hidden="true" /> Where is this called from?
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div
+          className="flow-graph-viewport"
+          tabIndex={0}
+          role="region"
+          aria-label={`Call flow diagram from ${start.name}`}
+        >
+          <CallFlowGraph
+            payload={payload}
+            selection={selection}
+            onSelectNode={onSelectNode}
+            onStartHere={onReroot}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Call flows: from a starting point, upstream entries → target, or a path between two symbols. */
 export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewProps) {
-  const [mode, setMode] = useState<FlowMode>(() => (selection?.kind === "node" ? "entries" : "path"));
+  const [mode, setMode] = useState<FlowMode>(() =>
+    selection?.kind === "node" ? "entries" : "start",
+  );
   const [selectedRef, setSelectedRef] = useState<NodeRef | null>(() => initialFrom(selection));
   const [from, setFrom] = useState<NodeRef | null>(() => initialFrom(selection));
   const [to, setTo] = useState<NodeRef | null>(null);
@@ -244,6 +296,25 @@ export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewP
   const [epLoaded, setEpLoaded] = useState(false);
   const [epNonce, setEpNonce] = useState(0);
   const epSeqRef = useRef(0);
+
+  // From the start mode state.
+  const [startState, setStartState] = useState<StartState>({ current: null, history: [] });
+  const start = startState.current;
+  const startHistory = startState.history;
+  const [flowDepth, setFlowDepth] = useState<FlowDepthOption>(3);
+  const [flow, setFlow] = useState<CallFlowPayload | null>(null);
+  const [flowError, setFlowError] = useState<string | null>(null);
+  const [flowNonce, setFlowNonce] = useState(0);
+  const flowSeqRef = useRef(0);
+  const [pts, setPts] = useState<EntryPointsPayload | null>(null);
+  const [ptsLoading, setPtsLoading] = useState(false);
+  const [ptsError, setPtsError] = useState<string | null>(null);
+  const [ptsNonce, setPtsNonce] = useState(0);
+  const ptsSeqRef = useRef(0);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  const scrollViewTop = useCallback(() => {
+    viewRef.current?.scrollTo({ top: 0 });
+  }, []);
 
   // Track the currently selected node (for the "Use selected" shortcut + prefill).
   useEffect(() => {
@@ -313,6 +384,48 @@ export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewP
       });
   }, [mode, entryTarget?.id, epNonce, refreshTick]);
 
+  // Fetch the branching call flow whenever the start, depth, or data revision changes.
+  useEffect(() => {
+    if (mode !== "start" || !start) {
+      flowSeqRef.current += 1;
+      setFlow(null);
+      setFlowError(null);
+      return;
+    }
+    const seq = ++flowSeqRef.current;
+    setFlow(null);
+    setFlowError(null);
+    getCallFlow(start.id, flowDepth)
+      .then((res) => {
+        if (flowSeqRef.current !== seq) return;
+        if (!res || !res.root) throw new Error("Empty call flow result");
+        setFlow(res);
+      })
+      .catch((e) => {
+        if (flowSeqRef.current !== seq) return;
+        setFlowError(errMsg(e));
+      });
+  }, [mode, start?.id, flowDepth, flowNonce, refreshTick]);
+
+  // Load entry files for the "Start here" list while the picker is open.
+  useEffect(() => {
+    if (mode !== "start" || start) return;
+    const seq = ++ptsSeqRef.current;
+    setPtsLoading(true);
+    setPtsError(null);
+    getEntryPoints(6)
+      .then((res) => {
+        if (ptsSeqRef.current !== seq) return;
+        setPts(res ?? { topLevel: [], tests: [], hubs: [] });
+        setPtsLoading(false);
+      })
+      .catch((e) => {
+        if (ptsSeqRef.current !== seq) return;
+        setPtsError(errMsg(e));
+        setPtsLoading(false);
+      });
+  }, [mode, start, ptsNonce, refreshTick]);
+
   const resetResult = useCallback(() => {
     seqRef.current += 1;
     setResult(null);
@@ -360,6 +473,73 @@ export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewP
   };
   const retryEntryPaths = () => setEpNonce((n) => n + 1);
 
+  // From-the-start handlers.
+  const pickStart = useCallback((node: NodeRef) => {
+    setStartState({ current: node, history: [] });
+    flowSeqRef.current += 1;
+    setFlow(null);
+    setFlowError(null);
+    scrollViewTop();
+  }, [scrollViewTop]);
+
+  const useSelectedAsStart = () => {
+    if (selectedRef) pickStart(selectedRef);
+  };
+
+  const rerootStart = useCallback(
+    (node: NodeRef) => {
+      if (start && start.id === node.id) return;
+      setStartState((s) => {
+        if (!s.current) return { current: node, history: [] };
+        if (s.current.id === node.id) return s;
+        return { current: node, history: [...s.history, s.current] };
+      });
+      flowSeqRef.current += 1;
+      setFlow(null);
+      setFlowError(null);
+      scrollViewTop();
+    },
+    [start, scrollViewTop],
+  );
+
+  const goBackStart = useCallback(() => {
+    setStartState((s) => {
+      if (s.history.length === 0) return s;
+      return {
+        current: s.history[s.history.length - 1],
+        history: s.history.slice(0, -1),
+      };
+    });
+    flowSeqRef.current += 1;
+    setFlow(null);
+    setFlowError(null);
+    scrollViewTop();
+  }, [scrollViewTop]);
+
+  const changeStart = useCallback(() => {
+    setStartState({ current: null, history: [] });
+    flowSeqRef.current += 1;
+    setFlow(null);
+    setFlowError(null);
+  }, []);
+
+  const changeFlowDepth = (next: FlowDepthOption) => {
+    if (next === flowDepth) return;
+    setFlowDepth(next);
+    flowSeqRef.current += 1;
+    setFlow(null);
+    setFlowError(null);
+  };
+
+  const seeCallersOfStart = () => {
+    if (!start) return;
+    entryTouchedRef.current = true;
+    setEntryTarget(start);
+    setMode("entries");
+  };
+
+  const retryEntryPoints = () => setPtsNonce((n) => n + 1);
+
   const sameSymbol = !!from && !!to && from.id === to.id;
 
   const run = async () => {
@@ -384,51 +564,83 @@ export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewP
 
   const edgeItems = useMemo(() => result?.edges ?? [], [result]);
   const entryBusy = epLoading || (!!entryTarget && !epLoaded && !epError);
+  const modeCopy = FLOW_MODES.find((m) => m.id === mode) ?? FLOW_MODES[0];
 
   return (
-    <div className="flow-view">
+    <div className="flow-view" ref={viewRef}>
       <div className="flow-inner">
         <div className="flow-header">
-          <div className="eyebrow">{mode === "entries" ? "Entry paths" : "Flow finder"}</div>
-          <h2 className="flow-title">
-            {mode === "entries"
-              ? "Where is this symbol called from?"
-              : "How does one symbol reach another?"}
-          </h2>
-          <p className="flow-sub">
-            {mode === "entries"
-              ? "The shortest call chains from upstream roots — test files, module-level code, or top callers that nothing else calls — to the target symbol. Follow resolved calls, references and instantiations; click any card to select it."
-              : "Trace a directed chain of calls, imports and references through the graph. Click any card in the result to select that symbol."}
-          </p>
+          <div className="eyebrow">{modeCopy.eyebrow}</div>
+          <h2 className="flow-title">{modeCopy.title}</h2>
+          <p className="flow-sub">{modeCopy.sub}</p>
         </div>
 
         <div className="flow-mode-bar">
           <div className="seg flow-mode-seg" role="group" aria-label="Flow mode">
-            <button
-              type="button"
-              className={`seg-btn${mode === "path" ? " is-active" : ""}`}
-              aria-pressed={mode === "path"}
-              onClick={() => setMode("path")}
-            >
-              Between symbols
-            </button>
-            <button
-              type="button"
-              className={`seg-btn${mode === "entries" ? " is-active" : ""}`}
-              aria-pressed={mode === "entries"}
-              onClick={() => setMode("entries")}
-            >
-              Entries → target
-            </button>
+            {FLOW_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                className={`seg-btn${mode === m.id ? " is-active" : ""}`}
+                aria-pressed={mode === m.id}
+                onClick={() => setMode(m.id)}
+              >
+                {m.label}
+              </button>
+            ))}
           </div>
-          <span className="flow-mode-hint">
-            {mode === "path"
-              ? "From → To · directed path finder"
-              : "Upstream entries → target · shortest chains"}
-          </span>
+          <span className="flow-mode-hint">{modeCopy.hint}</span>
         </div>
 
-        {mode === "path" ? (
+        {mode === "start" ? (
+          start ? (
+            <div className="flow-start-run">
+              {flowError ? (
+                <div className="banner banner--error flow-banner flow-run-error" role="alert">
+                  <AlertTriangle size={15} />
+                  <span className="banner-grow">Flow lookup failed: {flowError}</span>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => setFlowNonce((n) => n + 1)}
+                  >
+                    Retry
+                  </button>
+                  <button type="button" className="link-btn" onClick={changeStart}>
+                    Change start
+                  </button>
+                </div>
+              ) : flow && flow.root.id === start.id ? (
+                <StartFlowResult
+                  payload={flow}
+                  start={start}
+                  history={startHistory}
+                  depth={flowDepth}
+                  selection={selection}
+                  onSelectNode={onSelectNode}
+                  onDepthChange={changeFlowDepth}
+                  onChangeStart={changeStart}
+                  onBack={goBackStart}
+                  onReroot={rerootStart}
+                  onSeeCallers={seeCallersOfStart}
+                />
+              ) : (
+                <FlowRunSkeleton startName={start.name} />
+              )}
+            </div>
+          ) : (
+            <FlowStartPicker
+              data={pts}
+              loading={ptsLoading}
+              error={ptsError}
+              selectedNode={selectedRef}
+              hasNodeSelection={selection?.kind === "node"}
+              onPick={pickStart}
+              onUseSelected={useSelectedAsStart}
+              onRetry={retryEntryPoints}
+            />
+          )
+        ) : mode === "path" ? (
           <>
             <div className="flow-form">
               <SymbolField
@@ -608,9 +820,8 @@ export function FlowView({ selection, onSelectNode, refreshTick = 0 }: FlowViewP
                     </div>
                   </div>
                   <p>
-                    Choose a start and destination symbol, then run <strong>Find path</strong>. We
-                    use the shortest directed chain of resolved calls, imports and references
-                    between them.
+                    Pick a start and a destination above, then run <strong>Find path</strong>. We
+                    show the shortest chain of calls, imports, and references between them.
                   </p>
                 </div>
               )}

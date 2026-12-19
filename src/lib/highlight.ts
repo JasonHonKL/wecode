@@ -27,6 +27,8 @@ export type { HighlightToken, HighlightedLine, HighlightTokenStyle } from "./hig
 export { tokenStyle } from "./highlightTokens";
 
 const THEME_NAME = "wecode-warm";
+const LIGHT_THEME_NAME = "wecode-paper";
+export type HighlightTheme = "dark" | "light";
 
 // Token palette (mirrors src/styles/theme.css):
 // fg #e8e4d8 · comments #7f7c71 italic · keywords #d48b96 · strings #b9c99a
@@ -171,6 +173,149 @@ const WECODE_THEME = {
   ],
 };
 
+// Light "warm paper" counterpart, tuned for contrast on --paper / --paper-inset:
+// fg #26221c · comments #616a5e italic · keywords #a23c50 · strings #4f6b2c
+// numbers/constants #8a5a14 · functions #6f4a1f · types #1f6470
+// properties #4a463c · punctuation #6f6a5e · tags rose · attributes #8a5a14
+const WECODE_LIGHT_THEME = {
+  name: LIGHT_THEME_NAME,
+  type: "light" as const,
+  colors: {
+    "editor.background": "#00000000",
+    "editor.foreground": "#26221c",
+  },
+  tokenColors: [
+    {
+      scope: ["comment", "punctuation.definition.comment", "string.comment"],
+      settings: { foreground: "#616a5e", fontStyle: "italic" },
+    },
+    {
+      scope: [
+        "keyword",
+        "keyword.control",
+        "keyword.declaration",
+        "storage.type",
+        "storage.modifier",
+        "storage.control",
+        "keyword.operator.new",
+        "keyword.operator.expression",
+        "keyword.operator.word",
+        "keyword.operator.typeof",
+        "keyword.operator.instanceof",
+        "keyword.operator.sizeof",
+        "keyword.operator.void",
+        "keyword.operator.delete",
+        "keyword.operator.await",
+      ],
+      settings: { foreground: "#a23c50" },
+    },
+    {
+      scope: ["string", "string.quoted", "string.template", "punctuation.definition.string"],
+      settings: { foreground: "#4f6b2c" },
+    },
+    {
+      scope: [
+        "constant.numeric",
+        "constant.language",
+        "constant.character",
+        "constant.other",
+        "constant.other.color",
+        "constant.other.symbol",
+        "support.constant",
+      ],
+      settings: { foreground: "#8a5a14" },
+    },
+    {
+      scope: [
+        "entity.name.function",
+        "support.function",
+        "variable.function",
+        "meta.function-call.generic",
+        "entity.name.method",
+      ],
+      settings: { foreground: "#6f4a1f" },
+    },
+    {
+      scope: [
+        "entity.name.type",
+        "entity.name.class",
+        "entity.name.interface",
+        "entity.name.type.alias",
+        "entity.name.type.class",
+        "entity.name.type.interface",
+        "entity.name.type.enum",
+        "entity.name.namespace",
+        "support.type",
+        "support.class",
+        "support.type.primitive",
+        "entity.other.inherited-class",
+      ],
+      settings: { foreground: "#1f6470" },
+    },
+    {
+      scope: [
+        "variable.other.property",
+        "variable.other.object.property",
+        "variable.other.readwrite",
+        "support.type.property-name",
+        "support.type.property-name.json",
+        "support.type.property-name.css",
+        "meta.object-literal.key",
+        "entity.name.label",
+      ],
+      settings: { foreground: "#4a463c" },
+    },
+    {
+      scope: ["variable.parameter", "variable.other", "variable", "meta.definition.variable"],
+      settings: { foreground: "#26221c" },
+    },
+    {
+      scope: ["keyword.operator", "punctuation", "meta.brace", "meta.delimiter"],
+      settings: { foreground: "#6f6a5e" },
+    },
+    {
+      scope: ["entity.name.tag", "punctuation.definition.tag.name", "support.class.component"],
+      settings: { foreground: "#a23c50" },
+    },
+    {
+      scope: ["entity.other.attribute-name"],
+      settings: { foreground: "#8a5a14" },
+    },
+    {
+      scope: ["markup.heading", "entity.name.section", "markup.heading.markdown"],
+      settings: { foreground: "#a23c50", fontStyle: "bold" },
+    },
+    {
+      scope: ["markup.bold"],
+      settings: { foreground: "#6f4a1f", fontStyle: "bold" },
+    },
+    {
+      scope: ["markup.italic"],
+      settings: { fontStyle: "italic" },
+    },
+    {
+      scope: ["markup.inline.raw", "markup.raw", "markup.fenced_code"],
+      settings: { foreground: "#4f6b2c" },
+    },
+    {
+      scope: ["markup.underline.link", "string.other.link"],
+      settings: { foreground: "#1f6470", fontStyle: "underline" },
+    },
+    {
+      scope: ["markup.inserted", "meta.diff.header.to-file"],
+      settings: { foreground: "#3d7344" },
+    },
+    {
+      scope: ["markup.deleted", "meta.diff.header.from-file"],
+      settings: { foreground: "#a23c50" },
+    },
+    {
+      scope: ["invalid", "invalid.illegal"],
+      settings: { foreground: "#b03030" },
+    },
+  ],
+};
+
 const LANG_ALIASES: Record<string, string> = {
   ts: "typescript",
   typescript: "typescript",
@@ -250,7 +395,7 @@ let highlighterPromise: Promise<HighlighterCore | null> | null = null;
 function getHighlighter(): Promise<HighlighterCore | null> {
   if (!highlighterPromise) {
     highlighterPromise = createHighlighterCore({
-      themes: [WECODE_THEME],
+      themes: [WECODE_THEME, WECODE_LIGHT_THEME],
       langs: [
         langTypeScript,
         langTsx,
@@ -300,19 +445,22 @@ interface ThemedTokenLike {
 /**
  * Highlights `code` and returns per-line token arrays. Returns null for unknown
  * languages, oversized inputs, or any initialization/highlighting failure.
- * Never throws. Cached by language + code (LRU, 60 entries).
+ * `theme` selects the dark ("wecode-warm") or light ("wecode-paper") palette.
+ * Never throws. Cached by theme + language + code (LRU, 60 entries).
  */
 export async function getHighlightLines(
   code: string,
   language: string | null | undefined,
+  theme: HighlightTheme = "dark",
 ): Promise<HighlightedLine[] | null> {
   try {
     if (!code || !language) return null;
     if (code.length > MAX_HIGHLIGHT_CHARS) return null;
     const lang = normalizeLanguage(language);
     if (!lang) return null;
+    const themeName = theme === "light" ? LIGHT_THEME_NAME : THEME_NAME;
 
-    const key = `${lang}\0${code}`;
+    const key = `${themeName}\0${lang}\0${code}`;
     const cached = resultCache.get(key);
     if (cached) {
       // Refresh LRU order.
@@ -327,7 +475,7 @@ export async function getHighlightLines(
       try {
         const hl = await getHighlighter();
         if (!hl) return null;
-        const result = hl.codeToTokens(code, { lang, theme: THEME_NAME });
+        const result = hl.codeToTokens(code, { lang, theme: themeName });
         const raw = result?.tokens;
         if (!Array.isArray(raw)) return null;
         const lines = toLines(raw as ThemedTokenLike[][]);

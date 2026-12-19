@@ -144,6 +144,23 @@ pub fn get_impact(
 }
 
 #[tauri::command]
+pub fn get_call_flow(
+    state: State<'_, AppState>,
+    start_id: String,
+    depth: Option<u32>,
+    max_nodes: Option<u32>,
+) -> Result<wecode_core::CallFlowPayload, String> {
+    let project = current_project(&state)?;
+    wecode_core::get_call_flow(
+        &project.db_path,
+        &start_id,
+        depth.unwrap_or(0) as usize,
+        max_nodes.unwrap_or(0) as usize,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn find_path(
     state: State<'_, AppState>,
     from: String,

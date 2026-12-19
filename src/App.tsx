@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, AlertTriangle } from "lucide-react";
+import { AlertCircle, AlertTriangle, PanelRightOpen } from "lucide-react";
 import { AgentEventsProvider } from "./hooks/useAgentEvents";
 import { useProject } from "./hooks/useProject";
 import { useMap } from "./hooks/useMap";
@@ -15,6 +15,7 @@ import { IndexProgressStrip, IndexSummaryBanner } from "./components/IndexStatus
 import { Inspector } from "./components/Inspector";
 import { EmptySymbolView, FolderOnGraphPlaceholder } from "./components/Placeholders";
 import { SearchPalette } from "./components/SearchPalette";
+import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { TopBar } from "./components/TopBar";
@@ -24,6 +25,18 @@ import { GraphView } from "./components/views/GraphView";
 import { MapView } from "./components/views/MapView";
 import { OverviewView } from "./components/views/OverviewView";
 import { SymbolView } from "./components/views/SymbolView";
+
+const KNOWN_VIEWS: ViewId[] = ["graph", "symbol", "map", "flow", "entries"];
+const INSPECTOR_COLLAPSED_KEY = "wecode.inspectorCollapsed";
+
+function readInspectorCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(INSPECTOR_COLLAPSED_KEY) === "1";
+  } catch {
+    // localStorage can be unavailable — default to an open inspector.
+    return false;
+  }
+}
 
 export default function App() {
   return (
@@ -62,9 +75,12 @@ function AppRoot() {
     agentsLoading,
     agentsError,
     refreshAgents,
+    settings,
+    settingsLoaded,
     selectedAgent,
     installedAgents,
     chooseAgent,
+    updateSettings,
   } = ctrl;
 
   const mapKey = project?.indexed ? `${project.root}::${refreshTick}` : null;
@@ -74,7 +90,18 @@ function AppRoot() {
   const [activeView, setActiveView] = useState<ViewId>("graph");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState<boolean>(readInspectorCollapsed);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(INSPECTOR_COLLAPSED_KEY, inspectorCollapsed ? "1" : "0");
+    } catch {
+      // ignore quota/privacy errors
+    }
+  }, [inspectorCollapsed]);
 
   const toastIdRef = useRef(0);
   const toastTimersRef = useRef<Map<number, number>>(new Map());
@@ -132,6 +159,21 @@ function AppRoot() {
     setPaletteOpen(false);
   }, [project?.root, projectEpoch, reset]);
 
+  // Apply the configured default view once per project open, after settings and indexing are ready.
+  const projectRoot = project?.root ?? null;
+  const projectIndexed = Boolean(project?.indexed);
+  const appliedDefaultViewKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!settingsLoaded || !projectRoot || !projectIndexed) return;
+    const key = `${projectRoot}::${projectEpoch}`;
+    if (appliedDefaultViewKeyRef.current === key) return;
+    appliedDefaultViewKeyRef.current = key;
+    const candidate = settings.ui?.defaultView;
+    const view: ViewId =
+      candidate && KNOWN_VIEWS.includes(candidate as ViewId) ? (candidate as ViewId) : "graph";
+    setActiveView(view);
+  }, [settingsLoaded, projectRoot, projectIndexed, projectEpoch, settings.ui?.defaultView]);
+
   const workspaceVisible = boot === "ready" && !!project && project.indexed && !showLanding;
   const landingVisible = boot === "ready" && !workspaceVisible;
 
@@ -139,14 +181,46 @@ function AppRoot() {
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "k") {
-        if (!workspaceVisible) return;
+        if (!workspaceVisible || settingsOpen) return;
         ev.preventDefault();
         setPaletteOpen((open) => !open);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [workspaceVisible]);
+  }, [workspaceVisible, settingsOpen]);
+
+  // Esc exits focus mode (ignored while typing or when a modal / palette is open).
+  useEffect(() => {
+    if (!focusMode) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || ev.defaultPrevented) return;
+      if (settingsOpen || paletteOpen) return;
+      const target = ev.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) {
+          return;
+        }
+      }
+      setFocusMode(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusMode, settingsOpen, paletteOpen]);
+
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const toggleFocus = useCallback(() => setFocusMode((f) => !f), []);
+  const toggleInspector = useCallback(() => setInspectorCollapsed((c) => !c), []);
+  const toggleSidebar = useCallback(() => {
+    if (focusMode) {
+      setFocusMode(false);
+      setSidebarCollapsed(false);
+      return;
+    }
+    setSidebarCollapsed((c) => !c);
+  }, [focusMode]);
 
   const selectNode = useCallback(
     (id: string, opts?: { view?: ViewId }) => {
@@ -405,26 +479,32 @@ function AppRoot() {
     }
 
     workspace = (
-      <div className={`workspace${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>
+      <div
+        className={`workspace${sidebarCollapsed ? " is-sidebar-collapsed" : ""}${
+          focusMode ? " is-focus-mode" : ""
+        }`}
+      >
         <TopBar
           projectName={project.name}
           projectRoot={project.root}
-          stats={stats}
           view={activeView}
           onViewChange={setActiveView}
           onOpenPalette={openPalette}
           agents={agents}
           agentsLoading={agentsLoading}
-          agentsError={agentsError}
           selectedAgent={selectedAgent}
-          onChooseAgent={(id) => void handleChooseAgent(id)}
-          onRefreshAgents={() => void refreshAgents()}
+          onOpenSettings={openSettings}
+          focusMode={focusMode}
+          onToggleFocus={toggleFocus}
           indexing={indexing}
           onReindex={() => void startIndex()}
           onOpenAnother={() => void handleOpenAnother()}
           onGoHome={goHome}
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
+          sidebarCollapsed={sidebarCollapsed || focusMode}
+          onToggleSidebar={toggleSidebar}
+          inspectorCollapsed={inspectorCollapsed}
+          onToggleInspector={toggleInspector}
+          hasSelection={Boolean(selection)}
         />
 
         <div className="workspace-banners">
@@ -452,8 +532,8 @@ function AppRoot() {
           ) : null}
         </div>
 
-        <div className="workspace-body">
-          {!sidebarCollapsed ? (
+        <div className={`workspace-body${focusMode ? " is-focus-mode" : ""}`}>
+          {!focusMode && !sidebarCollapsed ? (
             <Sidebar
               key={project.root}
               root={treeRoot}
@@ -469,10 +549,11 @@ function AppRoot() {
 
           <main className="main-area">{mainContent}</main>
 
-          {selection ? (
+          {!focusMode && selection && !inspectorCollapsed ? (
             <Inspector
               key={`inspector:${refreshTick}`}
               selection={selection}
+              onCollapse={() => setInspectorCollapsed(true)}
               agents={agents}
               agentsLoading={agentsLoading}
               agentsError={agentsError}
@@ -493,6 +574,21 @@ function AppRoot() {
               map={mapState.map}
               projectName={project.name}
             />
+          ) : null}
+
+          {!focusMode && selection && inspectorCollapsed ? (
+            <button
+              type="button"
+              className="inspector-rail"
+              onClick={() => setInspectorCollapsed(false)}
+              title="Show inspector"
+              aria-label="Show inspector"
+            >
+              <PanelRightOpen size={15} aria-hidden="true" />
+              <span className="inspector-rail-label" aria-hidden="true">
+                Inspector
+              </span>
+            </button>
           ) : null}
         </div>
       </div>
@@ -527,6 +623,20 @@ function AppRoot() {
           onPick={handlePalettePick}
           onPickModule={handlePaletteModule}
           map={mapState.map}
+        />
+      ) : null}
+      {settingsOpen ? (
+        <SettingsPage
+          open={settingsOpen}
+          onClose={closeSettings}
+          agents={agents}
+          agentsLoading={agentsLoading}
+          agentsError={agentsError}
+          onRefreshAgents={() => void refreshAgents()}
+          selectedAgent={selectedAgent}
+          onChooseAgent={(id) => void handleChooseAgent(id)}
+          settings={settings}
+          onUpdateSettings={updateSettings}
         />
       ) : null}
       <Toasts toasts={toasts} onDismiss={dismissToast} />

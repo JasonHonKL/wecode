@@ -10,6 +10,7 @@ import {
   FileCode,
   Map as MapIcon,
   MessageSquareText,
+  PanelRightClose,
   RefreshCw,
   Sparkles,
   X,
@@ -50,6 +51,7 @@ interface InspectorProps extends AgentProps {
   onBack: () => void;
   onForward: () => void;
   onClose: () => void;
+  onCollapse?: () => void;
   onFocusInGraph: (id: string) => void;
   onOpenSymbol: (id: string) => void;
   onOpenFileNode: (filePath: string, fileNodeId: string | null) => void;
@@ -173,6 +175,7 @@ function TargetPanels({
           agents={agents}
           selectedAgent={selectedAgent}
           onNavigateCitation={onNavigateCitation}
+          active={tab === "ask"}
         />
       </div>
     </div>
@@ -482,6 +485,7 @@ export function Inspector({
   onBack,
   onForward,
   onClose,
+  onCollapse,
   onFocusInGraph,
   onOpenSymbol,
   onOpenFileNode,
@@ -544,15 +548,28 @@ export function Inspector({
           </button>
         </div>
         <span className="inspector-crumb">{selection.kind === "node" ? "Symbol" : "Folder"}</span>
-        <button
-          type="button"
-          className="icon-btn icon-btn--sm"
-          onClick={onClose}
-          title="Close inspector"
-          aria-label="Close inspector"
-        >
-          <X size={15} />
-        </button>
+        <div className="inspector-topbar-actions">
+          {onCollapse ? (
+            <button
+              type="button"
+              className="icon-btn icon-btn--sm"
+              onClick={onCollapse}
+              title="Collapse inspector"
+              aria-label="Collapse inspector"
+            >
+              <PanelRightClose size={14} />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="icon-btn icon-btn--sm"
+            onClick={onClose}
+            title="Close inspector"
+            aria-label="Close inspector"
+          >
+            <X size={15} />
+          </button>
+        </div>
       </div>
 
       <div className="insp-tabs" role="tablist" aria-label="Inspector panels" onKeyDown={onTabKeyDown}>

@@ -1494,3 +1494,173 @@ pub fn get_entry_paths(db_path: &Path, target_id: &str, max_paths: usize) -> Res
         .map(|(_, _, entry)| entry)
         .collect())
 }
+
+// ---------------------------------------------------------------------------
+// Call flow
+// ---------------------------------------------------------------------------
+
+/// Default depth for `get_call_flow`.
+const CALL_FLOW_DEFAULT_DEPTH: usize = 3;
+/// Maximum depth for `get_call_flow`.
+const CALL_FLOW_MAX_DEPTH: usize = 6;
+/// Default node budget for `get_call_flow`.
+const CALL_FLOW_DEFAULT_MAX_NODES: usize = 150;
+/// Maximum node budget for `get_call_flow`.
+const CALL_FLOW_MAX_NODES_CAP: usize = 500;
+/// Safety cap on the number of edges returned by `get_call_flow`.
+const CALL_FLOW_MAX_EDGES: usize = 3000;
+/// Edge kinds followed by `get_call_flow`.
+const CALL_FLOW_KINDS_SQL: &str = "'calls', 'instantiates'";
+
+/// Branching outgoing call flow from `start_id` over `calls` and
+/// `instantiates` edges (self-loops ignored; imports/references/other edge
+/// kinds are never followed).
+///
+/// `depth == 0` defaults to 3; otherwise clamped to `1..=6`. `max_nodes == 0`
+/// defaults to 150; otherwise clamped to `1..=500` (the root always counts
+/// and is included). Each node gets its minimum hop distance from the root
+/// via BFS. `edges` contains every traversable edge whose source and target
+/// are both in the visited set (cycles and cross edges included), deduplicated
+/// by identity and sorted deterministically by source name/id, target
+/// name/id, kind, line, column (capped at 3000). `truncated` is true when the
+/// depth limit leaves outgoing edges to unvisited nodes, or when the node cap
+/// prevented adding a reachable node. Errors when `start_id` does not exist.
+pub fn get_call_flow(
+    db_path: &Path,
+    start_id: &str,
+    depth: usize,
+    max_nodes: usize,
+) -> Result<CallFlowPayload> {
+    let conn = open_db(db_path)?;
+    let root = require_node_ref(&conn, start_id)?;
+    let max_depth = if depth == 0 {
+        CALL_FLOW_DEFAULT_DEPTH
+    } else {
+        depth.clamp(1, CALL_FLOW_MAX_DEPTH)
+    };
+    let node_cap = if max_nodes == 0 {
+        CALL_FLOW_DEFAULT_MAX_NODES
+    } else {
+        max_nodes.clamp(1, CALL_FLOW_MAX_NODES_CAP)
+    };
+
+    let outgoing_sql = format!(
+        "SELECT {EDGE_COLS} FROM edges e
+         WHERE e.source = ?1 AND e.kind IN ({CALL_FLOW_KINDS_SQL})
+           AND e.source != e.target
+         ORDER BY e.target, e.kind, IFNULL(e.line, 0), IFNULL(e.col, 0), e.id"
+    );
+    let mut outgoing = conn.prepare(&outgoing_sql)?;
+
+    let mut depths: HashMap<String, usize> = HashMap::new();
+    depths.insert(start_id.to_string(), 0);
+    let mut order: Vec<(String, usize)> = vec![(start_id.to_string(), 0)];
+    let mut queue: VecDeque<(String, usize)> = VecDeque::new();
+    queue.push_back((start_id.to_string(), 0));
+    let mut truncated = false;
+
+    while let Some((current, d)) = queue.pop_front() {
+        let neighbors: Vec<EdgeInfo> = {
+            let rows = outgoing.query_map(params![current], |row| read_edge(row, 0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if d >= max_depth {
+            // At the depth limit, any edge to an unvisited node was cut off.
+            for edge in &neighbors {
+                if !depths.contains_key(&edge.target) {
+                    truncated = true;
+                }
+            }
+            continue;
+        }
+        for edge in neighbors {
+            if depths.contains_key(&edge.target) {
+                continue;
+            }
+            if order.len() >= node_cap {
+                truncated = true;
+                continue;
+            }
+            let next_depth = d + 1;
+            depths.insert(edge.target.clone(), next_depth);
+            order.push((edge.target.clone(), next_depth));
+            queue.push_back((edge.target.clone(), next_depth));
+        }
+    }
+
+    // Resolve the visited node refs once.
+    let mut refs: HashMap<String, NodeRef> = HashMap::with_capacity(order.len());
+    for (nid, _) in &order {
+        if let Some(node) = fetch_node_ref(&conn, nid)? {
+            refs.insert(nid.clone(), node);
+        }
+    }
+
+    // All traversable edges with both endpoints in the visited set.
+    let mut edges: Vec<EdgeInfo> = Vec::new();
+    let mut seen_edges: HashSet<(String, String, String, Option<u32>, Option<u32>)> = HashSet::new();
+    for (nid, _) in &order {
+        let rows: Vec<EdgeInfo> = {
+            let rows = outgoing.query_map(params![nid], |row| read_edge(row, 0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for edge in rows {
+            if !depths.contains_key(&edge.target) {
+                continue;
+            }
+            let key = (
+                edge.source.clone(),
+                edge.target.clone(),
+                edge.kind.clone(),
+                edge.line,
+                edge.column,
+            );
+            if seen_edges.insert(key) {
+                edges.push(edge);
+            }
+        }
+    }
+
+    let lower_name = |id: &str| refs.get(id).map(|n| n.name.to_lowercase()).unwrap_or_default();
+    let exact_name = |id: &str| refs.get(id).map(|n| n.name.clone()).unwrap_or_default();
+    edges.sort_by(|a, b| {
+        lower_name(&a.source)
+            .cmp(&lower_name(&b.source))
+            .then_with(|| exact_name(&a.source).cmp(&exact_name(&b.source)))
+            .then_with(|| a.source.cmp(&b.source))
+            .then_with(|| lower_name(&a.target).cmp(&lower_name(&b.target)))
+            .then_with(|| exact_name(&a.target).cmp(&exact_name(&b.target)))
+            .then_with(|| a.target.cmp(&b.target))
+            .then_with(|| a.kind.cmp(&b.kind))
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.column.cmp(&b.column))
+            .then_with(|| {
+                a.confidence
+                    .partial_cmp(&b.confidence)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.provenance.cmp(&b.provenance))
+    });
+    edges.truncate(CALL_FLOW_MAX_EDGES);
+
+    let mut nodes: Vec<ImpactNode> = Vec::with_capacity(order.len());
+    for (nid, d) in order {
+        if let Some(node) = refs.remove(&nid) {
+            nodes.push(ImpactNode { node, depth: d });
+        }
+    }
+    nodes.sort_by(|a, b| {
+        a.depth
+            .cmp(&b.depth)
+            .then_with(|| a.node.name.to_lowercase().cmp(&b.node.name.to_lowercase()))
+            .then_with(|| a.node.id.cmp(&b.node.id))
+    });
+
+    Ok(CallFlowPayload {
+        root,
+        depth: max_depth,
+        nodes,
+        edges,
+        truncated,
+    })
+}

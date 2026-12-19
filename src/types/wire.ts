@@ -287,6 +287,7 @@ export interface AskResult {
 
 export type TextSizeSetting = "compact" | "comfortable" | "large";
 export type DefaultViewSetting = "graph" | "symbol" | "map" | "flow" | "entries";
+export type ThemeSetting = "dark" | "light" | "system";
 
 export interface UiSettings {
   /** Base UI text size preset. */
@@ -295,6 +296,8 @@ export interface UiSettings {
   reduceMotion?: boolean;
   /** View opened when entering a project workspace. */
   defaultView?: DefaultViewSetting;
+  /** Color theme: dark (default), light, or follow the OS. */
+  theme?: ThemeSetting;
 }
 
 export interface Settings {
@@ -359,4 +362,15 @@ export interface EntryPath {
   entry: NodeRef;
   rootKind: EntryRootKind;
   path: PathResult;
+}
+
+/** Branching outgoing call flow from a starting symbol (calls + instantiates), depth-limited. */
+export interface CallFlowPayload {
+  root: NodeRef;
+  depth: number;
+  /** Reachable nodes with their minimum depth from root (root has depth 0). */
+  nodes: ImpactNode[];
+  edges: EdgeInfo[];
+  /** True when deeper calls or additional symbols were cut off by the depth/node limit. */
+  truncated: boolean;
 }

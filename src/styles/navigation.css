@@ -113,7 +113,7 @@
 }
 
 .panel-resizer:focus-visible::after {
-  box-shadow: 0 0 0 2px rgba(212, 139, 150, 0.28);
+  box-shadow: 0 0 0 2px var(--accent-line);
 }
 
 body.is-panel-resizing,
@@ -288,11 +288,11 @@ button.sym-crumb--file:hover .path-text-base {
 .sym-outline-label {
   flex-shrink: 0;
   font-family: var(--font-sans);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  color: var(--faint);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
 }
 
 .sym-outline-parent {
@@ -343,9 +343,9 @@ button.sym-crumb--file:hover .path-text-base {
 .sym-outline-kind {
   flex-shrink: 0;
   font-family: var(--font-sans);
-  font-size: 9.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 10.5px;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--faint);
 }
 
@@ -455,9 +455,9 @@ button.sym-crumb--file:hover .path-text-base {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   min-width: 0;
-  margin-top: 9px;
+  margin-top: 10px;
 }
 
 .insp-loc-row .insp-loc {
@@ -466,15 +466,15 @@ button.sym-crumb--file:hover .path-text-base {
   gap: 5px;
   min-width: 0;
   max-width: 100%;
-  height: 24px;
+  height: 26px;
   margin-top: 0;
-  padding: 0 7px;
-  border: 1px solid var(--hairline);
-  border-radius: 3px;
+  padding: 0 8px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius);
   background: var(--paper-inset);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--code-size-sm);
   text-align: left;
   overflow: hidden;
   overflow-wrap: normal;
@@ -485,14 +485,14 @@ button.sym-crumb--file:hover .path-text-base {
 }
 
 .insp-loc-row .insp-loc:hover {
-  border-color: var(--accent-line);
-  background: var(--paper-3);
+  border-color: var(--rule);
+  background: var(--press);
   color: var(--ink);
 }
 
 .insp-loc-row .insp-loc svg {
   flex-shrink: 0;
-  color: var(--teal);
+  color: var(--faint);
 }
 
 .insp-loc-row .insp-loc .path-text {
@@ -514,14 +514,14 @@ button.sym-crumb--file:hover .path-text-base {
   gap: 4px;
   min-width: 0;
   max-width: 100%;
-  height: 24px;
-  padding: 0 7px;
-  border: 1px solid var(--hairline-soft);
-  border-radius: 3px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--faint);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--ui-size-xs);
   white-space: nowrap;
   transition:
     border-color var(--speed) var(--ease),
@@ -530,8 +530,8 @@ button.sym-crumb--file:hover .path-text-base {
 }
 
 .insp-parent-link:hover {
-  border-color: var(--hairline-strong);
-  background: var(--paper-3);
+  border-color: var(--rule-soft);
+  background: var(--press);
   color: var(--ink);
 }
 
@@ -546,7 +546,7 @@ button.sym-crumb--file:hover .path-text-base {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--purple);
+  color: var(--ink-2);
   font-weight: 550;
 }
 
@@ -562,7 +562,7 @@ button.sym-crumb--file:hover .path-text-base {
 
 .insp-folder-path .path-text {
   width: 100%;
-  font-size: 11px;
+  font-size: var(--code-size-sm);
 }
 
 .iff-row {
@@ -573,7 +573,7 @@ button.sym-crumb--file:hover .path-text-base {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
-  font-size: 11.5px;
+  font-size: var(--code-size-sm);
 }
 
 .iff-row:hover .iff-path .path-text-base {
@@ -597,7 +597,7 @@ button.sym-crumb--file:hover .path-text-base {
   overflow-wrap: normal;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--code-size-sm);
   color: var(--ink-2);
 }
 
@@ -684,8 +684,8 @@ button.sym-crumb--file:hover .path-text-base {
 .sym-row-kind {
   flex-shrink: 0;
   font-family: var(--font-sans);
-  font-size: 9.5px;
-  letter-spacing: 0.04em;
+  font-size: 10.5px;
+  letter-spacing: 0;
   color: var(--faint);
 }
 
@@ -697,7 +697,7 @@ button.sym-crumb--file:hover .path-text-base {
 .sym-row-sub .path-text {
   flex: 0 1 auto;
   min-width: 0;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 /* ==========================================================================
@@ -706,4 +706,63 @@ button.sym-crumb--file:hover .path-text-base {
 
 .md-pre code span {
   font-family: var(--font-mono);
+}
+
+/* ==========================================================================
+   Collapsible inspector — reopen rail at the right edge of the workspace
+   ========================================================================== */
+
+.inspector-rail {
+  flex: 0 0 32px;
+  width: 32px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0 12px;
+  border: 0;
+  border-left: 1px solid var(--rule-soft);
+  border-radius: 0;
+  background: var(--paper-2);
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.inspector-rail:hover {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.inspector-rail:focus-visible {
+  outline-offset: -2px;
+}
+
+.inspector-rail svg {
+  flex-shrink: 0;
+  color: var(--ink-3);
+  transition: color var(--speed) var(--ease);
+}
+
+.inspector-rail:hover svg {
+  color: var(--accent-strong);
+}
+
+.inspector-rail-label {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--ink-3);
+  transition: color var(--speed) var(--ease);
+}
+
+.inspector-rail:hover .inspector-rail-label {
+  color: var(--ink);
 }

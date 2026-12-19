@@ -362,7 +362,7 @@ export function BriefPanel({
               <AlertTriangle size={14} aria-hidden="true" />
               <div>
                 <strong>No coding-agent CLI found.</strong> Install Claude Code, Codex, or opencode,
-                then re-scan — or choose an agent in Settings.
+                then re-scan — or choose an agent in Settings.{" "}
                 <button type="button" className="link-btn" onClick={onRefreshAgents}>
                   Re-scan
                 </button>

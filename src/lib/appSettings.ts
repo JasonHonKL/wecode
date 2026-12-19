@@ -3,28 +3,110 @@
 // model for an agent synchronously; components subscribe via useAppSettings().
 
 import { useSyncExternalStore } from "react";
-import type { AgentId, Settings, UiSettings } from "../types/wire";
+import type { AgentId, Settings, ThemeSetting, UiSettings } from "../types/wire";
+
+export type ResolvedTheme = "dark" | "light";
 
 let snapshot: Settings = {};
 const listeners = new Set<() => void>();
+
+function notifyListeners(): void {
+  for (const listener of [...listeners]) listener();
+}
+
+function normalizeThemePref(value: unknown): ThemeSetting {
+  return value === "light" || value === "system" || value === "dark" ? value : "dark";
+}
+
+function systemPrefersDark(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+  try {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  } catch {
+    return true;
+  }
+}
+
+function resolveTheme(pref: ThemeSetting): ResolvedTheme {
+  if (pref === "system") return systemPrefersDark() ? "dark" : "light";
+  return pref;
+}
+
+let themePref: ThemeSetting = "dark";
+let resolvedTheme: ResolvedTheme = "dark";
+let systemQuery: MediaQueryList | null = null;
+
+function onSystemSchemeChange(): void {
+  // Only react while the user preference is "system"; applyUiSettings re-reads the snapshot.
+  if (themePref !== "system") return;
+  applyUiSettings(snapshot.ui);
+}
+
+function syncSystemThemeListener(pref: ThemeSetting): void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+  if (pref === "system") {
+    if (systemQuery) return;
+    try {
+      systemQuery = window.matchMedia("(prefers-color-scheme: dark)");
+      if (typeof systemQuery.addEventListener === "function") {
+        systemQuery.addEventListener("change", onSystemSchemeChange);
+      } else if (typeof systemQuery.addListener === "function") {
+        systemQuery.addListener(onSystemSchemeChange);
+      }
+    } catch {
+      systemQuery = null;
+    }
+    return;
+  }
+  if (systemQuery) {
+    try {
+      if (typeof systemQuery.removeEventListener === "function") {
+        systemQuery.removeEventListener("change", onSystemSchemeChange);
+      } else if (typeof systemQuery.removeListener === "function") {
+        systemQuery.removeListener(onSystemSchemeChange);
+      }
+    } catch {
+      // MediaQueryList may be gone (e.g. torn-down test DOM) — nothing to detach.
+    }
+    systemQuery = null;
+  }
+}
 
 export function getSettingsSnapshot(): Settings {
   return snapshot;
 }
 
-/** Applies HTML attributes used by CSS for text size / reduced motion. */
+/** The resolved color theme ("dark" | "light") after applying the preference. */
+export function getResolvedTheme(): ResolvedTheme {
+  return resolvedTheme;
+}
+
+/** Applies HTML attributes used by CSS for theme, text size / reduced motion. */
 export function applyUiSettings(ui: UiSettings | undefined): void {
-  if (typeof document === "undefined") return;
-  const el = document.documentElement;
-  const size = ui?.textSize === "compact" || ui?.textSize === "large" ? ui.textSize : "comfortable";
-  el.setAttribute("data-text-size", size);
-  el.setAttribute("data-reduce-motion", ui?.reduceMotion ? "true" : "false");
+  const pref = normalizeThemePref(ui?.theme);
+  themePref = pref;
+  syncSystemThemeListener(pref);
+  const resolved = resolveTheme(pref);
+  const themeChanged = resolved !== resolvedTheme;
+  resolvedTheme = resolved;
+
+  if (typeof document !== "undefined") {
+    const el = document.documentElement;
+    const size = ui?.textSize === "compact" || ui?.textSize === "large" ? ui.textSize : "comfortable";
+    el.setAttribute("data-text-size", size);
+    el.setAttribute("data-reduce-motion", ui?.reduceMotion ? "true" : "false");
+    el.dataset.theme = resolved;
+    el.dataset.themePref = pref;
+  }
+
+  // Theme-dependent consumers (syntax highlighting, etc.) re-read on notification.
+  if (themeChanged) notifyListeners();
 }
 
 export function setSettingsSnapshot(next: Settings | null | undefined): void {
   snapshot = next && typeof next === "object" ? next : {};
   applyUiSettings(snapshot.ui);
-  for (const listener of [...listeners]) listener();
+  notifyListeners();
 }
 
 export function subscribeSettings(listener: () => void): () => void {
@@ -36,6 +118,11 @@ export function subscribeSettings(listener: () => void): () => void {
 
 export function useAppSettings(): Settings {
   return useSyncExternalStore(subscribeSettings, getSettingsSnapshot, getSettingsSnapshot);
+}
+
+/** The resolved color theme; re-renders on settings changes and OS color-scheme changes. */
+export function useResolvedTheme(): ResolvedTheme {
+  return useSyncExternalStore(subscribeSettings, getResolvedTheme, getResolvedTheme);
 }
 
 /** The configured model for an agent, or null for the CLI default. */

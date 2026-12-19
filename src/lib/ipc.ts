@@ -11,6 +11,7 @@ import type {
   AskEvent,
   AskRequest,
   AskResult,
+  CallFlowPayload,
   EntryPath,
   EntryPointsPayload,
   ExplainEvent,
@@ -71,6 +72,10 @@ export const getEntryPoints = (limit = 8) =>
 /** Shortest call-flow paths from upstream entry roots (tests, top-level files, root callers) to `targetId`. */
 export const getEntryPaths = (targetId: string, maxPaths = 6) =>
   invoke<EntryPath[]>("get_entry_paths", { targetId, maxPaths });
+
+/** Branching outgoing call flow from `startId` (calls + instantiates), up to `depth` hops. */
+export const getCallFlow = (startId: string, depth = 3, maxNodes = 150) =>
+  invoke<CallFlowPayload>("get_call_flow", { startId, depth, maxNodes });
 
 export const detectAgents = () => invoke<AgentInfo[]>("detect_agents", {});
 

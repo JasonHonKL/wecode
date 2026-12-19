@@ -12,6 +12,7 @@ import type {
   AskEvent,
   AskResult,
   Brief,
+  CallFlowPayload,
   Citation,
   EdgeInfo,
   EdgeKind,
@@ -1443,6 +1444,113 @@ export function installMockBackend(): void {
     return results.slice(0, cap);
   };
 
+  const FLOW_EDGE_KINDS = new Set<EdgeKind>(["calls", "instantiates"]);
+
+  /**
+   * Branching outgoing call flow from `startId` over calls + instantiates, mirroring the
+   * core command: root at depth 0, min-depth BFS, deterministic ordering, truncated when
+   * deeper calls remain or the node cap is reached.
+   */
+  const callFlow = (startId: string, depth: number, maxNodes: number): CallFlowPayload => {
+    const rootNode = graph.nodes.get(startId);
+    if (!rootNode) throw new Error(`Node not found: ${startId}`);
+    const maxDepth = Math.max(1, Math.min(6, Math.round(depth) || 3));
+    const cap = Math.max(1, Math.min(500, Math.round(maxNodes) || 150));
+    const rootRef = toRef(rootNode);
+
+    const flowEdges = graph.edges.filter(
+      (e) =>
+        FLOW_EDGE_KINDS.has(e.kind) &&
+        e.source !== e.target &&
+        graph.nodes.has(e.source) &&
+        graph.nodes.has(e.target),
+    );
+    const nodeKey = (id: string): string => {
+      const n = graph.nodes.get(id) as NodeInfo;
+      return `${n.name}\u0000${n.filePath}\u0000${id}`;
+    };
+    const outgoing = new Map<string, EdgeInfo[]>();
+    for (const e of flowEdges) {
+      const list = outgoing.get(e.source);
+      if (list) list.push(e);
+      else outgoing.set(e.source, [e]);
+    }
+    for (const list of outgoing.values()) {
+      list.sort(
+        (a, b) =>
+          nodeKey(a.target).localeCompare(nodeKey(b.target)) ||
+          a.kind.localeCompare(b.kind) ||
+          (a.line ?? 0) - (b.line ?? 0),
+      );
+    }
+
+    const depthById = new Map<string, number>([[startId, 0]]);
+    const discovered: string[] = [startId];
+    let frontier: string[] = [startId];
+    let truncated = false;
+
+    for (let d = 1; d <= maxDepth && frontier.length > 0; d++) {
+      const next: string[] = [];
+      for (const cur of frontier) {
+        for (const e of outgoing.get(cur) ?? []) {
+          if (depthById.has(e.target)) continue;
+          if (depthById.size >= cap) {
+            truncated = true;
+            continue;
+          }
+          depthById.set(e.target, d);
+          discovered.push(e.target);
+          next.push(e.target);
+        }
+      }
+      frontier = next;
+    }
+
+    // Depth-limit truncation: an outgoing flow edge from a visited node to an unvisited one.
+    if (!truncated) {
+      for (const id of discovered) {
+        for (const e of outgoing.get(id) ?? []) {
+          if (!depthById.has(e.target)) {
+            truncated = true;
+            break;
+          }
+        }
+        if (truncated) break;
+      }
+    }
+
+    const others = discovered
+      .slice(1)
+      .map((id) => ({ id, depth: depthById.get(id) as number }))
+      .sort((a, b) => {
+        const na = graph.nodes.get(a.id) as NodeInfo;
+        const nb = graph.nodes.get(b.id) as NodeInfo;
+        return (
+          a.depth - b.depth ||
+          na.name.localeCompare(nb.name) ||
+          na.filePath.localeCompare(nb.filePath) ||
+          a.id.localeCompare(b.id)
+        );
+      });
+
+    const nodes: ImpactNode[] = [
+      { node: rootRef, depth: 0 },
+      ...others.map((o) => ({ node: toRef(graph.nodes.get(o.id) as NodeInfo), depth: o.depth })),
+    ];
+
+    const visitedEdges = flowEdges
+      .filter((e) => depthById.has(e.source) && depthById.has(e.target))
+      .sort(
+        (a, b) =>
+          nodeKey(a.source).localeCompare(nodeKey(b.source)) ||
+          nodeKey(a.target).localeCompare(nodeKey(b.target)) ||
+          a.kind.localeCompare(b.kind) ||
+          (a.line ?? 0) - (b.line ?? 0),
+      );
+
+    return { root: rootRef, depth: maxDepth, nodes, edges: visitedEdges, truncated };
+  };
+
   const fileNodeFor = (filePath: string): NodeRef | null => {
     const norm = String(filePath ?? "")
       .replace(/\\/g, "/")
@@ -1811,6 +1919,14 @@ export function installMockBackend(): void {
         case "get_entry_paths": {
           requireProject();
           return entryPaths(String(args.targetId ?? ""), Number(args.maxPaths ?? 6));
+        }
+        case "get_call_flow": {
+          requireProject();
+          return callFlow(
+            String(args.startId ?? ""),
+            Number(args.depth ?? 3),
+            Number(args.maxNodes ?? 150),
+          );
         }
         case "detect_agents":
           return agents;

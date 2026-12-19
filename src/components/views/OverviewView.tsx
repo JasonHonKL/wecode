@@ -165,17 +165,17 @@ export function OverviewView({
             {project.root}
           </div>
           <p className="ov-lead">
-            Read the codebase as a graph. Search for a symbol to open its neighborhood, or pick a
-            module to get an architecture brief from your local coding agent.
+            Search for a symbol to open its neighborhood, or pick a module to see how the codebase
+            fits together.
           </p>
           <div className="ov-actions">
             <button type="button" className="btn btn-primary" onClick={onOpenPalette}>
               <Search size={14} /> Search symbols <kbd className="btn-kbd">{shortcut}</kbd>
             </button>
-            <button type="button" className="btn btn-ghost" onClick={() => onOpenView("map")}>
+            <button type="button" className="btn btn-quiet" onClick={() => onOpenView("map")}>
               <MapIcon size={14} /> Browse module map
             </button>
-            <button type="button" className="btn btn-ghost" onClick={() => onOpenView("flow")}>
+            <button type="button" className="btn btn-quiet" onClick={() => onOpenView("flow")}>
               <Route size={14} /> Trace a flow
             </button>
             <button
@@ -197,29 +197,24 @@ export function OverviewView({
           ) : null}
         </div>
 
-        <div className="ov-stats">
-          <div className="ov-stat">
-            <span className="ov-stat-label">Files</span>
-            <span className="ov-stat-num">{formatNumber(stats?.files)}</span>
-            <span className="ov-stat-sub">indexed source files</span>
-          </div>
-          <div className="ov-stat">
-            <span className="ov-stat-label">Symbols</span>
-            <span className="ov-stat-num">{formatNumber(stats?.nodes)}</span>
-            <span className="ov-stat-sub">functions, types, vars…</span>
-          </div>
-          <div className="ov-stat">
-            <span className="ov-stat-label">Edges</span>
-            <span className="ov-stat-num">{formatNumber(stats?.edges)}</span>
-            <span className="ov-stat-sub">calls, imports, references</span>
-          </div>
-          <div className="ov-stat">
-            <span className="ov-stat-label">Last indexed</span>
-            <span className="ov-stat-num ov-stat-num--sm" title={formatTimestamp(stats?.lastIndexedAt)}>
-              {formatRelativeTime(stats?.lastIndexedAt)}
-            </span>
-            <span className="ov-stat-sub">graph db {formatBytes(stats?.dbSizeBytes)}</span>
-          </div>
+        <div className="ov-stats" aria-label="Project statistics">
+          <span className="ov-stat">
+            <strong>{formatNumber(stats?.files)}</strong> files
+          </span>
+          <span className="ov-stat">
+            <strong>{formatNumber(stats?.nodes)}</strong> symbols
+          </span>
+          <span className="ov-stat">
+            <strong>{formatNumber(stats?.edges)}</strong> edges
+          </span>
+          <span className="ov-stat" title={`Graph database: ${formatBytes(stats?.dbSizeBytes)}`}>
+            indexed{" "}
+            <strong>
+              <span title={formatTimestamp(stats?.lastIndexedAt)}>
+                {formatRelativeTime(stats?.lastIndexedAt)}
+              </span>
+            </strong>
+          </span>
         </div>
 
         <div className="ov-grid">
@@ -254,7 +249,7 @@ export function OverviewView({
               <div className="ov-empty">No modules yet. Reindex the project to build the module map.</div>
             ) : (
               <div className="ov-modules">
-                {topModules.map((m, i) => (
+                {topModules.map((m) => (
                   <button
                     key={m.id}
                     type="button"
@@ -262,7 +257,6 @@ export function OverviewView({
                     onClick={() => onSelectFolder(m.path)}
                     title={`Open ${m.path} on the module map`}
                   >
-                    <span className="ov-module-rank">{String(i + 1).padStart(2, "0")}</span>
                     <span className="ov-module-main">
                       <span className="ov-module-label">{m.label || m.path}</span>
                       <span className="ov-module-meta">
@@ -409,14 +403,14 @@ export function OverviewView({
                     <div key={row.kind} className="ov-bar-row">
                       <span
                         className="tone-dot"
-                        style={{ background: EDGE_COLORS[row.kind] ?? "#8f8c80" }}
+                        style={{ background: EDGE_COLORS[row.kind] ?? "var(--edge-references)" }}
                         aria-hidden="true"
                       />
                       <span className="ov-bar-label">{edgeLabel(row.kind)}</span>
                       <span className="ov-bar-track">
                         <span
                           className="ov-bar-fill"
-                          style={{ width: `${row.pct}%`, background: EDGE_COLORS[row.kind] ?? "#8f8c80" }}
+                          style={{ width: `${row.pct}%`, background: EDGE_COLORS[row.kind] ?? "var(--edge-references)" }}
                         />
                       </span>
                       <span className="ov-bar-count">{formatNumber(row.count)}</span>

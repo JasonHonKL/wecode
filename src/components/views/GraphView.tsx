@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -6,14 +6,25 @@ import {
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
+  applyNodeChanges,
   useNodesInitialized,
   useReactFlow,
   type Node,
+  type NodeChange,
   type NodeMouseHandler,
+  type OnNodeDrag,
 } from "@xyflow/react";
-import { AlertTriangle, Code2, FileCode, LoaderCircle, RefreshCw } from "lucide-react";
-import { computeGraphLayout } from "../../lib/graphLayout";
+import { AlertTriangle, Code2, FileCode, LoaderCircle, RefreshCw, RotateCcw } from "lucide-react";
+import {
+  computeGraphLayout,
+  mergeLayoutPositions,
+  resolveDropPosition,
+  type GraphFlowNode,
+  type GraphLayout,
+  type NodePosition,
+} from "../../lib/graphLayout";
 import { EDGE_COLORS, EDGE_LEGEND, edgeLabel } from "../../lib/kindMeta";
+import { useResolvedTheme } from "../../lib/appSettings";
 import { getCachedFileNodeId } from "../../lib/caches";
 import { resolveFileNodeId } from "../../lib/nodes";
 import { useBriefPresence } from "../../hooks/useBriefPresence";
@@ -24,6 +35,41 @@ import { KindGlyph } from "../KindGlyph";
 import { PathText } from "../PathText";
 
 const FIT_OPTIONS = { padding: 0.16, maxZoom: 1.05 };
+const GRAPH_HINT = "Click a node to refocus · drag to rearrange · double-click to open in Symbol view";
+
+/**
+ * User-arranged node positions per layout session key (`${focusId}|${depth}`).
+ * Module-level so React re-renders (annotation updates, 2-hop loading finishing) never
+ * snap dragged nodes back. Cleared when the graph remounts on reindex.
+ */
+const savedPositions = new Map<string, Map<string, NodePosition>>();
+
+function savedFor(sessionKey: string): Map<string, NodePosition> {
+  let saved = savedPositions.get(sessionKey);
+  if (!saved) {
+    saved = new Map<string, NodePosition>();
+    savedPositions.set(sessionKey, saved);
+  }
+  return saved;
+}
+
+/** Layout nodes with any user-dragged positions merged in by node id. */
+function buildFlowNodes(layout: GraphLayout, sessionKey: string): GraphFlowNode[] {
+  return mergeLayoutPositions(layout.nodes, savedPositions.get(sessionKey));
+}
+
+/** True when any node currently sits away from its computed layout position. */
+function isLayoutDisplaced(nodes: readonly GraphFlowNode[], layout: GraphLayout): boolean {
+  const computed = new Map(layout.nodes.map((n) => [n.id, n.position]));
+  for (const node of nodes) {
+    const base = computed.get(node.id);
+    if (!base) continue;
+    if (Math.abs(node.position.x - base.x) > 0.5 || Math.abs(node.position.y - base.y) > 0.5) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function FitOnLayout({ layoutKey }: { layoutKey: string }) {
   const { fitView } = useReactFlow();
@@ -41,9 +87,9 @@ function FitOnLayout({ layoutKey }: { layoutKey: string }) {
 const minimapColor = (node: Node): string => {
   if (node.type !== "symbol") return "transparent";
   const role = (node.data as { role?: string }).role;
-  if (role === "focus") return "#d48b96";
-  if (role === "caller" || role === "caller-far") return "#757265";
-  return "#59564b";
+  if (role === "focus") return "var(--accent)";
+  if (role === "caller" || role === "caller-far") return "var(--muted)";
+  return "var(--faint)";
 };
 
 interface GraphViewProps {
@@ -53,11 +99,18 @@ interface GraphViewProps {
 }
 
 function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
+  const theme = useResolvedTheme();
   const { detail, loading, error, reload } = useNodeDetail(focusId);
   const [depth, setDepth] = useState<1 | 2>(1);
   const useTwo = depth === 2;
   const inc = useImpact(focusId, "incoming", useTwo);
   const out = useImpact(focusId, "outgoing", useTwo);
+  const sessionKey = `${focusId}|${depth}`;
+
+  // Reindex remounts GraphView (key includes refreshTick) — start with a fresh layout.
+  useEffect(() => {
+    savedPositions.clear();
+  }, []);
 
   const presenceIds = useMemo(() => {
     const ids = new Set<string>();
@@ -85,22 +138,94 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
     });
   }, [detail, depth, useTwo, inc.data, out.data, annotated]);
 
+  // Controlled nodes: rebuilt from the layout whenever it changes for the session key,
+  // merging saved drag positions by node id so nodes the user moved stay put.
+  const [nodes, setNodes] = useState<GraphFlowNode[]>(() =>
+    layout ? buildFlowNodes(layout, sessionKey) : [],
+  );
+  const [synced, setSynced] = useState<{ layout: GraphLayout; sessionKey: string } | null>(() =>
+    layout ? { layout, sessionKey } : null,
+  );
+
+  if (layout && (synced?.layout !== layout || synced.sessionKey !== sessionKey)) {
+    setSynced({ layout, sessionKey });
+    setNodes(buildFlowNodes(layout, sessionKey));
+  }
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChange<GraphFlowNode>[]) => {
+      const saved = changes.some((c) => c.type === "position" && c.position)
+        ? savedFor(sessionKey)
+        : null;
+      if (saved) {
+        for (const change of changes) {
+          if (change.type === "position" && change.position) {
+            saved.set(change.id, { x: change.position.x, y: change.position.y });
+          }
+        }
+      }
+      setNodes((prev) => applyNodeChanges(changes, prev));
+    },
+    [sessionKey],
+  );
+
+  const handleNodeDragStop = useCallback<OnNodeDrag<GraphFlowNode>>(
+    (_evt, dragged) => {
+      const droppedAt = { x: dragged.position.x, y: dragged.position.y };
+      setNodes((prev) => {
+        if (!prev.some((n) => n.id === dragged.id)) return prev;
+        const withDrop = prev.map((n) =>
+          n.id === dragged.id ? { ...n, position: droppedAt, dragging: false } : n,
+        );
+        const target = withDrop.find((n) => n.id === dragged.id);
+        if (!target) return prev;
+        // Never leave a dropped node overlapping a neighbour: slide along y to the nearest slot.
+        const pos = resolveDropPosition(target, withDrop);
+        savedFor(sessionKey).set(target.id, pos);
+        if (pos.x === target.position.x && pos.y === target.position.y) return withDrop;
+        return withDrop.map((n) => (n.id === target.id ? { ...n, position: pos } : n));
+      });
+    },
+    [sessionKey],
+  );
+
+  const handleResetLayout = useCallback(() => {
+    savedPositions.delete(sessionKey);
+    if (layout) setNodes(buildFlowNodes(layout, sessionKey));
+  }, [layout, sessionKey]);
+
+  // A plain click refocuses, a double-click opens Symbol view. Refocus waits briefly so the
+  // second click of a double-click still lands on the same node (a refocus would rearrange it).
+  const clickTimerRef = useRef<number | null>(null);
+  const cancelPendingClick = useCallback(() => {
+    if (clickTimerRef.current != null) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancelPendingClick, [cancelPendingClick]);
+
   const handleNodeClick: NodeMouseHandler = useCallback(
     (_evt, node) => {
-      if (node.type === "note") {
-        onOpenSymbol(focusId);
-      } else if (node.type === "symbol" && node.id !== focusId) {
-        onRefocus(node.id);
-      }
+      cancelPendingClick();
+      clickTimerRef.current = window.setTimeout(() => {
+        clickTimerRef.current = null;
+        if (node.type === "note") {
+          onOpenSymbol(focusId);
+        } else if (node.type === "symbol" && node.id !== focusId) {
+          onRefocus(node.id);
+        }
+      }, 240);
     },
-    [focusId, onRefocus, onOpenSymbol],
+    [cancelPendingClick, focusId, onRefocus, onOpenSymbol],
   );
 
   const handleNodeDoubleClick: NodeMouseHandler = useCallback(
     (_evt, node) => {
+      cancelPendingClick();
       if (node.type === "symbol") onOpenSymbol(node.id);
     },
-    [onOpenSymbol],
+    [cancelPendingClick, onOpenSymbol],
   );
 
   const [fileBusy, setFileBusy] = useState(false);
@@ -150,7 +275,8 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
 
   if (!detail || !layout) return <div className="graph-view" />;
 
-  const layoutKey = `${focusId}|${depth}|${layout.nodes.length}|${layout.edges.length}`;
+  const layoutKey = `${sessionKey}|${layout.nodes.length}|${layout.edges.length}`;
+  const displaced = isLayoutDisplaced(nodes, layout);
   const expanding = useTwo && (inc.loading || out.loading);
   const impactError = useTwo ? inc.error ?? out.error : null;
   const retryImpact = () => {
@@ -161,12 +287,15 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
   return (
     <div className="graph-view">
       <ReactFlow
-        nodes={layout.nodes}
+        nodes={nodes}
         edges={layout.edges}
         nodeTypes={graphNodeTypes}
+        onNodesChange={handleNodesChange}
+        onNodeDragStop={handleNodeDragStop}
         onNodeClick={handleNodeClick}
         onNodeDoubleClick={handleNodeDoubleClick}
-        nodesDraggable={false}
+        nodesDraggable
+        nodeDragThreshold={4}
         nodesConnectable={false}
         elementsSelectable={false}
         panOnScroll={false}
@@ -177,12 +306,17 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
         maxZoom={1.9}
         fitView
         fitViewOptions={FIT_OPTIONS}
-        colorMode="dark"
+        colorMode={theme}
         deleteKeyCode={null}
         selectionKeyCode={null}
         multiSelectionKeyCode={null}
       >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#2e2c24" />
+        <Background
+          variant={BackgroundVariant.Dots}
+          gap={24}
+          size={1}
+          color={theme === "dark" ? "#2e2c24" : "#cdc7b8"}
+        />
         <Controls showInteractive={false} position="bottom-left" />
         <MiniMap
           position="bottom-right"
@@ -191,7 +325,7 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
           nodeColor={minimapColor}
           nodeStrokeWidth={0}
           nodeBorderRadius={2}
-          maskColor="rgba(12, 11, 8, 0.74)"
+          maskColor={theme === "dark" ? "rgba(8, 7, 5, 0.62)" : "rgba(48, 38, 24, 0.32)"}
           ariaLabel="Neighborhood minimap"
         />
         <FitOnLayout layoutKey={layoutKey} />
@@ -220,6 +354,15 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
               2-hop
             </button>
           </div>
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm graph-reset-btn"
+            onClick={handleResetLayout}
+            disabled={!displaced}
+            title="Restore the computed neighborhood layout"
+          >
+            <RotateCcw size={13} /> Reset layout
+          </button>
           <button
             type="button"
             className="btn btn-quiet btn-sm"
@@ -294,7 +437,7 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol }: GraphViewProps) {
           ? depth === 1
             ? "No callers or callees found — try 2-hop or the Symbol view."
             : "No links found within two hops — references may be unresolved."
-          : "Click a node to refocus · double-click to open it in the Symbol view"}
+          : GRAPH_HINT}
       </div>
     </div>
   );

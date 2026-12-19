@@ -2246,3 +2246,268 @@ run();
     assert!(v["rootKind"].is_string());
     assert!(v["path"]["nodes"].is_array());
 }
+
+// ---------------------------------------------------------------------------
+// Call flow
+// ---------------------------------------------------------------------------
+
+#[test]
+fn call_flow_branches_cycles_instantiates_and_caps() {
+    use std::collections::HashSet;
+
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "src/flow.ts",
+        r#"export interface FlowType {
+  value: number;
+}
+
+export class Widget {
+  label = "w";
+}
+
+export function start(): number {
+  return alpha() + beta();
+}
+
+export function alpha(): number {
+  return leaf();
+}
+
+export function beta(): number {
+  return leaf() + gamma();
+}
+
+export function gamma(): number {
+  return start();
+}
+
+export function leaf(): number {
+  return 1;
+}
+
+export function annotate(input: FlowType): number {
+  return input.value;
+}
+
+export function makeWidget(): void {
+  new Widget();
+}
+"#,
+    );
+    write_file(
+        root,
+        "src/main.ts",
+        r#"import { start, FlowType } from "./flow";
+
+const config: FlowType = { value: 1 };
+
+start();
+"#,
+    );
+
+    let dbdir = tempfile::tempdir().unwrap();
+    let db = dbdir.path().join("graph.db");
+    let summary = index_project(root, &db, &|_| {}).unwrap();
+    assert_eq!(summary.files_indexed, 2, "errors: {:?}", summary.errors);
+    assert_eq!(summary.unresolved, 0, "errors: {:?}", summary.errors);
+
+    let start = node_id_in_file(&db, "start", "function", "src/flow.ts");
+    let alpha = node_id_in_file(&db, "alpha", "function", "src/flow.ts");
+    let beta = node_id_in_file(&db, "beta", "function", "src/flow.ts");
+    let gamma = node_id_in_file(&db, "gamma", "function", "src/flow.ts");
+    let leaf = node_id_in_file(&db, "leaf", "function", "src/flow.ts");
+    let flow_type = node_id_in_file(&db, "FlowType", "interface", "src/flow.ts");
+    let widget = node_id_in_file(&db, "Widget", "class", "src/flow.ts");
+    let annotate = node_id_in_file(&db, "annotate", "function", "src/flow.ts");
+    let make_widget = node_id_in_file(&db, "makeWidget", "function", "src/flow.ts");
+    let main_file = node_id_in_file(&db, "src/main.ts", "file", "src/main.ts");
+    let flow_file = node_id_in_file(&db, "src/flow.ts", "file", "src/flow.ts");
+
+    // Non-call edges exist in the graph but must not be traversed by call flow.
+    assert_eq!(edge_conf(&db, &main_file, &flow_file, "imports"), Some(1.0));
+    assert_eq!(edge_conf(&db, &annotate, &flow_type, "references"), Some(0.9));
+    assert_eq!(edge_conf(&db, &make_widget, &widget, "instantiates"), Some(0.9));
+
+    let node_pairs = |flow: &CallFlowPayload| -> Vec<(String, usize)> {
+        flow.nodes.iter().map(|n| (n.node.id.clone(), n.depth)).collect()
+    };
+    let edge_triples = |flow: &CallFlowPayload| -> Vec<(String, String, String)> {
+        flow.edges
+            .iter()
+            .map(|e| (e.source.clone(), e.target.clone(), e.kind.clone()))
+            .collect()
+    };
+    let check_alignment = |flow: &CallFlowPayload| {
+        let visited: HashSet<&str> = flow.nodes.iter().map(|n| n.node.id.as_str()).collect();
+        assert_eq!(visited.len(), flow.nodes.len(), "duplicate node ids");
+        assert_eq!(flow.nodes[0].node.id, flow.root.id, "root must be first");
+        assert_eq!(flow.nodes[0].depth, 0);
+        for edge in &flow.edges {
+            assert!(
+                visited.contains(edge.source.as_str()),
+                "edge source not visited: {edge:?}"
+            );
+            assert!(
+                visited.contains(edge.target.as_str()),
+                "edge target not visited: {edge:?}"
+            );
+            assert!(["calls", "instantiates"].contains(&edge.kind.as_str()));
+            assert_ne!(edge.source, edge.target);
+            assert!(edge.line.is_some());
+            assert!(edge.confidence > 0.0);
+            assert_eq!(edge.provenance, "tree-sitter");
+        }
+        for pair in flow.edges.windows(2) {
+            assert_ne!(
+                (
+                    &pair[0].source,
+                    &pair[0].target,
+                    &pair[0].kind,
+                    pair[0].line,
+                    pair[0].column
+                ),
+                (
+                    &pair[1].source,
+                    &pair[1].target,
+                    &pair[1].kind,
+                    pair[1].line,
+                    pair[1].column
+                ),
+                "duplicate edge identity"
+            );
+        }
+    };
+
+    // --- depth 1 from start: only root + direct callees ---
+    let flow1 = get_call_flow(&db, &start, 1, 0).unwrap();
+    assert_eq!(flow1.depth, 1);
+    assert_eq!(flow1.root.id, start);
+    assert_eq!(
+        node_pairs(&flow1),
+        vec![
+            (start.clone(), 0),
+            (alpha.clone(), 1),
+            (beta.clone(), 1),
+        ]
+    );
+    assert!(flow1.truncated, "depth 1 cuts alpha/beta callees");
+    assert_eq!(
+        edge_triples(&flow1),
+        vec![
+            (start.clone(), alpha.clone(), "calls".into()),
+            (start.clone(), beta.clone(), "calls".into()),
+        ]
+    );
+    check_alignment(&flow1);
+
+    // --- depth 2: leaf and gamma join; cycle edge gamma -> start is present ---
+    let flow2 = get_call_flow(&db, &start, 2, 0).unwrap();
+    assert_eq!(flow2.depth, 2);
+    assert_eq!(
+        node_pairs(&flow2),
+        vec![
+            (start.clone(), 0),
+            (alpha.clone(), 1),
+            (beta.clone(), 1),
+            (gamma.clone(), 2),
+            (leaf.clone(), 2),
+        ]
+    );
+    assert!(!flow2.truncated, "only back-edge gamma->start remains at depth 2");
+    assert_eq!(
+        edge_triples(&flow2),
+        vec![
+            (alpha.clone(), leaf.clone(), "calls".into()),
+            (beta.clone(), gamma.clone(), "calls".into()),
+            (beta.clone(), leaf.clone(), "calls".into()),
+            (gamma.clone(), start.clone(), "calls".into()),
+            (start.clone(), alpha.clone(), "calls".into()),
+            (start.clone(), beta.clone(), "calls".into()),
+        ]
+    );
+    check_alignment(&flow2);
+    assert_eq!(get_call_flow(&db, &start, 2, 0).unwrap(), flow2);
+
+    // depth == 0 defaults to 3; fixture is fully explored by depth 2, no cycle loop.
+    let defaulted = get_call_flow(&db, &start, 0, 0).unwrap();
+    assert_eq!(defaulted.depth, 3);
+    assert_eq!(defaulted.nodes, flow2.nodes);
+    assert_eq!(defaulted.edges, flow2.edges);
+    assert!(!defaulted.truncated);
+    // Depth is clamped to 1..=6.
+    assert_eq!(get_call_flow(&db, &start, 99, 0).unwrap().depth, 6);
+
+    // --- imports/references are not followed (main file -> start only) ---
+    let from_file = get_call_flow(&db, &main_file, 2, 0).unwrap();
+    let file_node_ids: Vec<&str> = from_file.nodes.iter().map(|n| n.node.id.as_str()).collect();
+    assert!(file_node_ids.contains(&main_file.as_str()));
+    assert!(file_node_ids.contains(&start.as_str()));
+    assert!(!file_node_ids.contains(&flow_file.as_str()), "imports followed");
+    assert!(!file_node_ids.contains(&flow_type.as_str()), "references followed");
+    assert!(from_file.edges.iter().all(|e| e.kind == "calls"));
+    assert!(from_file.truncated);
+    check_alignment(&from_file);
+
+    // --- instantiates edges ARE followed ---
+    let inst = get_call_flow(&db, &make_widget, 1, 0).unwrap();
+    assert_eq!(
+        node_pairs(&inst),
+        vec![(make_widget.clone(), 0), (widget.clone(), 1)]
+    );
+    assert_eq!(
+        edge_triples(&inst),
+        vec![(make_widget.clone(), widget.clone(), "instantiates".into())]
+    );
+    assert!(!inst.truncated);
+    check_alignment(&inst);
+
+    // --- references-only node does not pull in the referenced interface ---
+    let refs_only = get_call_flow(&db, &annotate, 3, 0).unwrap();
+    assert_eq!(node_pairs(&refs_only), vec![(annotate.clone(), 0)]);
+    assert!(refs_only.edges.is_empty());
+    assert!(!refs_only.truncated);
+
+    // --- max_nodes cap cuts expansion, edges stay within visited set ---
+    let capped = get_call_flow(&db, &start, 2, 3).unwrap();
+    assert_eq!(
+        node_pairs(&capped),
+        vec![
+            (start.clone(), 0),
+            (alpha.clone(), 1),
+            (beta.clone(), 1),
+        ]
+    );
+    assert!(capped.truncated, "node cap cuts leaf/gamma");
+    assert_eq!(
+        edge_triples(&capped),
+        vec![
+            (start.clone(), alpha.clone(), "calls".into()),
+            (start.clone(), beta.clone(), "calls".into()),
+        ]
+    );
+    check_alignment(&capped);
+
+    // Root always fits even with max_nodes == 1, and is reported as truncated.
+    let root_only = get_call_flow(&db, &start, 2, 1).unwrap();
+    assert_eq!(node_pairs(&root_only), vec![(start.clone(), 0)]);
+    assert!(root_only.edges.is_empty());
+    assert!(root_only.truncated);
+    check_alignment(&root_only);
+
+    // --- unknown id errors ---
+    let err = get_call_flow(&db, "missing-node-id", 2, 0).unwrap_err();
+    assert!(err.to_string().contains("node not found: missing-node-id"));
+
+    // --- wire shape ---
+    let v = serde_json::to_value(&flow2).unwrap();
+    assert_eq!(v["root"]["id"], serde_json::json!(start));
+    assert_eq!(v["depth"], 2);
+    assert_eq!(v["truncated"], false);
+    assert_eq!(v["nodes"][0]["node"]["name"], "start");
+    assert_eq!(v["nodes"][0]["depth"], 0);
+    assert!(v["edges"][0]["source"].is_string());
+    assert_eq!(v["edges"][0]["provenance"], "tree-sitter");
+}

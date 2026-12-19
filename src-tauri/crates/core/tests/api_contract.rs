@@ -16,6 +16,8 @@ fn public_api_signatures_match_contract() {
     let _: fn(&Path, &str, Option<u32>, Option<u32>) -> anyhow::Result<SourceCode> =
         wecode_core::get_source;
     let _: fn(&Path, &str, usize, &str) -> anyhow::Result<ImpactResult> = wecode_core::get_impact;
+    let _: fn(&Path, &str, usize, usize) -> anyhow::Result<CallFlowPayload> =
+        wecode_core::get_call_flow;
     let _: fn(&Path, &str, &str, usize) -> anyhow::Result<Option<PathResult>> = wecode_core::find_path;
     let _: fn(&Path, usize) -> anyhow::Result<MapPayload> = wecode_core::get_map;
     let _: fn(&Path) -> anyhow::Result<Vec<FileTreeNode>> = wecode_core::get_file_tree;

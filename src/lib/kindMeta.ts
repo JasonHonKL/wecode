@@ -38,19 +38,20 @@ export const KIND_ORDER: NodeKind[] = [
   "file",
 ];
 
+/** Theme-aware CSS variables (defined in src/styles/theme.css for dark + light). */
 export const EDGE_COLORS: Record<string, string> = {
-  calls: "#d48b96",
-  imports: "#6fb8ad",
-  exports: "#6fb8ad",
-  extends: "#a99be0",
-  implements: "#a99be0",
-  references: "#8f8c80",
-  instantiates: "#d9a85f",
-  contains: "#4b483c",
+  calls: "var(--edge-calls)",
+  imports: "var(--edge-imports)",
+  exports: "var(--edge-exports)",
+  extends: "var(--edge-extends)",
+  implements: "var(--edge-implements)",
+  references: "var(--edge-references)",
+  instantiates: "var(--edge-instantiates)",
+  contains: "var(--edge-contains)",
 };
 
 export function edgeColor(kind: EdgeKind | string | null | undefined): string {
-  return (kind && EDGE_COLORS[kind]) || "#8f8c80";
+  return (kind && EDGE_COLORS[kind]) || "var(--edge-references)";
 }
 
 export function edgeLabel(kind: EdgeKind | string): string {

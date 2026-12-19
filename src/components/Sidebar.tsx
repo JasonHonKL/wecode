@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import { searchNodes } from "../lib/ipc";
 import { errMsg, formatNumber, kindLabel } from "../lib/format";
-import { kindTone } from "../lib/kindMeta";
 import { normalizeFolderPath } from "../lib/tree";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useResizablePanel } from "../hooks/useResizablePanel";
@@ -328,7 +327,6 @@ export function Sidebar({
                       setFocusTick((t) => t + 1);
                     }}
                   >
-                    <span className={`tone-dot tone-${kindTone(kind)}`} aria-hidden="true" />
                     {kindLabel(kind)}
                     <span className="kind-chip-count">{formatNumber(count)}</span>
                   </button>
@@ -395,7 +393,7 @@ export function Sidebar({
               </div>
             ) : !q ? (
               <div className="sidebar-hint">
-                <p>Search symbols across the project. Use the kind chips to narrow the list.</p>
+                <p>Search symbols across the project. Use the kind filters to narrow the list.</p>
                 <p className="sidebar-hint-dim">
                   Tip: press {typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K"} for the full search palette, or open a symbol to read its brief.
                 </p>
