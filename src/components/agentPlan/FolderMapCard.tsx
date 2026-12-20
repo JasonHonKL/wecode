@@ -60,9 +60,9 @@ export const FolderMapCard = memo(function FolderMapCard({ data }: NodeProps<Fol
       style={
         active
           ? {
-              borderColor: contested ? "#cfa76c" : `${primaryColor}88`,
+              borderColor: contested ? "var(--amber)" : `${primaryColor}88`,
               boxShadow: spotlighted
-                ? `0 0 0 1.5px ${primaryColor}, 0 12px 28px rgba(0, 0, 0, 0.48)`
+                ? `0 0 0 1.5px ${primaryColor}, var(--shadow-float)`
                 : undefined,
             }
           : undefined
@@ -101,7 +101,7 @@ export const FolderMapCard = memo(function FolderMapCard({ data }: NodeProps<Fol
                       <span
                         key={o.id}
                         className="tac-unit-chip"
-                        style={{ borderColor: `${o.color}66`, color: o.color }}
+                        style={{ borderColor: `${o.color}66`, color: "var(--ink-2)" }}
                         title={o.subAgentName ? `${o.fullName} (${o.subAgentName})` : o.fullName}
                       >
                         <span className="tac-unit-pulse" style={{ background: o.color }} />

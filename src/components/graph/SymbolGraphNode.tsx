@@ -32,7 +32,7 @@ export const SymbolGraphNode = memo(function SymbolGraphNode({ data }: NodeProps
 
   const ringStyle =
     badge && badge.isFocused && badge.agentColors[0]
-      ? { boxShadow: `0 0 0 1.5px ${badge.agentColors[0]}, 0 8px 22px rgba(0, 0, 0, 0.35)` }
+      ? { boxShadow: `0 0 0 1.5px ${badge.agentColors[0]}, var(--shadow-float)` }
       : undefined;
 
   return (

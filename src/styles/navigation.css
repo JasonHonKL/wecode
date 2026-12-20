@@ -1387,7 +1387,7 @@ button.sym-outline-toggle:hover {
   width: 7px;
   height: 7px;
   opacity: 1;
-  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 0 0 1.5px var(--paper-inset);
 }
 
 .tree-conflict-icon {
