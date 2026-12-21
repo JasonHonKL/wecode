@@ -519,6 +519,19 @@ export interface ReviewFileSource {
   language: string;
 }
 
+/** One real edge in the compact Learn graph slice (`LearnGraphEdge` in Rust). */
+export interface LearnGraphEdge {
+  source: string;
+  target: string;
+  kind: EdgeKind | string;
+}
+
+/** Compact connected slice of the live code graph used by Learn demos and labs. */
+export interface LearnGraphPayload {
+  nodes: NodeRef[];
+  edges: LearnGraphEdge[];
+}
+
 // ---------------------------------------------------------------------------
 // Learn: agent-generated extension modules ("Extend with agent")
 // ---------------------------------------------------------------------------

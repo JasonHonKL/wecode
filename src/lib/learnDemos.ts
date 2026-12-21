@@ -1,9 +1,8 @@
-// Sample data, graph helpers and geometry for the Learn view's interactive
-// demos. The lab demos are illustrative and independent from the learner's
-// editor code; the roadmap demos prefer real project data and fall back to the
-// small samples below.
+// Graph helpers, geometry and live-project models for the Learn view's
+// interactive demos and labs. Every node and edge shown comes from the indexed
+// project graph (no sample data).
 
-import type { CallFlowPayload, NodeKind } from "../types/wire";
+import type { CallFlowPayload, LearnGraphPayload, NodeKind } from "../types/wire";
 
 export interface DemoNode {
   id: string;
@@ -69,49 +68,6 @@ export function edgePath(a: DemoNode, b: DemoNode, bend = 0): string {
   const cx = mx - uy * bend;
   const cy = my + ux * bend;
   return `M ${r(x1)} ${r(y1)} Q ${r(cx)} ${r(cy)} ${r(x2)} ${r(y2)}`;
-}
-
-// ---------------------------------------------------------------------------
-// Fixed sample graph used by the four lab demos
-// ---------------------------------------------------------------------------
-// 6 nodes, 8 "calls" edges (including a duplicate caller ui → validate twice,
-// a 2-hop branch, a cycle validate → normalize → save → retry → validate, and
-// a shortest-path tie via normalize vs log) plus one non-call (imports) edge.
-
-export const LAB_DEMO_NODES: DemoNode[] = [
-  { id: "ui", label: "ui", x: 46, y: 78, w: 54, h: 28 },
-  { id: "validate", label: "validate", x: 156, y: 114, w: 86, h: 28 },
-  { id: "normalize", label: "normalize", x: 288, y: 52, w: 94, h: 28 },
-  { id: "log", label: "log", x: 288, y: 164, w: 54, h: 28 },
-  { id: "save", label: "save", x: 414, y: 114, w: 58, h: 28 },
-  { id: "retry", label: "retry", x: 488, y: 192, w: 58, h: 28 },
-];
-
-export const LAB_DEMO_EDGES: DemoEdge[] = [
-  { id: "e1", source: "ui", target: "validate", kind: "calls", bend: 13 },
-  { id: "e2", source: "ui", target: "validate", kind: "calls", bend: -13 },
-  { id: "e3", source: "ui", target: "save", kind: "imports", bend: -46 },
-  { id: "e4", source: "validate", target: "normalize", kind: "calls" },
-  { id: "e5", source: "validate", target: "log", kind: "calls" },
-  { id: "e6", source: "normalize", target: "save", kind: "calls" },
-  { id: "e7", source: "log", target: "save", kind: "calls" },
-  { id: "e8", source: "save", target: "retry", kind: "calls" },
-  { id: "e9", source: "retry", target: "validate", kind: "calls", bend: -70 },
-];
-
-export const LAB_DEMO_CALLS: DemoFlowEdge[] = LAB_DEMO_EDGES.filter((e) => e.kind === "calls").map(
-  (e) => ({ source: e.source, target: e.target, kind: e.kind }),
-);
-
-export function demoNodeById(id: string): DemoNode | undefined {
-  return LAB_DEMO_NODES.find((node) => node.id === id);
-}
-
-export function demoEdgeD(edge: DemoEdge): string {
-  const a = demoNodeById(edge.source);
-  const b = demoNodeById(edge.target);
-  if (!a || !b) return "";
-  return edgePath(a, b, edge.bend ?? 0);
 }
 
 /** Sorted unique direct callers of `id` over "calls" edges (self-calls count). */
@@ -249,7 +205,7 @@ export function demoHubRanking(edges: DemoFlowEdge[], limit: number): DemoHubRan
 }
 
 // ---------------------------------------------------------------------------
-// Roadmap demo models (real project data with small sample fallbacks)
+// Live project graph → demo / lab models (no sample data)
 // ---------------------------------------------------------------------------
 
 export interface ShapeGraphNode extends DemoNode {
@@ -261,26 +217,7 @@ export interface ShapeGraphEdge extends DemoEdge {}
 export interface ShapeGraph {
   nodes: ShapeGraphNode[];
   edges: ShapeGraphEdge[];
-  isSample: boolean;
 }
-
-const SAMPLE_SHAPE: { nodes: { id: string; label: string }[]; edges: { source: string; target: string }[] } = {
-  nodes: [
-    { id: "sample:main.tsx", label: "main.tsx" },
-    { id: "sample:bootstrap", label: "bootstrap" },
-    { id: "sample:mountApp", label: "mountApp" },
-    { id: "sample:App", label: "App" },
-    { id: "sample:GraphView", label: "GraphView" },
-    { id: "sample:Overview", label: "Overview" },
-  ],
-  edges: [
-    { source: "sample:main.tsx", target: "sample:bootstrap" },
-    { source: "sample:bootstrap", target: "sample:mountApp" },
-    { source: "sample:mountApp", target: "sample:App" },
-    { source: "sample:App", target: "sample:GraphView" },
-    { source: "sample:App", target: "sample:Overview" },
-  ],
-};
 
 const SHAPE_W = 620;
 const SHAPE_H = 190;
@@ -294,10 +231,10 @@ function textUnits(text: string): number {
 }
 
 function nodeWidth(label: string): number {
-  return Math.min(124, Math.max(54, 22 + textUnits(label) * 7.4));
+  return Math.min(124, Math.max(48, 22 + textUnits(label) * 7.4));
 }
 
-/** Lays nodes out left → right by BFS depth inside a 560 × 190 SVG box. */
+/** Lays real nodes out left → right by BFS depth inside a 620 × 190 SVG box. */
 export function layoutShapeGraph(
   rawNodes: { id: string; label: string; real: boolean }[],
   rawEdges: { source: string; target: string }[],
@@ -314,16 +251,10 @@ export function layoutShapeGraph(
     indegree.set(e.target, (indegree.get(e.target) ?? 0) + 1);
   }
   const roots = rawNodes.filter((n) => (indegree.get(n.id) ?? 0) === 0);
-  const startOrder = [
-    ...roots.map((n) => n.id),
-    ...rawNodes.map((n) => n.id),
-  ];
+  const startOrder = [...roots.map((n) => n.id), ...rawNodes.map((n) => n.id)];
   const depth = new Map<string, number>();
   for (const start of startOrder) {
     if (depth.has(start)) continue;
-    if (start !== startOrder[0] && !roots.some((r) => r.id === start)) {
-      // Only start a new BFS tree from remaining roots; other components get depth 0 later.
-    }
     depth.set(start, 0);
     const queue = [start];
     while (queue.length > 0) {
@@ -345,7 +276,7 @@ export function layoutShapeGraph(
     () => [],
   );
   for (const n of rawNodes) columns[depth.get(n.id) ?? 0].push(n);
-  const marginX = maxDepth === 0 ? SHAPE_W / 2 : 62;
+  const marginX = maxDepth === 0 ? SHAPE_W / 2 : 64;
   const stepX = maxDepth === 0 ? 0 : (SHAPE_W - marginX * 2) / maxDepth;
   const nodeMap = new Map<string, ShapeGraphNode>();
   for (let col = 0; col < columns.length; col++) {
@@ -377,38 +308,73 @@ export function layoutShapeGraph(
     seen.add(key);
     edges.push({ id: key, source: e.source, target: e.target, kind: "calls" });
   }
-  return { nodes: Array.from(nodeMap.values()), edges, isSample: false };
+  return { nodes: Array.from(nodeMap.values()), edges };
 }
 
-export function sampleShapeGraph(): ShapeGraph {
-  const graph = layoutShapeGraph(
-    SAMPLE_SHAPE.nodes.map((n) => ({ ...n, real: false })),
-    SAMPLE_SHAPE.edges,
+function shapeFromFlow(flow: CallFlowPayload | null): ShapeGraph | null {
+  if (!flow || !Array.isArray(flow.nodes) || flow.nodes.length < 2) return null;
+  const byId = new Map(flow.nodes.map((n) => [n.node.id, n]));
+  const allEdges = (flow.edges ?? []).filter(
+    (e) =>
+      byId.has(e.source) &&
+      byId.has(e.target) &&
+      e.source !== e.target &&
+      (e.kind === "calls" || e.kind === "instantiates"),
   );
-  graph.isSample = true;
-  return graph;
-}
-
-/** Builds the step-1 mini graph from a real call flow (falls back to the sample). */
-export function buildShapeGraph(flow: CallFlowPayload | null): ShapeGraph {
-  if (!flow || !Array.isArray(flow.nodes) || flow.nodes.length < 2) return sampleShapeGraph();
-  const sorted = [...flow.nodes].sort(
-    (a, b) => a.depth - b.depth || a.node.name.localeCompare(b.node.name),
-  );
-  const picked = sorted.slice(0, 9);
-  const included = new Set(picked.map((n) => n.node.id));
-  const rawNodes = picked.map((n) => ({
-    id: n.node.id,
-    label: (n.node.name || n.node.qualifiedName || "?").slice(0, 14),
+  if (allEdges.length === 0) return null;
+  const degree = new Map<string, number>();
+  for (const e of allEdges) {
+    degree.set(e.source, (degree.get(e.source) ?? 0) + 1);
+    degree.set(e.target, (degree.get(e.target) ?? 0) + 1);
+  }
+  const candidates = Array.from(byId.values())
+    .filter((n) => degree.has(n.node.id))
+    .sort(
+      (a, b) =>
+        a.depth - b.depth ||
+        (degree.get(b.node.id) ?? 0) - (degree.get(a.node.id) ?? 0) ||
+        a.node.name.localeCompare(b.node.name),
+    );
+  const picked = new Map<string, (typeof candidates)[number]>();
+  if (flow.root?.id && byId.has(flow.root.id)) picked.set(flow.root.id, byId.get(flow.root.id)!);
+  for (const item of candidates) {
+    if (picked.size >= 8) break;
+    picked.set(item.node.id, item);
+  }
+  const rawNodes = Array.from(picked.values()).map((item) => ({
+    id: item.node.id,
+    label: item.node.name || item.node.qualifiedName || item.node.id,
     real: true,
   }));
-  const rawEdges = (flow.edges ?? [])
-    .filter((e) => included.has(e.source) && included.has(e.target))
-    .map((e) => ({ source: e.source, target: e.target }));
-  if (rawNodes.length < 2) return sampleShapeGraph();
+  const rawEdges = allEdges.filter((e) => picked.has(e.source) && picked.has(e.target));
+  if (rawNodes.length < 2 || rawEdges.length === 0) return null;
   const graph = layoutShapeGraph(rawNodes, rawEdges);
-  if (graph.edges.length === 0) return sampleShapeGraph();
-  return graph;
+  return graph.edges.length > 0 ? graph : null;
+}
+
+function shapeFromLive(live: LearnGraphPayload | null): ShapeGraph | null {
+  if (!live || live.nodes.length < 2) return null;
+  const nodes = live.nodes.slice(0, 8);
+  const ids = new Set(nodes.map((n) => n.id));
+  const calls = live.edges.filter(
+    (e) => e.kind === "calls" && ids.has(e.source) && ids.has(e.target) && e.source !== e.target,
+  );
+  if (calls.length === 0) return null;
+  const rawNodes = nodes.map((n) => ({
+    id: n.id,
+    label: n.name || n.qualifiedName || n.id,
+    real: true,
+  }));
+  const graph = layoutShapeGraph(rawNodes, calls);
+  return graph.edges.length > 0 ? graph : null;
+}
+
+/** Builds the step-1 mini graph from live project data (real flow or real Learn slice). */
+export function buildShapeGraph(
+  flow: CallFlowPayload | null,
+  live: LearnGraphPayload | null,
+): ShapeGraph | null {
+  return shapeFromFlow(flow) ?? shapeFromLive(live);
 }
 
 export interface FlowStep {
@@ -420,21 +386,10 @@ export interface FlowStep {
 
 export interface FlowChain {
   steps: FlowStep[];
-  isSample: boolean;
 }
 
-const SAMPLE_FLOW: FlowStep[] = [
-  { id: "sample:main.tsx", label: "main.tsx", kind: "file", real: false },
-  { id: "sample:bootstrap", label: "bootstrap", kind: "function", real: false },
-  { id: "sample:mountApp", label: "mountApp", kind: "function", real: false },
-  { id: "sample:GraphView", label: "GraphView", kind: "function", real: false },
-];
-
-/** Picks a short root → … → leaf chain (up to 4 cards) from a real call flow. */
-export function buildFlowChain(flow: CallFlowPayload | null): FlowChain {
-  if (!flow || !Array.isArray(flow.nodes) || flow.nodes.length < 2) {
-    return { steps: SAMPLE_FLOW, isSample: true };
-  }
+function flowChainFromFlow(flow: CallFlowPayload | null): FlowChain | null {
+  if (!flow || !Array.isArray(flow.nodes) || flow.nodes.length < 2) return null;
   const byId = new Map(flow.nodes.map((n) => [n.node.id, n]));
   const adj = new Map<string, string[]>();
   for (const e of flow.edges ?? []) {
@@ -448,13 +403,13 @@ export function buildFlowChain(flow: CallFlowPayload | null): FlowChain {
   const bestFrom = (id: string, visiting: Set<string>): string[] => {
     const cached = memo.get(id);
     if (cached) return cached;
-    if (visiting.has(id)) return [id];
+    if (visiting.has(id)) return [];
     visiting.add(id);
     let best: string[] = [];
     for (const target of adj.get(id) ?? []) {
       const child = bestFrom(target, visiting);
       if (child.length > best.length) best = child;
-      if (best.length >= 4) break;
+      if (best.length >= 3) break;
     }
     visiting.delete(id);
     const result = [id, ...best].slice(0, 4);
@@ -462,58 +417,179 @@ export function buildFlowChain(flow: CallFlowPayload | null): FlowChain {
     return result;
   };
   const chain = bestFrom(rootId, new Set());
-  if (chain.length < 2) return { steps: SAMPLE_FLOW, isSample: true };
-  const steps: FlowStep[] = chain.map((id) => {
-    const node = byId.get(id);
-    if (!node) return { id, label: id.slice(0, 12), kind: "function", real: true };
-    return {
-      id,
-      label: node.node.name || node.node.qualifiedName || id.slice(0, 12),
-      kind: node.node.kind,
-      real: true,
-    };
-  });
-  return { steps, isSample: false };
+  if (chain.length < 2) return null;
+  return {
+    steps: chain.map((id) => {
+      const item = byId.get(id);
+      return {
+        id,
+        label: item?.node.name || item?.node.qualifiedName || id.slice(0, 12),
+        kind: (item?.node.kind ?? "function") as NodeKind,
+        real: Boolean(item),
+      };
+    }),
+  };
 }
 
-export interface DemoHub {
-  id: string;
-  name: string;
-  dependents: number;
-  real: boolean;
-  sampleCallees?: { id: string; name: string }[];
+function flowChainFromLive(live: LearnGraphPayload | null): FlowChain | null {
+  if (!live || live.nodes.length < 2) return null;
+  const byId = new Map(live.nodes.map((n) => [n.id, n]));
+  const adj = new Map<string, string[]>();
+  const incoming = new Set<string>();
+  for (const e of live.edges) {
+    if (e.kind !== "calls" || !byId.has(e.source) || !byId.has(e.target) || e.source === e.target) continue;
+    const list = adj.get(e.source) ?? [];
+    if (!list.includes(e.target)) list.push(e.target);
+    adj.set(e.source, list);
+    incoming.add(e.target);
+  }
+  const roots = live.nodes.filter((n) => !incoming.has(n.id) && (adj.get(n.id)?.length ?? 0) > 0);
+  const starts = roots.length > 0 ? roots : live.nodes.filter((n) => (adj.get(n.id)?.length ?? 0) > 0);
+  const memo = new Map<string, string[]>();
+  const bestFrom = (id: string, visiting: Set<string>): string[] => {
+    const cached = memo.get(id);
+    if (cached) return cached;
+    if (visiting.has(id)) return [];
+    visiting.add(id);
+    let best: string[] = [];
+    for (const target of adj.get(id) ?? []) {
+      const child = bestFrom(target, visiting);
+      if (child.length > best.length) best = child;
+      if (best.length >= 3) break;
+    }
+    visiting.delete(id);
+    const result = [id, ...best].slice(0, 4);
+    memo.set(id, result);
+    return result;
+  };
+  let chain: string[] = [];
+  for (const start of starts) {
+    const candidate = bestFrom(start.id, new Set());
+    if (candidate.length > chain.length) chain = candidate;
+  }
+  if (chain.length < 2) {
+    const edge = live.edges.find(
+      (e) => e.kind === "calls" && byId.has(e.source) && byId.has(e.target) && e.source !== e.target,
+    );
+    if (edge) chain = [edge.source, edge.target];
+  }
+  if (chain.length < 2) return null;
+  return {
+    steps: chain.map((id) => {
+      const node = byId.get(id);
+      return {
+        id,
+        label: node?.name || node?.qualifiedName || id,
+        kind: (node?.kind ?? "function") as NodeKind,
+        real: Boolean(node),
+      };
+    }),
+  };
 }
 
-export const SAMPLE_HUBS: DemoHub[] = [
-  {
-    id: "sample:formatDate",
-    name: "formatDate",
-    dependents: 6,
-    real: false,
-    sampleCallees: [
-      { id: "", name: "pad" },
-      { id: "", name: "toISO" },
-      { id: "", name: "locale" },
-    ],
-  },
-  {
-    id: "sample:loadSettings",
-    name: "loadSettings",
-    dependents: 4,
-    real: false,
-    sampleCallees: [
-      { id: "", name: "readFile" },
-      { id: "", name: "parse" },
-    ],
-  },
-  {
-    id: "sample:parseQuery",
-    name: "parseQuery",
-    dependents: 3,
-    real: false,
-    sampleCallees: [
-      { id: "", name: "decode" },
-      { id: "", name: "split" },
-    ],
-  },
-];
+/** Picks a short real root → … → leaf chain (up to 4 cards) from the flow or live slice. */
+export function buildFlowChain(
+  flow: CallFlowPayload | null,
+  live: LearnGraphPayload | null,
+): FlowChain | null {
+  return flowChainFromFlow(flow) ?? flowChainFromLive(live);
+}
+
+// ---------------------------------------------------------------------------
+// Live graph → lab graph model (labels are unique real symbol names)
+// ---------------------------------------------------------------------------
+
+export interface LiveLabEdge {
+  source: string;
+  target: string;
+  kind: string;
+}
+
+export interface LiveLabGraph {
+  /** Positioned demo nodes; `id` is the unique real symbol label. */
+  nodes: DemoNode[];
+  /** Every real edge between selected nodes (calls + non-calls). */
+  edges: DemoEdge[];
+  /** Real `calls` edges keyed by symbol label. */
+  calls: DemoFlowEdge[];
+  /** Real edges for the lab tests (JSON-friendly). */
+  labEdges: LiveLabEdge[];
+  hasNonCalls: boolean;
+}
+
+/** Turns a live LearnGraphPayload into positioned graph models for demos and labs. */
+export function buildLiveLabGraph(payload: LearnGraphPayload | null): LiveLabGraph | null {
+  if (!payload || payload.nodes.length < 2 || payload.edges.length === 0) return null;
+  const used = new Set<string>();
+  const labelOf = new Map<string, string>();
+  for (const node of payload.nodes) {
+    const base = (node.name || node.qualifiedName || node.id).trim() || "symbol";
+    let label = base;
+    let n = 2;
+    while (used.has(label)) {
+      label = `${base} ${n}`;
+      n += 1;
+    }
+    used.add(label);
+    labelOf.set(node.id, label);
+  }
+  const seen = new Set<string>();
+  const labEdges: LiveLabEdge[] = [];
+  for (const edge of payload.edges) {
+    const source = labelOf.get(edge.source);
+    const target = labelOf.get(edge.target);
+    if (!source || !target || source === target) continue;
+    const kind = String(edge.kind || "calls");
+    const key = `${source}\u0000${target}\u0000${kind}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    labEdges.push({ source, target, kind });
+  }
+  const callEdges = labEdges.filter((e) => e.kind === "calls");
+  if (callEdges.length === 0) return null;
+
+  const rawNodes = Array.from(labelOf.values()).map((label) => ({
+    id: label,
+    label,
+    real: true,
+  }));
+  const shape = layoutShapeGraph(rawNodes, callEdges);
+  const nodeById = new Map(shape.nodes.map((node) => [node.id, node]));
+  const nodes: DemoNode[] = shape.nodes.map((node) => ({
+    id: node.id,
+    label: node.label,
+    x: node.x,
+    y: node.y,
+    w: node.w,
+    h: node.h,
+  }));
+
+  const pairCount = new Map<string, number>();
+  const edges: DemoEdge[] = [];
+  for (const edge of labEdges) {
+    const a = nodeById.get(edge.source);
+    const b = nodeById.get(edge.target);
+    if (!a || !b) continue;
+    let bend = 0;
+    if (b.x < a.x - 6) bend = 48;
+    else if (Math.abs(b.x - a.x) <= 6) bend = 38;
+    const pairKey = `${edge.source}->${edge.target}`;
+    const ordinal = pairCount.get(pairKey) ?? 0;
+    pairCount.set(pairKey, ordinal + 1);
+    if (ordinal > 0) bend = (ordinal % 2 === 1 ? 1 : -1) * 18 * Math.ceil(ordinal / 2);
+    edges.push({
+      id: `${edge.source}->${edge.target}:${edge.kind}:${ordinal}`,
+      source: edge.source,
+      target: edge.target,
+      kind: edge.kind,
+      bend,
+    });
+  }
+  return {
+    nodes,
+    edges,
+    calls: callEdges.map((e) => ({ source: e.source, target: e.target, kind: e.kind })),
+    labEdges,
+    hasNonCalls: labEdges.some((e) => e.kind !== "calls"),
+  };
+}

@@ -1,19 +1,26 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronRight, Pause, Play, RotateCcw } from "lucide-react";
-import { getCallFlow } from "../../lib/ipc";
+import { ChevronRight, LoaderCircle, Pause, Play, RotateCcw, Sparkles } from "lucide-react";
+import { cancelExplain, detectAgents, explainTarget, getAnnotation, getNode } from "../../lib/ipc";
+import { getModelForAgent, getSettingsSnapshot } from "../../lib/appSettings";
 import { dependentsLabel } from "../../lib/entries";
-import { formatNumber, kindLabel } from "../../lib/format";
+import { errMsg, formatNumber, kindLabel, shortenPath } from "../../lib/format";
 import {
-  SAMPLE_HUBS,
-  edgePath,
   buildFlowChain,
   buildShapeGraph,
-  type DemoHub,
-  type DemoNode,
+  edgePath,
+  type FlowStep,
   type ShapeGraphNode,
 } from "../../lib/learnDemos";
 import { useI18n } from "../../i18n";
-import type { CallFlowPayload, EntryHub, GraphStats } from "../../types/wire";
+import type {
+  AnnotationRecord,
+  CallFlowPayload,
+  EntryHub,
+  GraphStats,
+  LearnGraphPayload,
+  NodeRef,
+  ReviewOverviewPayload,
+} from "../../types/wire";
 import { DemoEdge, DemoMarkers, DemoNodeBox, keyActivate } from "./demoKit";
 import { InlineText } from "./InlineText";
 import { useReducedMotion } from "./useReducedMotion";
@@ -23,20 +30,61 @@ function truncate(text: string, max: number): string {
   return `${text.slice(0, Math.max(1, max - 1))}…`;
 }
 
+function textUnits(text: string): number {
+  let units = 0;
+  for (const ch of text) {
+    units += /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch) ? 1.85 : 1;
+  }
+  return units;
+}
+
+function labelWidth(text: string, min: number, max: number): number {
+  return Math.min(max, Math.max(min, 22 + textUnits(text) * 7.4));
+}
+
+function DemoEmpty({
+  title,
+  hint,
+  loading = false,
+}: {
+  title: string;
+  hint?: string;
+  loading?: boolean;
+}) {
+  return (
+    <div className="learn-demo learn-demo--empty" role="status">
+      {loading ? <LoaderCircle size={15} className="spin" aria-hidden="true" /> : null}
+      <div className="learn-demo-empty-copy">
+        <strong>{title}</strong>
+        {hint ? <span>{hint}</span> : null}
+      </div>
+    </div>
+  );
+}
+
 // ===========================================================================
 // Step 1 — Shape demo: live mini graph with staggered pop-in + node focus
 // ===========================================================================
 
 export function ShapeDemo({
   flow,
+  live,
+  projectName,
+  loading,
   onOpenNode,
 }: {
   flow: CallFlowPayload | null;
+  live: LearnGraphPayload | null;
+  projectName: string;
+  loading: boolean;
   onOpenNode: (id: string) => void;
 }) {
   const { t } = useI18n();
-  const graph = useMemo(() => buildShapeGraph(flow), [flow]);
-  const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph]);
+  const graph = useMemo(() => buildShapeGraph(flow, live), [flow, live]);
+  const nodeById = useMemo(
+    () => new Map((graph?.nodes ?? []).map((n) => [n.id, n])),
+    [graph],
+  );
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,29 +93,44 @@ export function ShapeDemo({
 
   const neighbors = useMemo(() => {
     const set = new Set<string>();
-    if (!selectedId) return set;
+    if (!selectedId || !graph) return set;
     for (const edge of graph.edges) {
       if (edge.source === selectedId) set.add(edge.target);
       if (edge.target === selectedId) set.add(edge.source);
     }
     return set;
-  }, [graph.edges, selectedId]);
+  }, [graph, selectedId]);
 
-  const paths = useMemo(
-    () =>
-      graph.edges.map((edge, index) => {
+  const paths = useMemo(() => {
+    if (!graph) return [];
+    return graph.edges
+      .map((edge, index) => {
         const a = nodeById.get(edge.source);
         const b = nodeById.get(edge.target);
         if (!a || !b) return { edge, d: "", index };
         const dx = b.x - a.x;
         const bend = dx < -8 ? 34 : Math.abs(dx) < 20 ? 26 : 0;
         return { edge, d: edgePath(a, b, bend), index };
-      }),
-    [graph.edges, nodeById],
-  );
+      })
+      .filter((item) => item.d.length > 0);
+  }, [graph, nodeById]);
+
+  if (!graph) {
+    return loading ? (
+      <DemoEmpty title={t("Loading project data…")} loading />
+    ) : (
+      <DemoEmpty
+        title={t("No call graph to show yet")}
+        hint={t("Index this project with functions and calls to see its real shape.")}
+      />
+    );
+  }
 
   const connectionCount = (id: string) =>
-    graph.edges.reduce((count, edge) => count + (edge.source === id || edge.target === id ? 1 : 0), 0);
+    graph.edges.reduce(
+      (count, edge) => count + (edge.source === id || edge.target === id ? 1 : 0),
+      0,
+    );
 
   const selected = selectedId ? nodeById.get(selectedId) ?? null : null;
 
@@ -83,7 +146,7 @@ export function ShapeDemo({
     <div className="learn-demo learn-demo--shape">
       <div className="learn-demo-bar">
         <span className="learn-demo-legend">{t("Click a node to see its links.")}</span>
-        {graph.isSample ? <span className="learn-demo-tag">{t("Sample")}</span> : null}
+        <span className="learn-demo-tag">{projectName}</span>
       </div>
       <svg
         viewBox="0 0 620 190"
@@ -221,7 +284,7 @@ export function StatsChips({
 }
 
 // ===========================================================================
-// Step 2 — Flow player: Play / Next step / Replay, clickable cards
+// Step 2 — Flow player: Play / Next step / Replay, clickable real cards
 // ===========================================================================
 
 function FlowLink({
@@ -249,15 +312,21 @@ function FlowLink({
 
 export function FlowDemo({
   flow,
+  live,
+  projectName,
+  loading,
   onOpenNode,
 }: {
   flow: CallFlowPayload | null;
+  live: LearnGraphPayload | null;
+  projectName: string;
+  loading: boolean;
   onOpenNode: (id: string) => void;
 }) {
   const { t } = useI18n();
   const reduced = useReducedMotion();
-  const chain = useMemo(() => buildFlowChain(flow), [flow]);
-  const steps = chain.steps;
+  const chain = useMemo(() => buildFlowChain(flow, live), [flow, live]);
+  const steps: FlowStep[] = chain?.steps ?? [];
   const [activeIdx, setActiveIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
 
@@ -277,6 +346,17 @@ export function FlowDemo({
     }, 950);
     return () => window.clearTimeout(timer);
   }, [playing, activeIdx, steps.length]);
+
+  if (!chain || steps.length === 0) {
+    return loading ? (
+      <DemoEmpty title={t("Loading project data…")} loading />
+    ) : (
+      <DemoEmpty
+        title={t("No call chain from an entry yet")}
+        hint={t("Index this project with functions that call each other to follow a real flow.")}
+      />
+    );
+  }
 
   const play = () => {
     if (reduced) {
@@ -316,7 +396,7 @@ export function FlowDemo({
     <div className="learn-demo learn-demo--flow">
       <div className="learn-demo-bar">
         <span className="learn-demo-legend">{t("Follow the calls left → right.")}</span>
-        {chain.isSample ? <span className="learn-demo-tag">{t("Sample")}</span> : null}
+        <span className="learn-demo-tag">{projectName}</span>
       </div>
       <div className="learn-flow-demo">
         <div className="learn-flow-track">
@@ -355,7 +435,6 @@ export function FlowDemo({
                 name: active.label,
               })
             : ""}
-          {chain.isSample ? ` · ${t("sample flow")}` : ""}
         </span>
         <span className="learn-demo-controls">
           <button
@@ -385,85 +464,133 @@ export function FlowDemo({
 }
 
 // ===========================================================================
-// Step 3 — Hub spotlight: chips swap the centered hub + animated arrows
+// Step 3 — Hub spotlight: real hubs, real callers and callees from getNode
 // ===========================================================================
 
-interface HubCallee {
+interface HubNeighbor {
   id: string;
   name: string;
 }
 
-function hubNode(id: string, x: number, y: number, w: number, h: number, label: string): DemoNode {
+interface HubDetailState {
+  loading: boolean;
+  callers: HubNeighbor[];
+  callees: HubNeighbor[];
+}
+
+function hubNode(id: string, x: number, y: number, w: number, h: number, label: string) {
   return { id, label, x, y, w, h };
+}
+
+function neighborYs(count: number): number[] {
+  if (count <= 1) return [86];
+  if (count === 2) return [52, 120];
+  return [30, 86, 142];
+}
+
+function uniqueCalls(
+  items: { edge: { kind: string; source: string; target: string }; node: NodeRef }[],
+  hubId: string,
+  direction: "in" | "out",
+): HubNeighbor[] {
+  const seen = new Set<string>();
+  const list: HubNeighbor[] = [];
+  for (const item of items) {
+    if (item.edge.kind !== "calls") continue;
+    const other = direction === "in" ? item.edge.source : item.edge.target;
+    if (other === hubId || item.node.id === hubId || seen.has(item.node.id)) continue;
+    seen.add(item.node.id);
+    list.push({ id: item.node.id, name: item.node.name || item.node.qualifiedName });
+    if (list.length >= 3) break;
+  }
+  return list;
 }
 
 export function HubDemo({
   hubs,
+  loading,
+  projectName,
   onOpenNode,
 }: {
   hubs: EntryHub[];
+  loading: boolean;
+  projectName: string;
   onOpenNode: (id: string) => void;
 }) {
   const { t } = useI18n();
-  const demoHubs = useMemo<DemoHub[]>(
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [details, setDetails] = useState<Record<string, HubDetailState>>({});
+  const cacheRef = useRef<Record<string, { callers: HubNeighbor[]; callees: HubNeighbor[] }>>({});
+
+  const demoHubs = useMemo(
     () =>
-      hubs.length > 0
-        ? hubs.slice(0, 3).map((hub) => ({
-            id: hub.node.id,
-            name: hub.node.name || hub.node.qualifiedName,
-            dependents: hub.dependents,
-            real: true,
-          }))
-        : SAMPLE_HUBS,
+      hubs.slice(0, 3).map((hub) => ({
+        id: hub.node.id,
+        name: hub.node.name || hub.node.qualifiedName,
+        dependents: hub.dependents,
+      })),
     [hubs],
   );
 
-  const [selectedIdx, setSelectedIdx] = useState(0);
   useEffect(() => {
     if (selectedIdx >= demoHubs.length) setSelectedIdx(0);
   }, [demoHubs.length, selectedIdx]);
 
-  const hub = demoHubs[Math.min(selectedIdx, demoHubs.length - 1)] ?? SAMPLE_HUBS[0];
-  const [calleeMap, setCalleeMap] = useState<Record<string, HubCallee[]>>({});
-  const cacheRef = useRef<Record<string, HubCallee[]>>({});
+  const hub = demoHubs[Math.min(selectedIdx, demoHubs.length - 1)];
 
   useEffect(() => {
-    if (!hub.real) return;
+    if (!hub) return;
     if (cacheRef.current[hub.id]) return;
     let cancelled = false;
-    getCallFlow(hub.id, 1)
-      .then((flow) => {
-        const list: HubCallee[] = (flow?.nodes ?? [])
-          .filter((entry) => entry.depth === 1)
-          .slice(0, 3)
-          .map((entry) => ({
-            id: entry.node.id,
-            name: entry.node.name || entry.node.qualifiedName,
-          }));
-        cacheRef.current[hub.id] = list;
-        if (!cancelled) setCalleeMap({ ...cacheRef.current });
+    getNode(hub.id)
+      .then((detail) => {
+        const next = {
+          callers: uniqueCalls(detail.incoming ?? [], hub.id, "in"),
+          callees: uniqueCalls(detail.outgoing ?? [], hub.id, "out"),
+        };
+        cacheRef.current[hub.id] = next;
+        if (!cancelled) setDetails((prev) => ({ ...prev, [hub.id]: { loading: false, ...next } }));
       })
       .catch(() => {
-        cacheRef.current[hub.id] = [];
-        if (!cancelled) setCalleeMap({ ...cacheRef.current });
+        const empty = { callers: [], callees: [] };
+        cacheRef.current[hub.id] = empty;
+        if (!cancelled) setDetails((prev) => ({ ...prev, [hub.id]: { loading: false, ...empty } }));
       });
     return () => {
       cancelled = true;
     };
   }, [hub]);
 
-  const callees: HubCallee[] = hub.real ? calleeMap[hub.id] ?? [] : hub.sampleCallees ?? [];
+  if (demoHubs.length === 0 || !hub) {
+    return loading ? (
+      <DemoEmpty title={t("Loading project data…")} loading />
+    ) : (
+      <DemoEmpty
+        title={t("No hubs with callers yet")}
+        hint={t("Once symbols call each other, the most depended-on ones appear here.")}
+      />
+    );
+  }
 
-  const callerYs = [32, 86, 140];
-  const calleeYs = callees.length === 1 ? [86] : callees.length === 2 ? [56, 116] : [32, 86, 140];
+  const detail = details[hub.id];
+  const callers = cacheRef.current[hub.id]?.callers ?? detail?.callers ?? [];
+  const callees = cacheRef.current[hub.id]?.callees ?? detail?.callees ?? [];
+  const detailLoading = !detail && !cacheRef.current[hub.id];
 
-  const centerNode = hubNode(hub.id, 280, 86, 132, 40, truncate(hub.name, 16));
+  const centerLabel = truncate(hub.name, 16);
+  const centerW = labelWidth(centerLabel, 80, 150);
+  const callerYs = neighborYs(callers.length);
+  const calleeYs = neighborYs(callees.length);
+  const centerLeft = 280 - centerW / 2;
+  const centerRight = 280 + centerW / 2;
+  const leftAnchor = 120;
+  const rightAnchor = 440;
 
   return (
     <div className="learn-demo learn-demo--hub">
       <div className="learn-demo-bar">
         <span className="learn-demo-legend">{t("Pick a hub to see what depends on it.")}</span>
-        {!hub.real ? <span className="learn-demo-tag">{t("Sample")}</span> : null}
+        <span className="learn-demo-tag">{projectName}</span>
       </div>
       <svg
         key={hub.id}
@@ -473,31 +600,41 @@ export function HubDemo({
         aria-label={t("Hub connections")}
       >
         <DemoMarkers prefix="hub" />
-        {callerYs.map((y, i) => (
-          <g key={`caller-${i}`}>
-            <DemoEdge
-              d={`M 108 ${y} C 150 ${y}, 168 86, 212 86`}
-              prefix="hub"
-              tone="reach"
-              flow
-              draw
-              index={i}
-            />
-            <DemoNodeBox
-              node={hubNode(`caller-${i}`, 62, y, 88, 28, t("caller"))}
-              state="is-caller"
-              index={i}
-              ariaLabel={t("caller")}
-            />
-          </g>
-        ))}
+        {callers.map((caller, i) => {
+          const y = callerYs[i] ?? 86;
+          const label = truncate(caller.name, 13);
+          const w = labelWidth(label, 52, 116);
+          const node = hubNode(caller.id, leftAnchor - w / 2, y, w, 28, label);
+          return (
+            <g key={`caller-${caller.id}`}>
+              <DemoEdge
+                d={`M ${leftAnchor + 2} ${y} C 150 ${y}, 168 86, ${centerLeft - 4} 86`}
+                prefix="hub"
+                tone="reach"
+                flow
+                draw
+                index={i}
+              />
+              <DemoNodeBox
+                node={node}
+                state="is-caller"
+                index={i}
+                ariaLabel={t("Node {name}", { name: caller.name })}
+                title={caller.name}
+                onActivate={() => onOpenNode(caller.id)}
+              />
+            </g>
+          );
+        })}
         {callees.map((callee, i) => {
           const y = calleeYs[i] ?? 86;
-          const node = hubNode(callee.id || `callee-${i}`, 488, y, 112, 28, truncate(callee.name, 14));
+          const label = truncate(callee.name, 13);
+          const w = labelWidth(label, 52, 120);
+          const node = hubNode(callee.id, rightAnchor + w / 2, y, w, 28, label);
           return (
-            <g key={`${callee.id}-${i}`}>
+            <g key={`callee-${callee.id}`}>
               <DemoEdge
-                d={`M 348 86 C 392 86, 404 ${y}, 430 ${y}`}
+                d={`M ${centerRight + 4} 86 C 388 86, 404 ${y}, ${rightAnchor - 2} ${y}`}
                 prefix="hub"
                 tone="active"
                 flow
@@ -509,18 +646,19 @@ export function HubDemo({
                 index={i + 3}
                 state="is-neighbor"
                 ariaLabel={t("Node {name}", { name: callee.name })}
-                onActivate={callee.id ? () => onOpenNode(callee.id) : undefined}
+                title={callee.name}
+                onActivate={() => onOpenNode(callee.id)}
               />
             </g>
           );
         })}
         <DemoNodeBox
-          node={centerNode}
+          node={hubNode(hub.id, 280, 86, centerW, 40, centerLabel)}
           index={2}
           state="is-selected"
           ariaLabel={t("Node {name}", { name: hub.name })}
           title={hub.name}
-          onActivate={hub.real ? () => onOpenNode(hub.id) : undefined}
+          onActivate={() => onOpenNode(hub.id)}
         />
       </svg>
       <div className="learn-hub-chips" role="group" aria-label={t("Top hubs")}>
@@ -540,178 +678,463 @@ export function HubDemo({
       <div className="learn-demo-caption" aria-live="polite">
         <span>
           <strong>{hub.name}</strong> · {dependentsLabel(hub.dependents)}
+          {detailLoading
+            ? ` · ${t("loading callers…")}`
+            : !detailLoading && callers.length === 0 && callees.length === 0
+              ? ` · ${t("no direct call edges found")}`
+              : ""}
         </span>
-        {hub.real ? (
-          <button type="button" className="learn-demo-link" onClick={() => onOpenNode(hub.id)}>
-            {t("Open {name}", { name: truncate(hub.name, 22) })} →
-          </button>
-        ) : null}
+        <button type="button" className="learn-demo-link" onClick={() => onOpenNode(hub.id)}>
+          {t("Open {name}", { name: truncate(hub.name, 22) })} →
+        </button>
       </div>
     </div>
   );
 }
 
 // ===========================================================================
-// Step 4 — Brief anatomy: 5 tabs, one-line samples, sliding underline
+// Step 4 — Brief anatomy: the real five-part brief for a real project symbol
 // ===========================================================================
 
-const BRIEF_SECTIONS = [
-  { key: "Purpose", content: "Loads settings, then applies theme and language." },
-  { key: "Inputs", content: "settings.json · theme · language" },
-  { key: "Outputs", content: "Applied UI preferences" },
-  { key: "Steps", content: "read → merge → apply" },
-  { key: "Risks", content: "Missing file falls back to safe defaults" },
-];
+export function BriefDemo({
+  symbol,
+  loading,
+  anyAgent,
+  projectName,
+  onOpenNode,
+}: {
+  symbol: NodeRef | null;
+  loading: boolean;
+  anyAgent: boolean;
+  projectName: string;
+  onOpenNode: (id: string) => void;
+}) {
+  const { t, lang } = useI18n();
+  const [record, setRecord] = useState<AnnotationRecord | null>(null);
+  const [recordLoading, setRecordLoading] = useState(false);
+  const [explaining, setExplaining] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sectionIdx, setSectionIdx] = useState(0);
+  const requestRef = useRef<string | null>(null);
+  const targetId = symbol?.id ?? null;
 
-export function BriefDemo() {
-  const { t } = useI18n();
-  const [activeIdx, setActiveIdx] = useState(0);
-  const section = BRIEF_SECTIONS[activeIdx];
+  useEffect(() => {
+    let cancelled = false;
+    setRecord(null);
+    setError(null);
+    setSectionIdx(0);
+    if (!targetId) return;
+    setRecordLoading(true);
+    getAnnotation("node", targetId, lang)
+      .then((res) => {
+        if (!cancelled) setRecord(res);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(errMsg(e));
+      })
+      .finally(() => {
+        if (!cancelled) setRecordLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetId, lang]);
+
+  useEffect(
+    () => () => {
+      if (requestRef.current) {
+        void cancelExplain(requestRef.current);
+        requestRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const sections = useMemo(() => {
+    if (!record) return [];
+    const payload = record.payload;
+    const dash = t("Not recorded");
+    const inputs = (payload.inputs ?? [])
+      .map((input) => (input.meaning ? `${input.name}: ${input.meaning}` : input.name))
+      .join(" · ");
+    const outputs = [
+      payload.outputs,
+      ...(payload.sideEffects?.length
+        ? [`${t("Side effects")}: ${payload.sideEffects.join(" · ")}`]
+        : []),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return [
+      { key: "Purpose", content: payload.purpose?.trim() || dash },
+      { key: "Inputs", content: inputs || dash },
+      { key: "Outputs", content: outputs || dash },
+      { key: "Steps", content: (payload.steps ?? []).join(" → ") || dash },
+      { key: "Risks", content: (payload.caveats ?? []).join(" · ") || dash },
+    ];
+  }, [record, t]);
+
+  if (!symbol) {
+    return loading ? (
+      <DemoEmpty title={t("Loading project data…")} loading />
+    ) : (
+      <DemoEmpty
+        title={t("No symbol to explain yet")}
+        hint={t("Index this project so Learn can pick a real symbol from it.")}
+      />
+    );
+  }
+
+  const explain = async () => {
+    if (explaining || !symbol) return;
+    setExplaining(true);
+    setError(null);
+    let requestId: string | null = null;
+    try {
+      const installed = await detectAgents();
+      const settings = getSettingsSnapshot();
+      const preferred =
+        installed.find((agent) => agent.id === settings.defaultAgent && agent.installed) ??
+        installed.find((agent) => agent.installed);
+      if (!preferred) {
+        throw new Error(t("No coding-agent CLI found — install Claude Code, Codex, or opencode."));
+      }
+      requestId = `learn-brief-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      requestRef.current = requestId;
+      const next = await explainTarget({
+        requestId,
+        targetKind: "node",
+        targetId: symbol.id,
+        agent: preferred.id,
+        model: getModelForAgent(preferred.id),
+        language: lang,
+      });
+      if (requestRef.current !== requestId) return;
+      requestRef.current = null;
+      setExplaining(false);
+      setRecord(next);
+      setSectionIdx(0);
+    } catch (e) {
+      if (requestId === null || requestRef.current === requestId) {
+        requestRef.current = null;
+        setExplaining(false);
+        setError(errMsg(e));
+      }
+    }
+  };
+
+  const cancel = () => {
+    if (!requestRef.current) return;
+    void cancelExplain(requestRef.current);
+    requestRef.current = null;
+    setExplaining(false);
+    setError(t("Explanation cancelled."));
+  };
+
+  const activeSection = sections[Math.min(sectionIdx, sections.length - 1)] ?? sections[0];
 
   return (
     <div className="learn-demo learn-demo--brief">
       <div className="learn-demo-bar">
         <span className="learn-demo-legend">
-          <code className="learn-demo-code">loadSettings()</code> · {t("sample brief")}
+          <code className="learn-demo-code">{symbol.name}</code> · {t("live brief")}
         </span>
-        <span className="learn-demo-hint">{t("Click a section")}</span>
+        <span className="learn-demo-hint">
+          {record ? t("Click a section") : projectName}
+        </span>
       </div>
-      <div className="learn-brief-tabs" role="tablist" aria-label={t("Brief sections")}>
-        {BRIEF_SECTIONS.map((item, index) => (
-          <button
-            key={item.key}
-            type="button"
-            role="tab"
-            aria-selected={index === activeIdx}
-            className={`learn-brief-tab${index === activeIdx ? " is-active" : ""}`}
-            onClick={() => setActiveIdx(index)}
+
+      {record && activeSection ? (
+        <>
+          <div className="learn-brief-tabs" role="tablist" aria-label={t("Brief sections")}>
+            {sections.map((item, index) => (
+              <button
+                key={item.key}
+                type="button"
+                role="tab"
+                aria-selected={index === sectionIdx}
+                className={`learn-brief-tab${index === sectionIdx ? " is-active" : ""}`}
+                onClick={() => setSectionIdx(index)}
+              >
+                {t(item.key)}
+              </button>
+            ))}
+          </div>
+          <div
+            className="learn-brief-panel"
+            key={`${symbol.id}-${sectionIdx}-${record.id}`}
+            role="tabpanel"
           >
-            {t(item.key)}
-          </button>
-        ))}
-      </div>
-      <div className="learn-brief-panel" key={activeIdx} role="tabpanel">
-        <span className="learn-brief-panel-label">{t(section.key)}</span>
-        <p className="learn-brief-panel-text">
-          <InlineText text={t(section.content)} />
-        </p>
-      </div>
-      <div className="learn-brief-track" aria-hidden="true">
-        {BRIEF_SECTIONS.map((item, index) => (
-          <span
-            key={item.key}
-            className={`learn-brief-seg${index === activeIdx ? " is-active" : ""}`}
-          />
-        ))}
-      </div>
+            <span className="learn-brief-panel-label">{t(activeSection.key)}</span>
+            <p className="learn-brief-panel-text">
+              <InlineText text={activeSection.content} />
+            </p>
+          </div>
+          <div className="learn-brief-track" aria-hidden="true">
+            {sections.map((item, index) => (
+              <span
+                key={item.key}
+                className={`learn-brief-seg${index === sectionIdx ? " is-active" : ""}`}
+              />
+            ))}
+          </div>
+          <div className="learn-demo-caption">
+            <span>
+              {record.fresh
+                ? t("Generated by {agent}", { agent: record.agent || t("local agent") })
+                : t("Stale — the code changed since this brief was generated.")}
+            </span>
+            <button
+              type="button"
+              className="learn-demo-link"
+              onClick={() => onOpenNode(symbol.id)}
+            >
+              {t("Open {name}", { name: truncate(symbol.name, 22) })} →
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="learn-brief-empty">
+          <div className="learn-brief-symbol">
+            <span className="learn-demo-tag">{kindLabel(symbol.kind)}</span>
+            <code className="learn-brief-symbol-loc">
+              {shortenPath(symbol.filePath, 38)}:{symbol.startLine}
+            </code>
+          </div>
+          {symbol.signature ? (
+            <code className="learn-brief-signature">{symbol.signature}</code>
+          ) : null}
+          {recordLoading ? (
+            <span className="learn-brief-status">
+              <LoaderCircle size={13} className="spin" aria-hidden="true" />{" "}
+              {t("Loading saved brief…")}
+            </span>
+          ) : explaining ? (
+            <span className="learn-brief-status">
+              <LoaderCircle size={13} className="spin" aria-hidden="true" />{" "}
+              {t("Asking your local agent…")}{" "}
+              <button type="button" className="learn-demo-link" onClick={cancel}>
+                {t("Cancel")}
+              </button>
+            </span>
+          ) : (
+            <>
+              <p className="learn-brief-empty-text">
+                {t(
+                  "No brief yet for {name} — generate one with your local agent to see purpose, inputs, outputs, steps and risks.",
+                  { name: symbol.name },
+                )}
+              </p>
+              {error ? (
+                <span className="learn-brief-error" role="alert">
+                  {error}{" "}
+                  {anyAgent ? (
+                    <button
+                      type="button"
+                      className="learn-demo-link"
+                      onClick={() => void explain()}
+                    >
+                      {t("Retry")}
+                    </button>
+                  ) : null}
+                </span>
+              ) : null}
+              <div className="learn-brief-actions">
+                {anyAgent ? (
+                  <button
+                    type="button"
+                    className="learn-chip-btn is-primary"
+                    onClick={() => void explain()}
+                  >
+                    <Sparkles size={11} aria-hidden="true" />{" "}
+                    {t("Explain {name}", { name: symbol.name })}
+                  </button>
+                ) : (
+                  <span className="learn-demo-hint">
+                    {t("Explanations need an agent CLI — exploring works without one.")}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="learn-demo-link"
+                  onClick={() => onOpenNode(symbol.id)}
+                >
+                  {t("Open {name}", { name: truncate(symbol.name, 22) })} →
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
 // ===========================================================================
-// Step 5 — Review demo: Before | After diff + modified-node mini graph
+// Step 5 — Review demo: a real worktree's branch, changed symbols and diffs
 // ===========================================================================
 
-export function ReviewDemo() {
-  const { t } = useI18n();
-  const [mode, setMode] = useState<"before" | "after">("after");
-  const after = mode === "after";
+export interface LiveReview {
+  base: string;
+  branch: string;
+  worktreePath: string;
+  overview: ReviewOverviewPayload;
+}
 
-  const leftA = hubNode("suggest", 44, 38, 68, 26, "suggest");
-  const leftB = hubNode("search", 44, 112, 68, 26, "search");
-  const center = hubNode("rankHubs", 166, 75, 92, 32, "rankHubs");
+export interface ReviewDemoState {
+  loading: boolean;
+  error: string | null;
+  live: LiveReview | null;
+}
+
+function changeKindKey(change: string): string {
+  if (change === "added") return "Added";
+  if (change === "deleted") return "Deleted";
+  return "Modified";
+}
+
+export function ReviewDemo({
+  state,
+  projectName,
+}: {
+  state: ReviewDemoState;
+  projectName: string;
+}) {
+  const { t } = useI18n();
+  const live = state.live;
+  const symbols = live?.overview.symbols ?? [];
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!live) {
+      setSelectedId(null);
+      return;
+    }
+    const list = live.overview.symbols;
+    setSelectedId((prev) =>
+      prev && list.some((symbol) => symbol.node.id === prev) ? prev : list[0]?.node.id ?? null,
+    );
+  }, [live]);
+
+  if (state.loading) {
+    return <DemoEmpty title={t("Loading project data…")} loading />;
+  }
+  if (state.error) {
+    return (
+      <DemoEmpty
+        title={t("Could not load branch changes")}
+        hint={errMsg(state.error)}
+      />
+    );
+  }
+  if (!live) {
+    return (
+      <DemoEmpty
+        title={t("No active branch changes")}
+        hint={t(
+          "Open Review to pick or create a worktree — its real branch and diffs will appear here.",
+        )}
+      />
+    );
+  }
+
+  const selected = symbols.find((symbol) => symbol.node.id === selectedId) ?? symbols[0] ?? null;
+  const diffLines = (selected?.diff ?? []).slice(0, 9);
 
   return (
     <div className="learn-demo learn-demo--review">
       <div className="learn-demo-bar">
-        <div className="learn-mini-seg" role="group" aria-label={t("Diff view")}>
-          <button
-            type="button"
-            className={!after ? "is-active" : ""}
-            aria-pressed={!after}
-            onClick={() => setMode("before")}
-          >
-            {t("Before")}
-          </button>
-          <button
-            type="button"
-            className={after ? "is-active" : ""}
-            aria-pressed={after}
-            onClick={() => setMode("after")}
-          >
-            {t("After")}
-          </button>
-        </div>
-        <span className="learn-demo-legend">{t("One symbol changed.")}</span>
-      </div>
-      <div className="learn-review-body">
-        <div className={`learn-diff${after ? " is-after" : ""}`} key={mode} aria-live="polite">
-          {!after ? (
-            <div className="learn-diff-line is-ctx">
-              <span className="learn-diff-gutter" aria-hidden="true">
-                {" "}
-              </span>
-              <code>return edges.length;</code>
-            </div>
-          ) : (
-            <>
-              <div className="learn-diff-line is-del">
-                <span className="learn-diff-gutter" aria-hidden="true">
-                  −
-                </span>
-                <code>return edges.length;</code>
-              </div>
-              <div className="learn-diff-line is-add" style={{ "--i": 0 } as CSSProperties}>
-                <span className="learn-diff-gutter" aria-hidden="true">
-                  +
-                </span>
-                <code>if (limit &lt;= 0) return [];</code>
-              </div>
-              <div className="learn-diff-line is-add" style={{ "--i": 1 } as CSSProperties}>
-                <span className="learn-diff-gutter" aria-hidden="true">
-                  +
-                </span>
-                <code>return edges.slice(0, limit);</code>
-              </div>
-            </>
-          )}
-        </div>
-        <svg viewBox="0 0 250 150" className="learn-review-graph" aria-hidden="true">
-          <DemoMarkers prefix="review" />
-          <DemoEdge
-            key={`a-${mode}`}
-            d={edgePath(leftA, center, 0)}
-            prefix="review"
-            tone={after ? "active" : "idle"}
-            flow={after}
-            draw={after}
-            index={0}
-          />
-          <DemoEdge
-            key={`b-${mode}`}
-            d={edgePath(leftB, center, 0)}
-            prefix="review"
-            tone={after ? "active" : "idle"}
-            flow={after}
-            draw={after}
-            index={1}
-          />
-          <DemoNodeBox node={leftA} index={0} ariaLabel="suggest" />
-          <DemoNodeBox node={leftB} index={1} ariaLabel="search" />
-          <DemoNodeBox
-            node={center}
-            index={2}
-            state={after ? "is-modified" : ""}
-            ariaLabel="rankHubs"
-          />
-        </svg>
-      </div>
-      <div className="learn-demo-caption" aria-live="polite">
-        <span>
-          {after ? t("rankHubs updated · callers stay connected.") : t("Before the change.")}
+        <span className="learn-review-branch" title={t("Branch comparison")}>
+          <code>{live.base}</code>
+          <span aria-hidden="true">←</span>
+          <code>{live.branch}</code>
         </span>
-        <span className="learn-demo-tag learn-demo-tag--warn">~ {t("Modified")}</span>
+        <span className="learn-demo-hint">
+          {t("{files} files · {symbols} changed symbols", {
+            files: live.overview.files.length,
+            symbols: symbols.length,
+          })}
+        </span>
       </div>
+
+      {selected ? (
+        <>
+          <div className="learn-review-body">
+            <div className={`learn-diff${selected.change === "deleted" ? "" : " is-after"}`}>
+              {diffLines.length > 0 ? (
+                diffLines.map((line, index) => (
+                  <div
+                    key={`${selected.node.id}-${index}`}
+                    className={`learn-diff-line is-${line.kind === "add" ? "add" : line.kind === "del" ? "del" : "ctx"}`}
+                    style={{ "--i": index } as CSSProperties}
+                  >
+                    <span className="learn-diff-gutter" aria-hidden="true">
+                      {line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}
+                    </span>
+                    <code>{line.text}</code>
+                  </div>
+                ))
+              ) : (
+                <div className="learn-review-nodiff">
+                  {t("No textual diff for this symbol.")}
+                </div>
+              )}
+            </div>
+            <div className="learn-review-symbols" role="listbox" aria-label={t("Changed symbols")}>
+              {symbols.slice(0, 5).map((symbol) => {
+                const active = symbol.node.id === selected.node.id;
+                return (
+                  <button
+                    key={symbol.node.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    className={`learn-review-symbol${active ? " is-active" : ""}`}
+                    onClick={() => setSelectedId(symbol.node.id)}
+                    title={`${symbol.node.name} · ${symbol.node.filePath}`}
+                  >
+                    <span className="learn-review-symbol-name">{symbol.node.name}</span>
+                    <span className="learn-review-symbol-meta">
+                      <span className={`learn-review-change is-${symbol.change}`}>
+                        {t(changeKindKey(symbol.change))}
+                      </span>
+                      <span className="learn-review-delta">
+                        +{symbol.additions} −{symbol.deletions}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="learn-demo-caption" aria-live="polite">
+            <span>
+              <strong>{selected.node.name}</strong> ·{" "}
+              {shortenPath(selected.node.filePath, 34)}:{selected.node.startLine}
+            </span>
+            <span className="learn-demo-tag learn-demo-tag--warn">
+              {t(changeKindKey(selected.change))}
+            </span>
+          </div>
+        </>
+      ) : (
+        <div className="learn-review-empty">
+          <span className="learn-demo-hint">
+            {t("This branch changes files but no symbols were matched in the graph.")}
+          </span>
+          <ul className="learn-review-files">
+            {live.overview.files.slice(0, 5).map((file) => (
+              <li key={file.path}>
+                <code>{shortenPath(file.path, 42)}</code>
+                <span className="learn-review-delta">
+                  +{file.additions} −{file.deletions}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <span className="learn-demo-hint">{projectName}</span>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { getCallFlow, getEntryPoints, getStats } from "../../lib/ipc";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getCallFlow, getEntryPoints, getLearnGraph, getReviewOverview, getStats, listWorktrees } from "../../lib/ipc";
 import { errMsg } from "../../lib/format";
-import { LEARN_LABS, getLabById } from "../../lib/learnLabs";
+import { LEARN_LABS, buildLearnLabs } from "../../lib/learnLabs";
+import { buildLiveLabGraph } from "../../lib/learnDemos";
 import {
   ROADMAP_STEP_IDS,
   getLearnItem,
@@ -31,6 +32,7 @@ import type {
   CallFlowPayload,
   EntryPointsPayload,
   GraphStats,
+  LearnGraphPayload,
 } from "../../types/wire";
 import type { ViewId } from "../../types/ui";
 import { CustomModuleDetail } from "../learn/CustomModuleDetail";
@@ -39,6 +41,7 @@ import { LabDetail } from "../learn/LabDetail";
 import { LearnHome } from "../learn/LearnHome";
 import { LevelPage } from "../learn/LevelPage";
 import { StepDetail } from "../learn/StepDetail";
+import type { ReviewDemoState } from "../learn/RoadmapDemos";
 
 export interface LearnViewProps {
   projectName: string;
@@ -158,11 +161,21 @@ export function LearnView({
   const [stats, setStats] = useState<GraphStats | null>(null);
   const [entries, setEntries] = useState<EntryPointsPayload | null>(null);
   const [flow, setFlow] = useState<CallFlowPayload | null>(null);
+  const [learnPayload, setLearnPayload] = useState<LearnGraphPayload | null>(null);
+  const [reviewDemo, setReviewDemo] = useState<ReviewDemoState>({
+    loading: true,
+    error: null,
+    live: null,
+  });
   const [dataLoading, setDataLoading] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const seqRef = useRef(0);
+  const reviewSeqRef = useRef(0);
   const rootRef = useRef(projectRoot);
+
+  const liveGraph = useMemo(() => buildLiveLabGraph(learnPayload), [learnPayload]);
+  const liveLabs = useMemo(() => buildLearnLabs(liveGraph), [liveGraph]);
 
   useEffect(() => {
     const seq = ++seqRef.current;
@@ -172,10 +185,12 @@ export function LearnView({
       setStats(null);
       setEntries(null);
       setFlow(null);
+      setLearnPayload(null);
     }
     setDataLoading(true);
     setDataError(null);
-    Promise.allSettled([getStats(), getEntryPoints(5)]).then(async ([statsRes, entriesRes]) => {
+    Promise.allSettled([getStats(), getEntryPoints(5), getLearnGraph(6)]).then(
+      async ([statsRes, entriesRes, learnRes]) => {
       if (cancelled || seqRef.current !== seq) return;
       if (statsRes.status === "fulfilled") setStats(statsRes.value ?? null);
       let nextEntries: EntryPointsPayload | null = null;
@@ -183,12 +198,19 @@ export function LearnView({
         nextEntries = entriesRes.value ?? { topLevel: [], tests: [], hubs: [] };
         setEntries(nextEntries);
       }
+      if (learnRes.status === "fulfilled") {
+        setLearnPayload(learnRes.value ?? null);
+      } else {
+        setLearnPayload(null);
+      }
       const failure =
         entriesRes.status === "rejected"
           ? entriesRes.reason
           : statsRes.status === "rejected"
             ? statsRes.reason
-            : null;
+            : learnRes.status === "rejected"
+              ? learnRes.reason
+              : null;
       if (failure !== null) setDataError(errMsg(failure));
       const entry = nextEntries
         ? (nextEntries.topLevel[0] ?? nextEntries.tests[0] ?? null)
@@ -204,11 +226,49 @@ export function LearnView({
         setFlow(null);
       }
       if (!cancelled && seqRef.current === seq) setDataLoading(false);
-    });
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, [projectRoot, refreshTick, nonce]);
+
+  // Real worktree changes for the Review step (first linked worktree with changes).
+  useEffect(() => {
+    const seq = ++reviewSeqRef.current;
+    let cancelled = false;
+    setReviewDemo({ loading: true, error: null, live: null });
+    listWorktrees()
+      .then(async (worktrees) => {
+        if (cancelled || seq !== reviewSeqRef.current) return;
+        const linked = (worktrees ?? []).filter((worktree) => !worktree.isMain);
+        const candidate =
+          linked.find((worktree) => worktree.dirtyFiles > 0) ?? linked[0] ?? null;
+        if (!candidate) {
+          setReviewDemo({ loading: false, error: null, live: null });
+          return;
+        }
+        const overview = await getReviewOverview(candidate.path);
+        if (cancelled || seq !== reviewSeqRef.current) return;
+        setReviewDemo({
+          loading: false,
+          error: null,
+          live: {
+            base: overview.base,
+            branch: candidate.branch,
+            worktreePath: candidate.path,
+            overview,
+          },
+        });
+      })
+      .catch((e) => {
+        if (cancelled || seq !== reviewSeqRef.current) return;
+        setReviewDemo({ loading: false, error: errMsg(e), live: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectRoot, refreshTick]);
 
   // ----- Navigation -----
   const openHome = () => setRoute({ view: "home" });
@@ -300,6 +360,8 @@ export function LearnView({
             stats={stats}
             entries={entries}
             flow={flow}
+            liveGraph={learnPayload}
+            reviewDemo={reviewDemo}
             loading={dataLoading}
             error={dataError}
             onRetry={() => setNonce((n) => n + 1)}
@@ -321,7 +383,7 @@ export function LearnView({
           />
         );
       } else {
-        const lab = getLabById(item.labId ?? item.id);
+        const lab = liveLabs.find((entry) => entry.id === (item.labId ?? item.id));
         if (lab) {
           content = (
             <LabDetail
@@ -341,6 +403,8 @@ export function LearnView({
               onOpenLevel={() => openLevel(levelId)}
               onEdit={markLabInProgress}
               onPassed={markLabPassed}
+              liveGraph={liveGraph}
+              projectName={projectName}
             />
           );
         }

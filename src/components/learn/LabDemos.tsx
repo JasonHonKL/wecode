@@ -1,35 +1,26 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Play, RotateCcw } from "lucide-react";
 import {
-  LAB_DEMO_CALLS,
-  LAB_DEMO_EDGES,
-  LAB_DEMO_NODES,
   demoCallers,
-  demoEdgeD,
   demoHubRanking,
   demoReachableLayers,
   demoShortestPathInfo,
+  edgePath,
+  type DemoEdge as GraphEdge,
+  type LiveLabGraph,
 } from "../../lib/learnDemos";
 import { useI18n } from "../../i18n";
 import { DemoEdge, DemoMarkers, DemoNodeBox } from "./demoKit";
 import { useReducedMotion } from "./useReducedMotion";
 
-function LabGraphFrame({
-  prefix,
-  children,
-  viewBox = "0 0 560 236",
-}: {
-  prefix: string;
-  children: ReactNode;
-  viewBox?: string;
-}) {
+function LabGraphFrame({ prefix, children }: { prefix: string; children: ReactNode }) {
   const { t } = useI18n();
   return (
     <svg
-      viewBox={viewBox}
+      viewBox="0 0 620 190"
       className="learn-demo-svg learn-demo-svg--lab"
       role="group"
-      aria-label={t("Sample call graph")}
+      aria-label={t("Project call graph")}
     >
       <DemoMarkers prefix={prefix} />
       {children}
@@ -37,15 +28,95 @@ function LabGraphFrame({
   );
 }
 
+interface PositionedEdge {
+  edge: GraphEdge;
+  d: string;
+  index: number;
+}
+
+function useEdgeGeometry(graph: LiveLabGraph): PositionedEdge[] {
+  return useMemo(() => {
+    const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+    const list: PositionedEdge[] = [];
+    graph.edges.forEach((edge, index) => {
+      const a = byId.get(edge.source);
+      const b = byId.get(edge.target);
+      if (!a || !b) return;
+      list.push({ edge, d: edgePath(a, b, edge.bend ?? 0), index });
+    });
+    return list;
+  }, [graph]);
+}
+
+function targetWithMostCallers(graph: LiveLabGraph): string {
+  const counts = new Map<string, number>();
+  for (const edge of graph.calls) {
+    if (edge.source === edge.target) continue;
+    counts.set(edge.target, (counts.get(edge.target) ?? 0) + 1);
+  }
+  const ranked = Array.from(counts.entries()).sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+  );
+  return ranked[0]?.[0] ?? graph.nodes[0]?.id ?? "";
+}
+
+function startWithMostReach(graph: LiveLabGraph): string {
+  let best = graph.calls[0]?.source ?? graph.nodes[0]?.id ?? "";
+  let bestCount = -1;
+  for (const node of graph.nodes) {
+    const count = Object.keys(demoReachableLayers(graph.calls, node.id, 2)).length;
+    if (count > bestCount) {
+      bestCount = count;
+      best = node.id;
+    }
+  }
+  return best;
+}
+
+function longestShortestPair(graph: LiveLabGraph): { from: string | null; to: string | null } {
+  let best: { from: string; to: string; hops: number } | null = null;
+  for (const from of graph.nodes) {
+    for (const to of graph.nodes) {
+      if (from.id === to.id) continue;
+      const info = demoShortestPathInfo(graph.calls, from.id, to.id);
+      if (info.path && (!best || info.path.length > best.hops)) {
+        best = { from: from.id, to: to.id, hops: info.path.length };
+      }
+    }
+  }
+  return best ? { from: best.from, to: best.to } : { from: null, to: null };
+}
+
+function LabDemoEmpty() {
+  const { t } = useI18n();
+  return (
+    <div className="learn-demo learn-demo--lab learn-demo--empty">
+      <div className="learn-demo-empty-copy">
+        <strong>{t("No call graph slice yet")}</strong>
+        <span>
+          {t(
+            "Index a project with functions and calls to see live symbols here — the editor and tests below still work.",
+          )}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 // ===========================================================================
-// Lab 1 — direct-callers: click a node → its callers light up
+// Lab 1 — direct-callers: click a real symbol → its callers light up
 // ===========================================================================
 
-function DirectCallersDemo() {
+function DirectCallersDemo({ graph }: { graph: LiveLabGraph }) {
   const { t } = useI18n();
-  const [selected, setSelected] = useState("save");
-  const callers = useMemo(() => demoCallers(LAB_DEMO_CALLS, selected), [selected]);
+  const initial = useMemo(() => targetWithMostCallers(graph), [graph]);
+  const [selected, setSelected] = useState(initial);
+  useEffect(() => {
+    setSelected(initial);
+  }, [initial]);
+  const callers = useMemo(() => demoCallers(graph.calls, selected), [graph, selected]);
   const callerSet = useMemo(() => new Set(callers), [callers]);
+  const geometry = useEdgeGeometry(graph);
 
   return (
     <div className="learn-demo learn-demo--lab">
@@ -54,40 +125,36 @@ function DirectCallersDemo() {
           <span className="learn-leg">
             <i className="learn-leg-line is-calls" aria-hidden="true" /> {t("calls")}
           </span>
-          <span className="learn-leg">
-            <i className="learn-leg-line is-other" aria-hidden="true" /> {t("ignored")}
-          </span>
+          {graph.hasNonCalls ? (
+            <span className="learn-leg">
+              <i className="learn-leg-line is-other" aria-hidden="true" /> {t("ignored")}
+            </span>
+          ) : null}
         </span>
         <span className="learn-demo-hint">{t("Only calls edges count")}</span>
       </div>
       <LabGraphFrame prefix="lab-dc">
-        {LAB_DEMO_EDGES.map((edge, index) => {
-          const d = demoEdgeD(edge);
+        {geometry.map(({ edge, d, index }) => {
           if (edge.kind !== "calls") {
             return <DemoEdge key={edge.id} d={d} prefix="lab-dc" tone="other" />;
           }
           const active = edge.target === selected && callerSet.has(edge.source);
-          const dim = !active;
           return (
             <DemoEdge
               key={edge.id}
               d={d}
               prefix="lab-dc"
-              tone={active ? "active" : dim ? "dim" : "idle"}
+              tone={active ? "active" : "dim"}
               flow={active}
               draw
               index={index}
             />
           );
         })}
-        {LAB_DEMO_NODES.map((node, index) => {
+        {graph.nodes.map((node, index) => {
           const isSelected = node.id === selected;
           const isCaller = callerSet.has(node.id);
-          const state = isSelected
-            ? "is-selected"
-            : isCaller
-              ? "is-caller"
-              : "is-dim";
+          const state = isSelected ? "is-selected" : isCaller ? "is-caller" : "is-dim";
           return (
             <DemoNodeBox
               key={node.id}
@@ -119,15 +186,20 @@ function DirectCallersDemo() {
 // Lab 2 — reachable-within: pick a start node, step depth 0 / 1 / 2 / 3
 // ===========================================================================
 
-function ReachableDemo() {
+function ReachableDemo({ graph }: { graph: LiveLabGraph }) {
   const { t } = useI18n();
-  const [start, setStart] = useState("ui");
+  const initial = useMemo(() => startWithMostReach(graph), [graph]);
+  const [start, setStart] = useState(initial);
   const [depth, setDepth] = useState(1);
+  useEffect(() => {
+    setStart(initial);
+  }, [initial]);
   const layers = useMemo(
-    () => demoReachableLayers(LAB_DEMO_CALLS, start, depth),
-    [start, depth],
+    () => demoReachableLayers(graph.calls, start, depth),
+    [graph, start, depth],
   );
   const reached = useMemo(() => Object.keys(layers).sort(), [layers]);
+  const geometry = useEdgeGeometry(graph);
 
   const distOf = (id: string): number | undefined => (id === start ? 0 : layers[id]);
 
@@ -153,15 +225,13 @@ function ReachableDemo() {
         </span>
       </div>
       <LabGraphFrame prefix="lab-rw">
-        {LAB_DEMO_EDGES.map((edge, index) => {
-          const d = demoEdgeD(edge);
+        {geometry.map(({ edge, d, index }) => {
           if (edge.kind !== "calls") {
             return <DemoEdge key={edge.id} d={d} prefix="lab-rw" tone="other" />;
           }
           const ds = distOf(edge.source);
           const dt = distOf(edge.target);
-          const active =
-            ds !== undefined && dt !== undefined && dt <= depth && dt === ds + 1;
+          const active = ds !== undefined && dt !== undefined && dt <= depth && dt === ds + 1;
           return (
             <DemoEdge
               key={edge.id}
@@ -174,14 +244,10 @@ function ReachableDemo() {
             />
           );
         })}
-        {LAB_DEMO_NODES.map((node, index) => {
+        {graph.nodes.map((node, index) => {
           const layer = layers[node.id];
           const isStart = node.id === start;
-          const state = isStart
-            ? "is-start"
-            : layer !== undefined
-              ? "is-layer"
-              : "is-dim";
+          const state = isStart ? "is-start" : layer !== undefined ? "is-layer" : "is-dim";
           return (
             <DemoNodeBox
               key={node.id}
@@ -214,25 +280,33 @@ function ReachableDemo() {
 // Lab 3 — shortest-path: click From → To, or Play to watch BFS + reveal path
 // ===========================================================================
 
-function ShortestPathDemo() {
+function ShortestPathDemo({ graph }: { graph: LiveLabGraph }) {
   const { t } = useI18n();
   const reduced = useReducedMotion();
-  const [fromId, setFromId] = useState<string | null>("ui");
-  const [toId, setToId] = useState<string | null>("save");
+  const initialPair = useMemo(() => longestShortestPair(graph), [graph]);
+  const [fromId, setFromId] = useState<string | null>(initialPair.from);
+  const [toId, setToId] = useState<string | null>(initialPair.to);
   const [playing, setPlaying] = useState(false);
   const [explored, setExplored] = useState<string[]>([]);
   const timersRef = useRef<number[]>([]);
+  const geometry = useEdgeGeometry(graph);
 
   const clearTimers = () => {
     for (const id of timersRef.current) window.clearTimeout(id);
     timersRef.current = [];
   };
 
-  useEffect(() => () => clearTimers(), []);
+  useEffect(
+    () => () => {
+      for (const id of timersRef.current) window.clearTimeout(id);
+      timersRef.current = [];
+    },
+    [],
+  );
 
   const info = useMemo(
-    () => (fromId && toId ? demoShortestPathInfo(LAB_DEMO_CALLS, fromId, toId) : null),
-    [fromId, toId],
+    () => (fromId && toId ? demoShortestPathInfo(graph.calls, fromId, toId) : null),
+    [graph, fromId, toId],
   );
 
   const path = !playing && info?.path ? info.path : null;
@@ -247,16 +321,18 @@ function ShortestPathDemo() {
 
   const play = () => {
     clearTimers();
-    let f = fromId;
+    let from = fromId;
     let to = toId;
-    if (!f || !to) {
-      f = f ?? "ui";
-      to = f === "save" ? "validate" : "save";
-      setFromId(f);
+    if (!from || !to) {
+      const pair = longestShortestPair(graph);
+      from = pair.from;
+      to = pair.to;
+      setFromId(from);
       setToId(to);
     }
-    const data = demoShortestPathInfo(LAB_DEMO_CALLS, f, to);
-    if (reduced) {
+    if (!from || !to) return;
+    const data = demoShortestPathInfo(graph.calls, from, to);
+    if (reduced || !data.path) {
       setExplored([]);
       setPlaying(false);
       return;
@@ -336,8 +412,7 @@ function ShortestPathDemo() {
         </span>
       </div>
       <LabGraphFrame prefix="lab-sp">
-        {LAB_DEMO_EDGES.map((edge, index) => {
-          const d = demoEdgeD(edge);
+        {geometry.map(({ edge, d, index }) => {
           if (edge.kind !== "calls") {
             return <DemoEdge key={edge.id} d={d} prefix="lab-sp" tone="other" />;
           }
@@ -362,7 +437,7 @@ function ShortestPathDemo() {
             />
           );
         })}
-        {LAB_DEMO_NODES.map((node, index) => {
+        {graph.nodes.map((node, index) => {
           const isFrom = node.id === fromId;
           const isTo = node.id === toId;
           let state = "is-dim";
@@ -408,9 +483,9 @@ function ShortestPathDemo() {
 // Lab 4 — top-hubs: Play replays the ranking; click a symbol for its callers
 // ===========================================================================
 
-function TopHubsDemo() {
+function TopHubsDemo({ graph }: { graph: LiveLabGraph }) {
   const { t } = useI18n();
-  const ranking = useMemo(() => demoHubRanking(LAB_DEMO_CALLS, 6), []);
+  const ranking = useMemo(() => demoHubRanking(graph.calls, 6), [graph]);
   const [selected, setSelected] = useState<string | null>(null);
   const [playKey, setPlayKey] = useState(0);
   const maxCount = Math.max(1, ...ranking.map((row) => row.count));
@@ -479,16 +554,17 @@ function TopHubsDemo() {
   );
 }
 
-export function LabDemo({ labId }: { labId: string }) {
+export function LabDemo({ labId, graph }: { labId: string; graph: LiveLabGraph | null }) {
+  if (!graph) return <LabDemoEmpty />;
   switch (labId) {
     case "direct-callers":
-      return <DirectCallersDemo />;
+      return <DirectCallersDemo graph={graph} />;
     case "reachable-within":
-      return <ReachableDemo />;
+      return <ReachableDemo graph={graph} />;
     case "shortest-path":
-      return <ShortestPathDemo />;
+      return <ShortestPathDemo graph={graph} />;
     case "top-hubs":
-      return <TopHubsDemo />;
+      return <TopHubsDemo graph={graph} />;
     default:
       return null;
   }

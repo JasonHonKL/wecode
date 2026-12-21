@@ -3271,3 +3271,55 @@ fn cpp_indexing_symbols_docs_and_resolution() {
     assert!(box_members.contains(&"Box.value".to_string()), "{box_members:?}");
     assert!(node_id_in_file(db, "identity", "function", "include/widget.h").len() > 0);
 }
+
+#[test]
+fn learn_graph_is_compact_live_and_connected() {
+    use std::collections::HashSet;
+
+    let idx = index_fixture();
+    let db = idx.db.as_path();
+    let graph = get_learn_graph(db, 6).unwrap();
+    assert!(graph.nodes.len() >= 2, "nodes = {}", graph.nodes.len());
+    assert!(graph.nodes.len() <= 6, "nodes = {}", graph.nodes.len());
+    assert!(!graph.edges.is_empty());
+    assert!(graph.edges.iter().any(|e| e.kind == "calls"));
+    assert!(graph.edges.len() <= 19);
+
+    // Every edge connects selected nodes and all node names are unique + readable.
+    let ids: HashSet<&str> = graph.nodes.iter().map(|n| n.id.as_str()).collect();
+    let names: HashSet<&str> = graph.nodes.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(ids.len(), graph.nodes.len());
+    assert_eq!(names.len(), graph.nodes.len());
+    for edge in &graph.edges {
+        assert!(ids.contains(edge.source.as_str()), "missing source {}", edge.source);
+        assert!(ids.contains(edge.target.as_str()), "missing target {}", edge.target);
+        assert_ne!(edge.source, edge.target);
+        assert!(matches!(
+            edge.kind.as_str(),
+            "calls" | "instantiates" | "imports" | "references" | "exports"
+        ));
+    }
+
+    // Deterministic and clamped.
+    assert_eq!(graph, get_learn_graph(db, 6).unwrap());
+    let small = get_learn_graph(db, 2).unwrap();
+    assert!(small.nodes.len() <= 2);
+    assert!(get_learn_graph(db, 0).unwrap().nodes.len() <= 2);
+
+    // camelCase wire shape.
+    let value = serde_json::to_value(&graph).unwrap();
+    assert!(value["nodes"][0]["filePath"].is_string());
+    assert!(value["nodes"][0]["startLine"].is_number());
+    assert!(value["edges"][0]["source"].is_string());
+    assert!(value["edges"][0]["kind"].is_string());
+
+    // A project with no function-to-function calls yields an empty slice (no fake data).
+    let project = tempfile::tempdir().unwrap();
+    write_file(project.path(), "src/solo.ts", "export const only = 1;\n");
+    let dbdir = tempfile::tempdir().unwrap();
+    let empty_db = dbdir.path().join("graph.db");
+    index_project(project.path(), &empty_db, &|_p| {}).unwrap();
+    let empty = get_learn_graph(&empty_db, 6).unwrap();
+    assert!(empty.nodes.is_empty());
+    assert!(empty.edges.is_empty());
+}

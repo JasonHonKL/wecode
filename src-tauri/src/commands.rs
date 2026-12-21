@@ -161,6 +161,16 @@ pub fn get_call_flow(
 }
 
 #[tauri::command]
+pub fn get_learn_graph(
+    state: State<'_, AppState>,
+    limit: Option<u32>,
+) -> Result<wecode_core::LearnGraphPayload, String> {
+    let project = current_project(&state)?;
+    wecode_core::get_learn_graph(&project.db_path, limit.unwrap_or(6) as usize)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn find_path(
     state: State<'_, AppState>,
     from: String,

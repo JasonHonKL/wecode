@@ -1664,3 +1664,185 @@ pub fn get_call_flow(
         truncated,
     })
 }
+
+// ---------------------------------------------------------------------------
+// Learn view: compact live graph slice
+// ---------------------------------------------------------------------------
+
+/// Compact connected slice of the live code graph for the Learn view.
+///
+/// Picks a real symbol that both is called and calls others (or the highest-degree
+/// symbol), grows a small connected neighbourhood over `calls` edges, and returns
+/// those nodes plus the real edges between them (calls first, then up to a few
+/// non-call edges so learners can tell edge kinds apart).
+pub fn get_learn_graph(db_path: &Path, max_nodes: usize) -> Result<LearnGraphPayload> {
+    let conn = open_db(db_path)?;
+    let limit = max_nodes.clamp(2, 10);
+    let empty = || LearnGraphPayload {
+        nodes: Vec::new(),
+        edges: Vec::new(),
+    };
+
+    let mut stmt = conn.prepare(
+        "SELECT e.source, e.target FROM edges e
+         JOIN nodes s ON s.id = e.source
+         JOIN nodes t ON t.id = e.target
+         WHERE e.kind = 'calls'
+           AND s.kind IN ('function', 'method')
+           AND t.kind IN ('function', 'method')
+           AND e.source != e.target",
+    )?;
+    let pairs: Vec<(String, String)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if pairs.is_empty() {
+        return Ok(empty());
+    }
+
+    let mut outgoing: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut incoming: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for (source, target) in pairs {
+        outgoing.entry(source.clone()).or_default().insert(target.clone());
+        incoming.entry(target).or_default().insert(source);
+    }
+
+    let degree = |id: &str| -> (usize, usize) {
+        (
+            incoming.get(id).map_or(0, |set| set.len()),
+            outgoing.get(id).map_or(0, |set| set.len()),
+        )
+    };
+    let mut candidates: BTreeSet<String> = BTreeSet::new();
+    candidates.extend(outgoing.keys().cloned());
+    candidates.extend(incoming.keys().cloned());
+    let mut ranked: Vec<(String, (usize, usize))> = candidates
+        .into_iter()
+        .map(|id| {
+            let d = degree(&id);
+            (id, d)
+        })
+        .collect();
+    ranked.sort_by(|(a_id, a), (b_id, b)| {
+        let a_both = a.0 > 0 && a.1 > 0;
+        let b_both = b.0 > 0 && b.1 > 0;
+        b_both
+            .cmp(&a_both)
+            .then_with(|| b.0.min(b.1).cmp(&a.0.min(a.1)))
+            .then_with(|| (b.0 + b.1).cmp(&(a.0 + a.1)))
+            .then_with(|| a_id.cmp(b_id))
+    });
+    let Some(seed) = ranked.first().map(|(id, _)| id.clone()) else {
+        return Ok(empty());
+    };
+
+    let mut selected_ids: Vec<String> = Vec::new();
+    let mut selected_nodes: HashMap<String, NodeRef> = HashMap::new();
+    let mut used_names: HashSet<String> = HashSet::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+    let mut queued: HashSet<String> = HashSet::new();
+    queue.push_back(seed.clone());
+    queued.insert(seed);
+
+    while selected_ids.len() < limit {
+        let Some(current) = queue.pop_front() else {
+            break;
+        };
+        let Some(node) = fetch_node_ref(&conn, &current)? else {
+            continue;
+        };
+        let name = node.name.trim().to_string();
+        if name.is_empty() || used_names.contains(&name) {
+            continue;
+        }
+        used_names.insert(name);
+        selected_ids.push(current.clone());
+        selected_nodes.insert(current.clone(), node);
+
+        let mut neighbors: Vec<(String, (usize, usize))> = Vec::new();
+        for set in [outgoing.get(&current), incoming.get(&current)]
+            .into_iter()
+            .flatten()
+        {
+            for neighbor in set {
+                if !queued.contains(neighbor) {
+                    neighbors.push((neighbor.clone(), degree(neighbor)));
+                }
+            }
+        }
+        neighbors.sort_by(|(a_id, a), (b_id, b)| {
+            (b.0 + b.1)
+                .cmp(&(a.0 + a.1))
+                .then_with(|| a_id.cmp(b_id))
+        });
+        for (neighbor, _) in neighbors {
+            if queued.insert(neighbor.clone()) {
+                queue.push_back(neighbor);
+            }
+        }
+    }
+
+    if selected_ids.len() < 2 {
+        return Ok(empty());
+    }
+
+    let selected_set: HashSet<String> = selected_ids.iter().cloned().collect();
+    let mut edge_stmt = conn.prepare(
+        "SELECT source, target, kind FROM edges
+         WHERE kind IN ('calls', 'instantiates', 'imports', 'references', 'exports')
+           AND source != target",
+    )?;
+    let mut seen: HashSet<(String, String, String)> = HashSet::new();
+    let mut all_edges: Vec<LearnGraphEdge> = Vec::new();
+    let rows = edge_stmt.query_map([], |row| {
+        Ok(LearnGraphEdge {
+            source: row.get(0)?,
+            target: row.get(1)?,
+            kind: row.get(2)?,
+        })
+    })?;
+    for row in rows {
+        let edge = row?;
+        if !selected_set.contains(&edge.source) || !selected_set.contains(&edge.target) {
+            continue;
+        }
+        if seen.insert((edge.source.clone(), edge.target.clone(), edge.kind.clone())) {
+            all_edges.push(edge);
+        }
+    }
+    let kind_rank = |kind: &str| match kind {
+        "calls" => 0,
+        "instantiates" => 1,
+        "imports" => 2,
+        "references" => 3,
+        _ => 4,
+    };
+    all_edges.sort_by(|a, b| {
+        kind_rank(&a.kind)
+            .cmp(&kind_rank(&b.kind))
+            .then_with(|| a.source.cmp(&b.source))
+            .then_with(|| a.target.cmp(&b.target))
+    });
+    let mut calls = 0usize;
+    let mut others = 0usize;
+    let mut edges: Vec<LearnGraphEdge> = Vec::new();
+    for edge in all_edges {
+        if edge.kind == "calls" {
+            if calls < 16 {
+                calls += 1;
+                edges.push(edge);
+            }
+        } else if others < 3 {
+            others += 1;
+            edges.push(edge);
+        }
+    }
+    if !edges.iter().any(|edge| edge.kind == "calls") {
+        return Ok(empty());
+    }
+
+    let nodes: Vec<NodeRef> = selected_ids
+        .into_iter()
+        .filter_map(|id| selected_nodes.remove(&id))
+        .collect();
+    Ok(LearnGraphPayload { nodes, edges })
+}

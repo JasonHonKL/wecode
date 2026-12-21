@@ -148,6 +148,23 @@ pub struct NodeDetail {
     pub outgoing: Vec<RelatedEdge>,
 }
 
+/// One real call-graph edge in the compact Learn slice (`LearnGraphEdge` in wire.ts).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LearnGraphEdge {
+    pub source: String,
+    pub target: String,
+    pub kind: String,
+}
+
+/// Compact live subgraph used by the Learn view's demos and labs (`LearnGraphPayload` in wire.ts).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LearnGraphPayload {
+    pub nodes: Vec<NodeRef>,
+    pub edges: Vec<LearnGraphEdge>,
+}
+
 /// A search result (`SearchHit` in wire.ts).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

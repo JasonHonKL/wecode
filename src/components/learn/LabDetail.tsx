@@ -12,6 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { LearnLab } from "../../lib/learnLabs";
+import type { LiveLabGraph } from "../../lib/learnDemos";
 import {
   clearLabDraft,
   loadLabDraft,
@@ -44,6 +45,9 @@ export interface LabDetailProps {
   onEdit: (labId: string) => void;
   /** Called when every test passes (marks the lab as completed). */
   onPassed: (labId: string) => void;
+  /** Live project graph slice for demos and tests (null when none exists yet). */
+  liveGraph: LiveLabGraph | null;
+  projectName: string;
 }
 
 function formatValue(value: unknown): string {
@@ -114,6 +118,8 @@ export function LabDetail({
   onOpenLevel,
   onEdit,
   onPassed,
+  liveGraph,
+  projectName,
 }: LabDetailProps) {
   const { t } = useI18n();
   const [code, setCode] = useState<string>(() => loadLabDraft(lab.id) ?? lab.starter);
@@ -297,7 +303,7 @@ export function LabDetail({
                   )}
                   <div className="learn-result-body">
                     <span className="learn-result-name">
-                      {test ? t(test.name) : result.name}
+                      {test ? t(test.name, test.vars) : result.name}
                     </span>
                     {!result.pass ? (
                       <span className="learn-result-detail">
@@ -357,8 +363,24 @@ export function LabDetail({
       </details>
 
       <div className="learn-lab-demo">
-        <div className="section-label learn-lab-demo-title">{t("How it works")}</div>
-        <LabDemo labId={lab.id} />
+        <div className="learn-lab-demo-head">
+          <div className="section-label learn-lab-demo-title">{t("How it works")}</div>
+          {liveGraph ? (
+            <span className="learn-live-pill">
+              <span className="learn-live-dot" aria-hidden="true" />
+              {t("Live from {project} · {symbols} symbols · {calls} calls edges", {
+                project: projectName,
+                symbols: liveGraph.nodes.length,
+                calls: liveGraph.calls.length,
+              })}
+            </span>
+          ) : (
+            <span className="learn-live-pill is-muted">
+              {t("Basic algorithm tests — no live call graph slice yet")}
+            </span>
+          )}
+        </div>
+        <LabDemo labId={lab.id} graph={liveGraph} />
       </div>
 
       <section className="learn-editor-card" aria-label={t("Your code")}>
@@ -471,7 +493,7 @@ export function LabDetail({
         <div className="learn-tests-list">
           {lab.tests.map((test, index) => (
             <div key={index} className="learn-test-item">
-              <div className="learn-test-name">{t(test.name)}</div>
+              <div className="learn-test-name">{t(test.name, test.vars)}</div>
               <div className="learn-test-line">
                 {lab.fnName}({test.args.map(formatValue).join(", ")}) → {formatValue(test.expected)}
               </div>

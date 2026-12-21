@@ -2,6 +2,15 @@
 // starter code entirely inside the app — no project files are touched.
 // English strings are i18n keys (see src/i18n/zh.learn.ts); code stays English.
 
+import {
+  demoCallers,
+  demoHubRanking,
+  demoReachableLayers,
+  demoShortestPathInfo,
+  type DemoFlowEdge,
+  type LiveLabGraph,
+} from "./learnDemos";
+
 export interface LabEdge {
   source: string;
   target: string;
@@ -10,6 +19,8 @@ export interface LabEdge {
 
 export interface LabTest {
   name: string;
+  /** Optional interpolation vars for i18n templates in `name` (e.g. real symbol names). */
+  vars?: Record<string, string | number>;
   args: unknown[];
   expected: unknown;
 }
@@ -171,7 +182,9 @@ const TOP_HUBS_SOLUTION = `function topHubs(edges, limit) {
 }
 `;
 
-export const LEARN_LABS: LearnLab[] = [
+interface LabSeed extends Omit<LearnLab, "tests"> {}
+
+const LAB_SEEDS: LabSeed[] = [
   {
     id: "direct-callers",
     title: "Who calls this function?",
@@ -180,7 +193,7 @@ export const LEARN_LABS: LearnLab[] = [
     difficulty: "Gentle start",
     fnName: "directCallers",
     intro:
-      "Click a node to see who calls it. Then write `directCallers(edges, id)` to return those caller ids, sorted A → Z with no duplicates.",
+      "Click a real symbol from this project to see who calls it. Then write `directCallers(edges, id)` to return those caller ids, sorted A → Z with no duplicates.",
     details:
       "Only edges with kind `calls` and target `id` count — imports, references and exports are ignored. A function that calls itself counts as a caller. If nothing calls `id`, return an empty array.",
     starter: DIRECT_CALLERS_STARTER,
@@ -190,67 +203,6 @@ export const LEARN_LABS: LearnLab[] = [
       "Finish with `Array.from(callers).sort()`. The default `sort()` orders strings A → Z, and a self-call needs no special case because its `source` is simply `id`.",
     ],
     solution: DIRECT_CALLERS_SOLUTION,
-    tests: [
-      {
-        name: "collects every caller, sorted A → Z",
-        args: [
-          [
-            { source: "render", target: "formatDate", kind: "calls" },
-            { source: "exportCsv", target: "formatDate", kind: "calls" },
-            { source: "audit", target: "formatDate", kind: "imports" },
-          ],
-          "formatDate",
-        ],
-        expected: ["exportCsv", "render"],
-      },
-      {
-        name: "counts a caller once when it calls twice",
-        args: [
-          [
-            { source: "b", target: "save", kind: "calls" },
-            { source: "a", target: "save", kind: "calls" },
-            { source: "b", target: "save", kind: "calls" },
-            { source: "a", target: "other", kind: "calls" },
-          ],
-          "save",
-        ],
-        expected: ["a", "b"],
-      },
-      {
-        name: "ignores edges that are not calls",
-        args: [
-          [
-            { source: "types", target: "load", kind: "imports" },
-            { source: "schema", target: "load", kind: "references" },
-            { source: "editor", target: "load", kind: "calls" },
-          ],
-          "load",
-        ],
-        expected: ["editor"],
-      },
-      {
-        name: "counts a self-call as a caller",
-        args: [
-          [
-            { source: "walk", target: "walk", kind: "calls" },
-            { source: "main", target: "walk", kind: "calls" },
-          ],
-          "walk",
-        ],
-        expected: ["main", "walk"],
-      },
-      {
-        name: "returns an empty array when nothing calls it",
-        args: [
-          [
-            { source: "x", target: "y", kind: "calls" },
-            { source: "z", target: "q", kind: "imports" },
-          ],
-          "lonely",
-        ],
-        expected: [],
-      },
-    ],
   },
   {
     id: "reachable-within",
@@ -260,7 +212,7 @@ export const LEARN_LABS: LearnLab[] = [
     difficulty: "Steady steps",
     fnName: "reachableWithin",
     intro:
-      "Reachability is just walking `calls` edges outward. Write `reachableWithin(edges, start, maxDepth)` to return every id within `maxDepth` hops, sorted A → Z.",
+      "Reachability is just walking `calls` edges outward. Using this project's symbols, write `reachableWithin(edges, start, maxDepth)` to return every id within `maxDepth` hops, sorted A → Z.",
     details:
       "Count 1 to `maxDepth` hops and only follow edge direction (`source` → `target`). Never include `start`, even when a cycle leads back to it. Return an empty array when `maxDepth` is 0 or less, or when `start` has no outgoing `calls` edges.",
     starter: REACHABLE_WITHIN_STARTER,
@@ -270,88 +222,6 @@ export const LEARN_LABS: LearnLab[] = [
       "Run the walk `maxDepth` times, skip `start` when recording a hit, and finish with `Array.from(seen).sort()`.",
     ],
     solution: REACHABLE_WITHIN_SOLUTION,
-    tests: [
-      {
-        name: "finds everything one hop away",
-        args: [
-          [
-            { source: "ui", target: "validate", kind: "calls" },
-            { source: "validate", target: "normalize", kind: "calls" },
-            { source: "normalize", target: "store", kind: "calls" },
-            { source: "ui", target: "logger", kind: "calls" },
-          ],
-          "ui",
-          1,
-        ],
-        expected: ["logger", "validate"],
-      },
-      {
-        name: "keeps walking when given more hops",
-        args: [
-          [
-            { source: "ui", target: "validate", kind: "calls" },
-            { source: "validate", target: "normalize", kind: "calls" },
-            { source: "normalize", target: "store", kind: "calls" },
-            { source: "ui", target: "logger", kind: "calls" },
-          ],
-          "ui",
-          3,
-        ],
-        expected: ["logger", "normalize", "store", "validate"],
-      },
-      {
-        name: "handles cycles without including the start",
-        args: [
-          [
-            { source: "a", target: "b", kind: "calls" },
-            { source: "b", target: "c", kind: "calls" },
-            { source: "c", target: "a", kind: "calls" },
-            { source: "c", target: "d", kind: "calls" },
-          ],
-          "a",
-          5,
-        ],
-        expected: ["b", "c", "d"],
-      },
-      {
-        name: "returns nothing for a depth of zero",
-        args: [
-          [
-            { source: "ui", target: "validate", kind: "calls" },
-            { source: "validate", target: "normalize", kind: "calls" },
-          ],
-          "ui",
-          0,
-        ],
-        expected: [],
-      },
-      {
-        name: "returns nothing for an unknown start",
-        args: [
-          [
-            { source: "ui", target: "validate", kind: "calls" },
-            { source: "validate", target: "normalize", kind: "calls" },
-          ],
-          "ghost",
-          3,
-        ],
-        expected: [],
-      },
-      {
-        name: "ignores edges that are not calls",
-        args: [
-          [
-            { source: "a", target: "b", kind: "imports" },
-            { source: "a", target: "c", kind: "calls" },
-            { source: "c", target: "d", kind: "references" },
-            { source: "c", target: "e", kind: "calls" },
-          ],
-          "a",
-          3,
-        ],
-        expected: ["c", "e"],
-      },
-    ],
   },
   {
     id: "shortest-path",
@@ -371,85 +241,6 @@ export const LEARN_LABS: LearnLab[] = [
       "Keep a Set of visited ids so a cycle cannot loop forever. The first time you reach `to`, return that path; if the queue runs dry, return `null`.",
     ],
     solution: SHORTEST_PATH_SOLUTION,
-    tests: [
-      {
-        name: "follows a simple chain",
-        args: [
-          [
-            { source: "a", target: "b", kind: "calls" },
-            { source: "b", target: "c", kind: "calls" },
-            { source: "c", target: "d", kind: "calls" },
-          ],
-          "a",
-          "d",
-        ],
-        expected: ["a", "b", "c", "d"],
-      },
-      {
-        name: "prefers a direct call over a longer detour",
-        args: [
-          [
-            { source: "a", target: "b", kind: "calls" },
-            { source: "b", target: "c", kind: "calls" },
-            { source: "c", target: "d", kind: "calls" },
-            { source: "a", target: "d", kind: "calls" },
-          ],
-          "a",
-          "d",
-        ],
-        expected: ["a", "d"],
-      },
-      {
-        name: "breaks length ties alphabetically and ignores non-calls",
-        args: [
-          [
-            { source: "a", target: "c", kind: "calls" },
-            { source: "a", target: "b", kind: "calls" },
-            { source: "a", target: "d", kind: "imports" },
-            { source: "b", target: "m", kind: "calls" },
-            { source: "b", target: "d", kind: "references" },
-            { source: "c", target: "n", kind: "calls" },
-            { source: "m", target: "d", kind: "calls" },
-            { source: "n", target: "d", kind: "calls" },
-          ],
-          "a",
-          "d",
-        ],
-        expected: ["a", "b", "m", "d"],
-      },
-      {
-        name: "escapes cycles without looping forever",
-        args: [
-          [
-            { source: "a", target: "b", kind: "calls" },
-            { source: "b", target: "c", kind: "calls" },
-            { source: "c", target: "a", kind: "calls" },
-            { source: "c", target: "d", kind: "calls" },
-          ],
-          "b",
-          "d",
-        ],
-        expected: ["b", "c", "d"],
-      },
-      {
-        name: "returns null when direction blocks the route",
-        args: [
-          [{ source: "a", target: "b", kind: "calls" }],
-          "b",
-          "a",
-        ],
-        expected: null,
-      },
-      {
-        name: "returns the symbol itself when start equals end",
-        args: [
-          [{ source: "a", target: "b", kind: "calls" }],
-          "solo",
-          "solo",
-        ],
-        expected: ["solo"],
-      },
-    ],
   },
   {
     id: "top-hubs",
@@ -459,7 +250,7 @@ export const LEARN_LABS: LearnLab[] = [
     difficulty: "Steady steps",
     fnName: "topHubs",
     intro:
-      "Hubs are the symbols with the most callers. Write `topHubs(edges, limit)` to rank targets by distinct callers, highest first.",
+      "Hubs are the symbols with the most callers. Write `topHubs(edges, limit)` to rank this project's targets by distinct callers, highest first.",
     details:
       "Only `calls` edges count, self-calls (`source === target`) are skipped, and the same caller is counted once per target. Break ties by id A → Z, return at most `limit` ids, and return an empty array when `limit` is 0 or less or there are no edges.",
     starter: TOP_HUBS_STARTER,
@@ -469,86 +260,565 @@ export const LEARN_LABS: LearnLab[] = [
       "Sort by count from high to low, then by id A → Z. Guard `limit <= 0` early, take the first `limit` entries, and map them to ids.",
     ],
     solution: TOP_HUBS_SOLUTION,
-    tests: [
-      {
-        name: "ranks targets by distinct callers",
-        args: [
-          [
-            { source: "a", target: "format", kind: "calls" },
-            { source: "a", target: "format", kind: "calls" },
-            { source: "b", target: "format", kind: "calls" },
-            { source: "c", target: "format", kind: "calls" },
-            { source: "a", target: "parse", kind: "calls" },
-            { source: "b", target: "parse", kind: "calls" },
-            { source: "a", target: "log", kind: "calls" },
-          ],
-          3,
-        ],
-        expected: ["format", "parse", "log"],
-      },
-      {
-        name: "breaks ties by id, A → Z",
-        args: [
-          [
-            { source: "c1", target: "zeta", kind: "calls" },
-            { source: "c2", target: "alpha", kind: "calls" },
-          ],
-          5,
-        ],
-        expected: ["alpha", "zeta"],
-      },
-      {
-        name: "returns at most limit ids",
-        args: [
-          [
-            { source: "a", target: "format", kind: "calls" },
-            { source: "b", target: "format", kind: "calls" },
-            { source: "c", target: "format", kind: "calls" },
-            { source: "a", target: "parse", kind: "calls" },
-            { source: "b", target: "parse", kind: "calls" },
-            { source: "a", target: "log", kind: "calls" },
-          ],
-          2,
-        ],
-        expected: ["format", "parse"],
-      },
-      {
-        name: "ignores edges that are not calls",
-        args: [
-          [
-            { source: "x", target: "types", kind: "imports" },
-            { source: "y", target: "types", kind: "references" },
-            { source: "z", target: "types", kind: "exports" },
-            { source: "entry", target: "load", kind: "calls" },
-          ],
-          3,
-        ],
-        expected: ["load"],
-      },
-      {
-        name: "ignores self-calls",
-        args: [
-          [
-            { source: "walk", target: "walk", kind: "calls" },
-            { source: "main", target: "walk", kind: "calls" },
-            { source: "loop", target: "loop", kind: "calls" },
-          ],
-          3,
-        ],
-        expected: ["walk"],
-      },
-      {
-        name: "returns an empty array when there are no edges",
-        args: [[], 5],
-        expected: [],
-      },
-    ],
   },
 ];
 
-export function getLabById(id: string | null | undefined): LearnLab | null {
+// ---------------------------------------------------------------------------
+// Live tests from the real project graph slice
+// ---------------------------------------------------------------------------
+
+function edgesWith(base: LabEdge[], ...extra: LabEdge[]): LabEdge[] {
+  return [...base, ...extra];
+}
+
+function callsOf(edges: LabEdge[]): DemoFlowEdge[] {
+  return edges
+    .filter((edge) => edge.kind === "calls")
+    .map((edge) => ({ source: edge.source, target: edge.target, kind: edge.kind }));
+}
+
+function liveEdges(live: LiveLabGraph): LabEdge[] {
+  return live.labEdges.map((edge) => ({ source: edge.source, target: edge.target, kind: edge.kind }));
+}
+
+function directCallersLiveTests(live: LiveLabGraph): LabTest[] {
+  const edges = liveEdges(live);
+  const calls = live.calls;
+  const nodes = live.nodes.map((node) => node.id);
+  const counts = new Map<string, number>();
+  for (const edge of calls) counts.set(edge.target, (counts.get(edge.target) ?? 0) + 1);
+  const rankedTargets = Array.from(counts.keys()).sort(
+    (a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b),
+  );
+  const target = rankedTargets[0] ?? nodes[0];
+  const expected = demoCallers(calls, target);
+  const other = nodes.find((id) => id !== target) ?? target;
+  const caller = expected[0] ?? other;
+  return [
+    {
+      name: "Callers of {name} in this project",
+      vars: { name: target },
+      args: [edges, target],
+      expected,
+    },
+    {
+      name: "Counts a caller once when it calls {name} twice",
+      vars: { name: target },
+      args: [edgesWith(edges, { source: caller, target, kind: "calls" }), target],
+      expected,
+    },
+    {
+      name: "Ignores non-calls edges into {name}",
+      vars: { name: target },
+      args: [
+        edgesWith(
+          edges,
+          { source: other, target, kind: "imports" },
+          { source: caller, target, kind: "references" },
+        ),
+        target,
+      ],
+      expected,
+    },
+    {
+      name: "Counts a self-call on {name}",
+      vars: { name: target },
+      args: [edgesWith(edges, { source: target, target, kind: "calls" }), target],
+      expected: Array.from(new Set([...expected, target])).sort(),
+    },
+    {
+      name: "Returns an empty array when nothing calls {name}",
+      vars: { name: target },
+      args: [[{ source: other, target, kind: "imports" }], target],
+      expected: [],
+    },
+  ];
+}
+
+function reachableLiveTests(live: LiveLabGraph): LabTest[] {
+  const edges = liveEdges(live);
+  const calls = live.calls;
+  const nodes = live.nodes.map((node) => node.id);
+  let start = calls[0]?.source ?? nodes[0];
+  let best = -1;
+  for (const id of nodes) {
+    const count = Object.keys(demoReachableLayers(calls, id, 3)).length;
+    if (count > best) {
+      best = count;
+      start = id;
+    }
+  }
+  const oneHop = Object.keys(demoReachableLayers(calls, start, 1)).sort();
+  const depth = 2;
+  const twoHops = Object.keys(demoReachableLayers(calls, start, depth)).sort();
+  const other = nodes.find((id) => id !== start) ?? start;
+  const backSource = oneHop[0] ?? other;
+  const cycleEdges = edgesWith(edges, { source: backSource, target: start, kind: "calls" });
+  const cycleExpected = Object.keys(demoReachableLayers(callsOf(cycleEdges), start, 4)).sort();
+  const nonCallEdges = edgesWith(edges, { source: start, target: other, kind: "imports" });
+  const ignoreExpected = Object.keys(demoReachableLayers(calls, start, 3)).sort();
+  return [
+    {
+      name: "Finds everything one hop from {name}",
+      vars: { name: start },
+      args: [edges, start, 1],
+      expected: oneHop,
+    },
+    {
+      name: "Keeps walking from {name} for {depth} hops",
+      vars: { name: start, depth },
+      args: [edges, start, depth],
+      expected: twoHops,
+    },
+    {
+      name: "Cycles never include {name}",
+      vars: { name: start },
+      args: [cycleEdges, start, 4],
+      expected: cycleExpected,
+    },
+    {
+      name: "Returns nothing at depth 0",
+      args: [edges, start, 0],
+      expected: [],
+    },
+    {
+      name: "Returns nothing for an unknown start",
+      args: [edges, "missingSymbol", 3],
+      expected: [],
+    },
+    {
+      name: "Ignores non-calls edges out of {name}",
+      vars: { name: start },
+      args: [nonCallEdges, start, 3],
+      expected: ignoreExpected,
+    },
+  ];
+}
+
+function shortestPathLiveTests(live: LiveLabGraph): LabTest[] {
+  const edges = liveEdges(live);
+  const calls = live.calls;
+  const nodes = live.nodes.map((node) => node.id);
+  let best: { from: string; to: string; path: string[] } | null = null;
+  for (const from of nodes) {
+    for (const to of nodes) {
+      if (from === to) continue;
+      const info = demoShortestPathInfo(calls, from, to);
+      if (info.path && (!best || info.path.length > best.path.length)) {
+        best = { from, to, path: info.path };
+      }
+    }
+  }
+  const direct = calls.find((edge) => edge.source !== edge.target) ?? calls[0];
+  const pair = best ?? { from: direct.source, to: direct.target, path: [direct.source, direct.target] };
+  const directExpected =
+    demoShortestPathInfo(calls, direct.source, direct.target).path ?? [direct.source, direct.target];
+  const withNonCall = edgesWith(edges, { source: pair.from, target: pair.to, kind: "imports" });
+  const withCycle = edgesWith(edges, { source: pair.to, target: pair.from, kind: "calls" });
+  const cycleExpected = demoShortestPathInfo(callsOf(withCycle), pair.from, pair.to).path;
+  let blocked: { from: string; to: string; edges: LabEdge[] } | null = null;
+  for (const edge of calls) {
+    if (edge.source === edge.target) continue;
+    if (!demoShortestPathInfo(calls, edge.target, edge.source).path) {
+      blocked = { from: edge.target, to: edge.source, edges };
+      break;
+    }
+  }
+  if (!blocked) {
+    blocked = {
+      from: direct.target,
+      to: direct.source,
+      edges: [{ source: direct.source, target: direct.target, kind: "calls" }],
+    };
+  }
+  return [
+    {
+      name: "Shortest path from {from} to {to}",
+      vars: { from: pair.from, to: pair.to },
+      args: [edges, pair.from, pair.to],
+      expected: pair.path,
+    },
+    {
+      name: "Direct call {from} → {to} wins over a longer route",
+      vars: { from: direct.source, to: direct.target },
+      args: [edges, direct.source, direct.target],
+      expected: directExpected,
+    },
+    {
+      name: "Ignores non-call edges between {from} and {to}",
+      vars: { from: pair.from, to: pair.to },
+      args: [withNonCall, pair.from, pair.to],
+      expected: pair.path,
+    },
+    {
+      name: "Escapes cycles from {from} to {to}",
+      vars: { from: pair.from, to: pair.to },
+      args: [withCycle, pair.from, pair.to],
+      expected: cycleExpected,
+    },
+    {
+      name: "Returns null when direction blocks {from} → {to}",
+      vars: { from: blocked.from, to: blocked.to },
+      args: [blocked.edges, blocked.from, blocked.to],
+      expected: null,
+    },
+    {
+      name: "Returns the symbol itself when start equals end",
+      args: [edges, pair.from, pair.from],
+      expected: [pair.from],
+    },
+  ];
+}
+
+function topHubsLiveTests(live: LiveLabGraph): LabTest[] {
+  const edges = liveEdges(live);
+  const calls = live.calls;
+  const nodes = live.nodes.map((node) => node.id);
+  const ranking = demoHubRanking(calls, 3).map((row) => row.id);
+  const top = ranking[0] ?? calls[0].target;
+  const other = nodes.find((id) => id !== top) ?? top;
+  const firstEdge = calls.find((edge) => edge.source !== edge.target) ?? calls[0];
+  const limit = ranking.length >= 2 ? 2 : 1;
+  const limitedExpected = demoHubRanking(calls, limit).map((row) => row.id);
+  const duplicateEdges = edgesWith(edges, { ...firstEdge });
+  const nonCallEdges = edgesWith(
+    edges,
+    { source: other, target: top, kind: "imports" },
+    { source: firstEdge.source, target: top, kind: "references" },
+  );
+  const selfCallEdges = edgesWith(edges, { source: top, target: top, kind: "calls" });
+  return [
+    {
+      name: "Ranks this project's hubs by distinct callers",
+      args: [edges, 3],
+      expected: ranking,
+    },
+    {
+      name: "Counts each caller once when ranking",
+      args: [duplicateEdges, 3],
+      expected: ranking,
+    },
+    {
+      name: "Returns at most {limit} hubs",
+      vars: { limit },
+      args: [edges, limit],
+      expected: limitedExpected,
+    },
+    {
+      name: "Ignores non-calls edges when ranking",
+      args: [nonCallEdges, 3],
+      expected: ranking,
+    },
+    {
+      name: "Ignores self-calls when ranking",
+      args: [selfCallEdges, 3],
+      expected: ranking,
+    },
+    {
+      name: "Returns an empty array for limit 0",
+      args: [edges, 0],
+      expected: [],
+    },
+  ];
+}
+
+function buildLiveTests(id: string, live: LiveLabGraph): LabTest[] {
+  switch (id) {
+    case "direct-callers":
+      return directCallersLiveTests(live);
+    case "reachable-within":
+      return reachableLiveTests(live);
+    case "shortest-path":
+      return shortestPathLiveTests(live);
+    case "top-hubs":
+      return topHubsLiveTests(live);
+    default:
+      return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Basic algorithm tests used only when the project has no call-graph slice yet
+// ---------------------------------------------------------------------------
+
+const FALLBACK_TESTS: Record<string, LabTest[]> = {
+  "direct-callers": [
+    {
+      name: "collects every caller, sorted A → Z",
+      args: [
+        [
+          { source: "b", target: "f", kind: "calls" },
+          { source: "a", target: "f", kind: "calls" },
+        ],
+        "f",
+      ],
+      expected: ["a", "b"],
+    },
+    {
+      name: "ignores edges that are not calls",
+      args: [
+        [
+          { source: "x", target: "f", kind: "imports" },
+          { source: "y", target: "f", kind: "references" },
+          { source: "z", target: "f", kind: "calls" },
+        ],
+        "f",
+      ],
+      expected: ["z"],
+    },
+    {
+      name: "counts a self-call as a caller",
+      args: [
+        [
+          { source: "w", target: "w", kind: "calls" },
+          { source: "m", target: "w", kind: "calls" },
+        ],
+        "w",
+      ],
+      expected: ["m", "w"],
+    },
+    {
+      name: "returns an empty array when nothing calls it",
+      args: [[{ source: "a", target: "b", kind: "calls" }], "nobody"],
+      expected: [],
+    },
+    {
+      name: "counts a caller once when it calls twice",
+      args: [
+        [
+          { source: "b", target: "f", kind: "calls" },
+          { source: "b", target: "f", kind: "calls" },
+          { source: "a", target: "f", kind: "calls" },
+        ],
+        "f",
+      ],
+      expected: ["a", "b"],
+    },
+  ],
+  "reachable-within": [
+    {
+      name: "finds everything one hop away",
+      args: [
+        [
+          { source: "a", target: "b", kind: "calls" },
+          { source: "a", target: "c", kind: "calls" },
+          { source: "b", target: "d", kind: "calls" },
+        ],
+        "a",
+        1,
+      ],
+      expected: ["b", "c"],
+    },
+    {
+      name: "keeps walking when given more hops",
+      args: [
+        [
+          { source: "a", target: "b", kind: "calls" },
+          { source: "a", target: "c", kind: "calls" },
+          { source: "b", target: "d", kind: "calls" },
+        ],
+        "a",
+        3,
+      ],
+      expected: ["b", "c", "d"],
+    },
+    {
+      name: "handles cycles without including the start",
+      args: [
+        [
+          { source: "a", target: "b", kind: "calls" },
+          { source: "b", target: "a", kind: "calls" },
+          { source: "b", target: "c", kind: "calls" },
+        ],
+        "a",
+        4,
+      ],
+      expected: ["b", "c"],
+    },
+    {
+      name: "returns nothing for a depth of zero",
+      args: [[{ source: "a", target: "b", kind: "calls" }], "a", 0],
+      expected: [],
+    },
+    {
+      name: "returns nothing for an unknown start",
+      args: [[{ source: "a", target: "b", kind: "calls" }], "ghost", 2],
+      expected: [],
+    },
+    {
+      name: "ignores edges that are not calls",
+      args: [
+        [
+          { source: "a", target: "b", kind: "calls" },
+          { source: "a", target: "c", kind: "imports" },
+          { source: "b", target: "d", kind: "calls" },
+        ],
+        "a",
+        2,
+      ],
+      expected: ["b", "d"],
+    },
+  ],
+  "shortest-path": [
+    {
+      name: "follows a simple chain",
+      args: [
+        [
+          { source: "a", target: "b", kind: "calls" },
+          { source: "b", target: "c", kind: "calls" },
+          { source: "c", target: "d", kind: "calls" },
+        ],
+        "a",
+        "d",
+      ],
+      expected: ["a", "b", "c", "d"],
+    },
+    {
+      name: "prefers a direct call over a longer detour",
+      args: [
+        [
+          { source: "a", target: "b", kind: "calls" },
+          { source: "b", target: "d", kind: "calls" },
+          { source: "a", target: "d", kind: "calls" },
+        ],
+        "a",
+        "d",
+      ],
+      expected: ["a", "d"],
+    },
+    {
+      name: "breaks length ties alphabetically and ignores non-calls",
+      args: [
+        [
+          { source: "a", target: "c", kind: "calls" },
+          { source: "a", target: "b", kind: "calls" },
+          { source: "a", target: "d", kind: "imports" },
+          { source: "b", target: "m", kind: "calls" },
+          { source: "c", target: "n", kind: "calls" },
+          { source: "m", target: "d", kind: "calls" },
+          { source: "n", target: "d", kind: "calls" },
+        ],
+        "a",
+        "d",
+      ],
+      expected: ["a", "b", "m", "d"],
+    },
+    {
+      name: "escapes cycles without looping forever",
+      args: [
+        [
+          { source: "a", target: "b", kind: "calls" },
+          { source: "b", target: "c", kind: "calls" },
+          { source: "c", target: "a", kind: "calls" },
+          { source: "c", target: "d", kind: "calls" },
+        ],
+        "b",
+        "d",
+      ],
+      expected: ["b", "c", "d"],
+    },
+    {
+      name: "returns null when direction blocks the route",
+      args: [[{ source: "a", target: "b", kind: "calls" }], "b", "a"],
+      expected: null,
+    },
+    {
+      name: "returns the symbol itself when start equals end",
+      args: [[{ source: "a", target: "b", kind: "calls" }], "solo", "solo"],
+      expected: ["solo"],
+    },
+  ],
+  "top-hubs": [
+    {
+      name: "ranks targets by distinct callers",
+      args: [
+        [
+          { source: "a", target: "f", kind: "calls" },
+          { source: "a", target: "f", kind: "calls" },
+          { source: "b", target: "f", kind: "calls" },
+          { source: "c", target: "f", kind: "calls" },
+          { source: "a", target: "p", kind: "calls" },
+          { source: "b", target: "p", kind: "calls" },
+          { source: "a", target: "l", kind: "calls" },
+        ],
+        3,
+      ],
+      expected: ["f", "p", "l"],
+    },
+    {
+      name: "breaks ties by id, A → Z",
+      args: [
+        [
+          { source: "c1", target: "zeta", kind: "calls" },
+          { source: "c2", target: "alpha", kind: "calls" },
+        ],
+        5,
+      ],
+      expected: ["alpha", "zeta"],
+    },
+    {
+      name: "returns at most limit ids",
+      args: [
+        [
+          { source: "a", target: "f", kind: "calls" },
+          { source: "b", target: "f", kind: "calls" },
+          { source: "c", target: "f", kind: "calls" },
+          { source: "a", target: "p", kind: "calls" },
+          { source: "b", target: "p", kind: "calls" },
+          { source: "a", target: "l", kind: "calls" },
+        ],
+        2,
+      ],
+      expected: ["f", "p"],
+    },
+    {
+      name: "ignores edges that are not calls",
+      args: [
+        [
+          { source: "x", target: "types", kind: "imports" },
+          { source: "y", target: "types", kind: "references" },
+          { source: "z", target: "types", kind: "exports" },
+          { source: "entry", target: "load", kind: "calls" },
+        ],
+        3,
+      ],
+      expected: ["load"],
+    },
+    {
+      name: "ignores self-calls",
+      args: [
+        [
+          { source: "walk", target: "walk", kind: "calls" },
+          { source: "main", target: "walk", kind: "calls" },
+          { source: "loop", target: "loop", kind: "calls" },
+        ],
+        3,
+      ],
+      expected: ["walk"],
+    },
+    {
+      name: "returns an empty array when there are no edges",
+      args: [[], 5],
+      expected: [],
+    },
+  ],
+};
+
+/** Build the four labs with tests grounded in the live project graph slice. */
+export function buildLearnLabs(live: LiveLabGraph | null): LearnLab[] {
+  const usable = Boolean(live && live.nodes.length >= 2 && live.calls.length > 0);
+  return LAB_SEEDS.map((seed) => ({
+    ...seed,
+    tests: usable && live ? buildLiveTests(seed.id, live) : FALLBACK_TESTS[seed.id] ?? [],
+  }));
+}
+
+/** Base lab metadata + basic tests (used for titles/minutes before the live slice loads). */
+export const LEARN_LABS: LearnLab[] = buildLearnLabs(null);
+
+export function getLabById(id: string | null | undefined, labs: LearnLab[] = LEARN_LABS): LearnLab | null {
   if (!id) return null;
-  return LEARN_LABS.find((lab) => lab.id === id) ?? null;
+  return labs.find((lab) => lab.id === id) ?? null;
 }
 
 export function totalLabMinutes(): number {

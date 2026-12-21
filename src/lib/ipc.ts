@@ -35,6 +35,7 @@ import type {
   MapPayload,
   LanguageSetting,
   LearnEvent,
+  LearnGraphPayload,
   LearnModule,
   NodeDetail,
   NodeRef,
@@ -105,6 +106,9 @@ export const getEntryPaths = (targetId: string, maxPaths = 6) =>
 /** Branching outgoing call flow from `startId` (calls + instantiates), up to `depth` hops. */
 export const getCallFlow = (startId: string, depth = 3, maxNodes = 150) =>
   invoke<CallFlowPayload>("get_call_flow", { startId, depth, maxNodes });
+
+/** Compact connected slice of the live graph (real symbols + edges) for Learn demos and labs. */
+export const getLearnGraph = (limit = 6) => invoke<LearnGraphPayload>("get_learn_graph", { limit });
 
 export const detectAgents = () => invoke<AgentInfo[]>("detect_agents", {});
 

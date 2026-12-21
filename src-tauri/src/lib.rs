@@ -241,6 +241,7 @@ pub fn run() {
             commands::get_source,
             commands::get_impact,
             commands::get_call_flow,
+            commands::get_learn_graph,
             commands::find_path,
             commands::get_map,
             commands::get_file_tree,

@@ -17,6 +17,7 @@ import type {
   CallFlowPayload,
   EntryPointsPayload,
   GraphStats,
+  LearnGraphPayload,
 } from "../../types/wire";
 import type { ViewId } from "../../types/ui";
 import {
@@ -27,6 +28,7 @@ import {
   ReviewDemo,
   ShapeDemo,
   StatsChips,
+  type ReviewDemoState,
 } from "./RoadmapDemos";
 import { InlineText } from "./InlineText";
 
@@ -61,6 +63,8 @@ export interface StepDetailProps {
   stats: GraphStats | null;
   entries: EntryPointsPayload | null;
   flow: CallFlowPayload | null;
+  liveGraph: LearnGraphPayload | null;
+  reviewDemo: ReviewDemoState;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -84,6 +88,8 @@ export function StepDetail({
   stats,
   entries,
   flow,
+  liveGraph,
+  reviewDemo,
   loading,
   error,
   onRetry,
@@ -101,6 +107,7 @@ export function StepDetail({
   const item = getLearnItem(stepId);
   const level = getLevelOfItem(stepId);
   const topHub = entries?.hubs?.[0] ?? null;
+  const briefSymbol = topHub?.node ?? liveGraph?.nodes?.[0] ?? null;
 
   let demo: ReactNode = null;
   let actions: ReactNode = null;
@@ -110,7 +117,13 @@ export function StepDetail({
     case "shape":
       demo = (
         <>
-          <ShapeDemo flow={flow} onOpenNode={onOpenNode} />
+          <ShapeDemo
+            flow={flow}
+            live={liveGraph}
+            projectName={projectName}
+            loading={loading}
+            onOpenNode={onOpenNode}
+          />
           <StatsChips stats={stats} loading={loading} />
         </>
       );
@@ -126,7 +139,15 @@ export function StepDetail({
       );
       break;
     case "start":
-      demo = <FlowDemo flow={flow} onOpenNode={onOpenNode} />;
+      demo = (
+        <FlowDemo
+          flow={flow}
+          live={liveGraph}
+          projectName={projectName}
+          loading={loading}
+          onOpenNode={onOpenNode}
+        />
+      );
       actions = (
         <>
           <button type="button" className="btn btn-ghost" onClick={() => onOpenView("flow")}>
@@ -139,7 +160,14 @@ export function StepDetail({
       );
       break;
     case "hubs":
-      demo = <HubDemo hubs={entries?.hubs?.slice(0, 3) ?? []} onOpenNode={onOpenNode} />;
+      demo = (
+        <HubDemo
+          hubs={entries?.hubs?.slice(0, 3) ?? []}
+          loading={loading}
+          projectName={projectName}
+          onOpenNode={onOpenNode}
+        />
+      );
       actions = (
         <>
           {topHub ? (
@@ -158,7 +186,15 @@ export function StepDetail({
       );
       break;
     case "symbol":
-      demo = <BriefDemo />;
+      demo = (
+        <BriefDemo
+          symbol={briefSymbol}
+          loading={loading}
+          anyAgent={anyAgent}
+          projectName={projectName}
+          onOpenNode={onOpenNode}
+        />
+      );
       notes = !anyAgent ? (
         <p className="learn-note">
           {t("Explanations need an agent CLI — exploring works without one.")}
@@ -186,7 +222,7 @@ export function StepDetail({
       );
       break;
     case "review":
-      demo = <ReviewDemo />;
+      demo = <ReviewDemo state={reviewDemo} projectName={projectName} />;
       actions = (
         <button type="button" className="btn btn-ghost" onClick={() => onOpenView("review")}>
           <Eye size={14} aria-hidden="true" /> {t("Open Review")}
