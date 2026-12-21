@@ -304,7 +304,7 @@ export interface UiSettings {
   textSize?: TextSizeSetting;
   /** Disable non-essential animations/transitions. */
   reduceMotion?: boolean;
-  /** ADHD-friendly calm mode: quieter surfaces, reduced motion, fewer panels on open, clear tab labels. */
+  /** ADHD-friendly calm mode: quieter surfaces, reduced motion, clear tab labels. */
   calmMode?: boolean;
   /** View opened when entering a project workspace. */
   defaultView?: DefaultViewSetting;
@@ -422,13 +422,6 @@ export interface WorktreeSyncResult {
   branch: string;
   prUrl?: string | null;
   summary: string;
-}
-
-export interface PredictedPath {
-  path: string;
-  reason: string;
-  symbols: string[];
-  confidence: "high" | "medium";
 }
 
 /** One changed file in a GitHub pull request (`gh pr list --json files`). */

@@ -1,10 +1,9 @@
-import { memo, useMemo } from "react";
+import { memo } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { AlertTriangle, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { KindGlyph } from "../KindGlyph";
 import { kindLabel, shortenPath } from "../../lib/format";
 import { edgeLabel, kindTone } from "../../lib/kindMeta";
-import { getWatchedPathIndex, useAgentWorkspace } from "../../lib/agentWorkspace";
 import type { NoteFlowNode, SymbolFlowNode } from "../../lib/graphLayout";
 import { useI18n } from "../../i18n";
 
@@ -15,25 +14,13 @@ export const SymbolGraphNode = memo(function SymbolGraphNode({ data }: NodeProps
   const tone = kindTone(ref.kind);
   const isFocus = role === "focus";
 
-  const agentWs = useAgentWorkspace();
-  const badge = useMemo(
-    () => getWatchedPathIndex(agentWs).exactFiles.get(ref.filePath),
-    [agentWs, ref.filePath],
-  );
-
   const title = [
     ref.name,
     ref.qualifiedName && ref.qualifiedName !== ref.name ? ref.qualifiedName : null,
     `${ref.filePath}:${ref.startLine} · ${kindLabel(ref.kind)}`,
-    badge ? `Watched by: ${badge.agentNames.join(", ")}` : null,
   ]
     .filter(Boolean)
     .join("\n");
-
-  const ringStyle =
-    badge && badge.isFocused && badge.agentColors[0]
-      ? { boxShadow: `0 0 0 1.5px ${badge.agentColors[0]}, var(--shadow-float)` }
-      : undefined;
 
   return (
     <>
@@ -43,22 +30,10 @@ export const SymbolGraphNode = memo(function SymbolGraphNode({ data }: NodeProps
         isConnectable={false}
         className={`sg-handle sg-tone--${tone}`}
       />
-      <div
-        className={`sg-node sg-tone--${tone}${isFocus ? " is-focus" : ""}${badge?.isFocused ? " is-agent-watched" : ""}`}
-        style={ringStyle}
-        title={title}
-      >
+      <div className={`sg-node sg-tone--${tone}${isFocus ? " is-focus" : ""}`} title={title}>
         <div className="sg-node-row">
           <KindGlyph kind={ref.kind} size="sm" />
           <span className="sg-node-name">{ref.name}</span>
-          {badge && badge.agentColors.length > 0 ? (
-            <span className="sg-agent-dots">
-              {badge.hasConflict ? <AlertTriangle size={11} className="tree-conflict-icon" /> : null}
-              {badge.agentColors.slice(0, 3).map((c, idx) => (
-                <span key={`${c}-${idx}`} className="sg-agent-dot" style={{ background: c }} />
-              ))}
-            </span>
-          ) : null}
           {ref.isExported ? (
             <span className="sg-exported" title={t("Exported")} aria-label={t("Exported")} />
           ) : null}

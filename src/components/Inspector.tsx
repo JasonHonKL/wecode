@@ -29,7 +29,6 @@ import { findContainingParent } from "../lib/nodes";
 import { addAskQuote, askQuotesKey } from "../lib/askQuotes";
 import { useNodeDetail } from "../hooks/useNodeDetail";
 import { useResizablePanel } from "../hooks/useResizablePanel";
-import { toggleWatchPanel, useAgentWorkspace } from "../lib/agentWorkspace";
 import type {
   AgentId,
   AgentInfo,
@@ -64,6 +63,8 @@ interface InspectorProps extends AgentProps {
   /** Legacy clear-selection close; only used as a fallback when `onCollapse` is absent. */
   onClose?: () => void;
   onCollapse?: () => void;
+  /** Opens the GitHub pull requests panel in place of the inspector. */
+  onOpenPullRequests?: () => void;
   onFocusInGraph: (id: string) => void;
   onOpenSymbol: (id: string) => void;
   onOpenFileNode: (filePath: string, fileNodeId: string | null) => void;
@@ -386,6 +387,7 @@ export function Inspector({
   onForward,
   onClose,
   onCollapse,
+  onOpenPullRequests,
   onFocusInGraph,
   onOpenSymbol,
   onOpenFileNode,
@@ -417,7 +419,6 @@ export function Inspector({
   const briefReady = !isNode || Boolean(detail);
 
   const [tab, setTab] = useState<InspectorTab>("explain");
-  const agentWs = useAgentWorkspace();
   const [askConversationActive, setAskConversationActive] = useState(false);
   const [askFocusNonce, setAskFocusNonce] = useState(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -501,19 +502,18 @@ export function Inspector({
           </button>
         </div>
         <span className="inspector-crumb">{isNode ? t("Symbol") : t("Folder")}</span>
-        <div className="inspector-topbar-actions aw-topbar-actions">
-          <button
-            type="button"
-            className="btn btn-quiet btn-sm insp-switch-watch"
-            onClick={() => {
-              hidePanel?.();
-              toggleWatchPanel(true);
-            }}
-            title="Switch to Multi-Agent PR & Path Coordinator"
-          >
-            <GitPullRequest size={12} />
-            <span>Agents ({agentWs.agents.length})</span>
-          </button>
+        <div className="inspector-topbar-actions">
+          {onOpenPullRequests ? (
+            <button
+              type="button"
+              className="btn btn-quiet btn-sm"
+              onClick={onOpenPullRequests}
+              title="Open the GitHub pull requests panel"
+            >
+              <GitPullRequest size={12} />
+              <span>Pull requests</span>
+            </button>
+          ) : null}
           {hidePanel ? (
             <button
               type="button"

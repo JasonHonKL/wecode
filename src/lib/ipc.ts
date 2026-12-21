@@ -40,7 +40,6 @@ import type {
   NodeRef,
   OpenPullRequest,
   PathResult,
-  PredictedPath,
   ProjectInfo,
   ReviewCommit,
   ReviewDiffPayload,
@@ -174,8 +173,6 @@ export const getPrOverviewAnnotation = (
   });
 
 export const listWorktrees = () => invoke<WorktreeInfo[]>("list_worktrees", {});
-export const createAgentWorktree = (slug: string, branch: string, baseBranch?: string | null) =>
-  invoke<WorktreeInfo>("create_agent_worktree", { slug, branch, baseBranch: baseBranch ?? null });
 export const getWorktreeDiff = (worktreePath: string) =>
   invoke<WorktreeChangedFile[]>("get_worktree_diff", { worktreePath });
 export const commitAndPushWorktree = (opts: {
@@ -186,8 +183,6 @@ export const commitAndPushWorktree = (opts: {
   prTitle?: string | null;
   prBody?: string | null;
 }) => invoke<WorktreeSyncResult>("commit_and_push_worktree", { ...opts });
-export const predictPromptPaths = (prompt: string, limit = 5) =>
-  invoke<PredictedPath[]>("predict_prompt_paths", { prompt, limit });
 /** Branch-level changes in a worktree relative to its base branch (default: auto-detected main/master). */
 export const getReviewDiff = (worktreePath: string, baseBranch?: string | null) =>
   invoke<ReviewDiffPayload>("get_review_diff", { worktreePath, baseBranch: baseBranch ?? null });

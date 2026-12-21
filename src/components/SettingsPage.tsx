@@ -534,7 +534,7 @@ export function SettingsPage({
                       {t("Calm mode (ADHD-friendly)")}
                     </span>
                     <span className="settings-row-help">
-                      {t("Quieter surfaces, less motion, fewer panels on open, and always-visible tab names.")}
+                      {t("Quieter surfaces, less motion, and always-visible tab names.")}
                     </span>
                   </div>
                   <button
