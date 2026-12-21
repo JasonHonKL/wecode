@@ -2826,3 +2826,448 @@ fn diff_graphs_reports_symbol_changes_and_neighborhood() {
     assert_eq!(v["oldLine"], serde_json::Value::Null);
     assert!(v["newLine"].is_number());
 }
+
+// ---------------------------------------------------------------------------
+// Multi-language indexing: Python, Go, C/C++
+// ---------------------------------------------------------------------------
+
+#[test]
+fn walker_detects_python_go_and_cpp_extensions() {
+    assert_eq!(walker::candidate_language("a.py"), Some("python"));
+    assert_eq!(walker::candidate_language("a.pyi"), Some("python"));
+    assert_eq!(walker::candidate_language("a.go"), Some("go"));
+    assert_eq!(walker::candidate_language("a.cpp"), Some("cpp"));
+    assert_eq!(walker::candidate_language("a.cc"), Some("cpp"));
+    assert_eq!(walker::candidate_language("a.cxx"), Some("cpp"));
+    assert_eq!(walker::candidate_language("a.hpp"), Some("cpp"));
+    assert_eq!(walker::candidate_language("a.hh"), Some("cpp"));
+    assert_eq!(walker::candidate_language("a.h"), Some("cpp"));
+    assert_eq!(walker::candidate_language("a.c"), Some("cpp"));
+    assert_eq!(walker::candidate_language("a.md"), None);
+    assert_eq!(walker::candidate_language("a.ts"), Some("typescript"));
+
+    let project = tempfile::tempdir().unwrap();
+    write_file(project.path(), "app.py", "x = 1\n");
+    write_file(project.path(), "app.go", "package main\n");
+    write_file(project.path(), "app.cpp", "int main() { return 0; }\n");
+    write_file(project.path(), "app.md", "not indexed\n");
+    let walk = walker::walk_project(project.path(), &IndexOptions::default()).unwrap();
+    let langs: Vec<(&str, &str)> = walk.files.iter().map(|f| (f.path.as_str(), f.language.as_str())).collect();
+    assert!(langs.contains(&("app.py", "python")));
+    assert!(langs.contains(&("app.go", "go")));
+    assert!(langs.contains(&("app.cpp", "cpp")));
+    assert_eq!(walk.files.len(), 3);
+}
+
+const PY_INIT: &str = "\n";
+
+const PY_REL: &str = r#""""Helpers."""
+
+class Base:
+    """Base class."""
+
+    def greet(self):
+        return "hello"
+
+
+def helper(x):
+    """Double the input."""
+    return x * 2
+"#;
+
+const PY_APP: &str = r#""""Application module."""
+
+from .rel import helper, Base
+import os
+
+MAX_SIZE = 100
+
+def _private():
+    return 1
+
+def process(items):
+    """Process items."""
+    return helper(len(items))
+
+class Greeter(Base):
+    """Greets people."""
+
+    greeting = "hi"
+
+    def __init__(self, name):
+        self.name = name
+
+    def notify(self):
+        return self.greeting
+
+    def greet(self):
+        self.notify()
+        return helper(self.name)
+"#;
+
+#[test]
+fn python_indexing_symbols_docs_and_resolution() {
+    let project = tempfile::tempdir().unwrap();
+    write_file(project.path(), "pkg/__init__.py", PY_INIT);
+    write_file(project.path(), "pkg/rel.py", PY_REL);
+    write_file(project.path(), "pkg/app.py", PY_APP);
+    let dbdir = tempfile::tempdir().unwrap();
+    let db = dbdir.path().join("graph.db");
+    let summary = index_project(project.path(), &db, &|_| {}).unwrap();
+    assert_eq!(summary.files_indexed, 3);
+
+    let db = db.as_path();
+    let root = project.path();
+
+    // Module docstring lands on the file node.
+    let app_file = node_id_in_file(db, "pkg/app.py", "file", "pkg/app.py");
+    let app_file_node = get_node(db, root, &app_file).unwrap();
+    assert_eq!(app_file_node.node.docstring.as_deref(), Some("Application module."));
+    assert_eq!(app_file_node.node.language, "python");
+
+    // Function with docstring; private helper gets visibility and no export.
+    let process_id = node_id_in_file(db, "process", "function", "pkg/app.py");
+    let process = get_node(db, root, &process_id).unwrap();
+    assert_eq!(process.node.docstring.as_deref(), Some("Process items."));
+    assert!(process.node.is_exported);
+    assert_eq!(process.node.signature.as_deref(), Some("def process(items)"));
+
+    let private_row: (Option<String>, i64) = conn(db)
+        .query_row(
+            "SELECT visibility, is_exported FROM nodes WHERE qualified_name = '_private' AND kind = 'function' AND file_path = 'pkg/app.py'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(private_row.0.as_deref(), Some("private"));
+    assert_eq!(private_row.1, 0);
+
+    // Class with docstring, property and methods; contains edges.
+    let greeter_id = node_id_in_file(db, "Greeter", "class", "pkg/app.py");
+    let greeter = get_node(db, root, &greeter_id).unwrap();
+    assert_eq!(greeter.node.docstring.as_deref(), Some("Greets people."));
+    assert_eq!(greeter.node.signature.as_deref(), Some("class Greeter(Base)"));
+    let contained: Vec<String> = greeter
+        .outgoing
+        .iter()
+        .filter(|r| r.edge.kind == "contains")
+        .map(|r| format!("{}:{}", r.node.kind, r.node.qualified_name))
+        .collect();
+    assert!(contained.contains(&"method:Greeter.__init__".to_string()), "{contained:?}");
+    assert!(contained.contains(&"method:Greeter.notify".to_string()));
+    assert!(contained.contains(&"method:Greeter.greet".to_string()));
+    assert!(contained.contains(&"property:Greeter.greeting".to_string()));
+
+    // Base class reference resolves cross-file through the named import.
+    let base_id = node_id_in_file(db, "Base", "class", "pkg/rel.py");
+    assert!(
+        edge_conf(db, &greeter_id, &base_id, "extends").is_some(),
+        "Greeter(Base) should resolve to the imported Base class"
+    );
+
+    // Relative import resolves to pkg/rel.py and cross-file call resolves.
+    let rel_file = node_id_in_file(db, "pkg/rel.py", "file", "pkg/rel.py");
+    let app_file2 = app_file.clone();
+    assert!(edge_conf(db, &app_file2, &rel_file, "imports").is_some());
+
+    let helper_id = node_id_in_file(db, "helper", "function", "pkg/rel.py");
+    let greet_id = node_id_in_file(db, "Greeter.greet", "method", "pkg/app.py");
+    assert!(
+        edge_conf(db, &greet_id, &helper_id, "calls").is_some(),
+        "call to imported helper should resolve cross-file"
+    );
+
+    // Same-file member call via self resolves to the enclosing class method.
+    let notify_id = node_id_in_file(db, "Greeter.notify", "method", "pkg/app.py");
+    assert!(
+        edge_conf(db, &greet_id, &notify_id, "calls").is_some(),
+        "self.notify() should resolve to Greeter.notify"
+    );
+
+    // External stdlib import stays unresolved but indexed as a failed ref.
+    let unresolved: i64 = conn(db)
+        .query_row("SELECT COUNT(*) FROM unresolved_refs", [], |r| r.get(0))
+        .unwrap();
+    assert!(unresolved >= 1, "os import should remain unresolved");
+}
+
+const GO_MOD: &str = "module example.com/app\n\ngo 1.22\n";
+
+const GO_UTIL: &str = r#"package util
+
+// DoThing does a thing.
+func DoThing(n int) int {
+	return n + 1
+}
+"#;
+
+const GO_MAIN: &str = r#"package main
+
+import (
+	"fmt"
+	"example.com/app/pkg/util"
+)
+
+// Greeter holds a name.
+type Greeter struct {
+	Name string
+}
+
+// Notifier is implemented by Greeter.
+type Notifier interface {
+	Notify() string
+}
+
+type Alias = int
+
+const MaxSize = 100
+
+var count = 0
+
+// NewGreeter builds a Greeter.
+func NewGreeter(name string) *Greeter {
+	return &Greeter{Name: name}
+}
+
+func (g *Greeter) Greet() string {
+	util.DoThing(1)
+	return g.Name
+}
+
+func main() {
+	g := NewGreeter("x")
+	fmt.Println(g.Greet())
+}
+"#;
+
+const GO_OTHER: &str = r#"package other
+
+import "example.com/app/pkg/util"
+
+// Use calls the util package through a single-form import.
+func Use() int {
+	return util.DoThing(2)
+}
+"#;
+
+#[test]
+fn go_indexing_symbols_docs_and_resolution() {
+    let project = tempfile::tempdir().unwrap();
+    write_file(project.path(), "go.mod", GO_MOD);
+    write_file(project.path(), "main.go", GO_MAIN);
+    write_file(project.path(), "pkg/util/util.go", GO_UTIL);
+    write_file(project.path(), "pkg/other/other.go", GO_OTHER);
+    let dbdir = tempfile::tempdir().unwrap();
+    let db = dbdir.path().join("graph.db");
+    let summary = index_project(project.path(), &db, &|_| {}).unwrap();
+    assert_eq!(summary.files_indexed, 3);
+
+    let db = db.as_path();
+    let root = project.path();
+
+    let greeter_id = node_id_in_file(db, "Greeter", "class", "main.go");
+    let greeter = get_node(db, root, &greeter_id).unwrap();
+    assert_eq!(greeter.node.docstring.as_deref(), Some("Greeter holds a name."));
+    assert!(greeter.node.is_exported);
+    let contained: Vec<String> = greeter
+        .outgoing
+        .iter()
+        .filter(|r| r.edge.kind == "contains")
+        .map(|r| format!("{}:{}", r.node.kind, r.node.qualified_name))
+        .collect();
+    assert!(contained.contains(&"property:Greeter.Name".to_string()), "{contained:?}");
+
+    let notifier_id = node_id_in_file(db, "Notifier", "interface", "main.go");
+    let notifier = get_node(db, root, &notifier_id).unwrap();
+    let iface_members: Vec<String> = notifier
+        .outgoing
+        .iter()
+        .filter(|r| r.edge.kind == "contains")
+        .map(|r| r.node.qualified_name.clone())
+        .collect();
+    assert!(iface_members.contains(&"Notifier.Notify".to_string()));
+
+    assert!(node_id_in_file(db, "Alias", "type_alias", "main.go").len() > 0);
+    assert!(node_id_in_file(db, "MaxSize", "constant", "main.go").len() > 0);
+    let count_id = node_id_in_file(db, "count", "variable", "main.go");
+    let count = get_node(db, root, &count_id).unwrap();
+    assert!(!count.node.is_exported);
+
+    // Method qualified by receiver.
+    let greet_id = node_id_in_file(db, "Greeter.Greet", "method", "main.go");
+    let greet = get_node(db, root, &greet_id).unwrap();
+    assert_eq!(greet.node.docstring, None);
+    assert!(
+        greet.node.signature.as_deref().unwrap_or_default().contains("func (g *Greeter) Greet() string")
+    );
+
+    // Import resolves through the go.mod module prefix.
+    let util_file = node_id_in_file(db, "pkg/util/util.go", "file", "pkg/util/util.go");
+    let main_file = node_id_in_file(db, "main.go", "file", "main.go");
+    assert!(edge_conf(db, &main_file, &util_file, "imports").is_some());
+
+    // Cross-package member call resolves: util.DoThing -> pkg/util/util.go.
+    let do_thing_id = node_id_in_file(db, "DoThing", "function", "pkg/util/util.go");
+    assert!(
+        edge_conf(db, &greet_id, &do_thing_id, "calls").is_some(),
+        "util.DoThing call should resolve to the imported package function"
+    );
+
+    // Constructor-style composite literal creates an instantiates ref.
+    let new_greeter_id = node_id_in_file(db, "NewGreeter", "function", "main.go");
+    assert!(edge_conf(db, &new_greeter_id, &greeter_id, "instantiates").is_some());
+
+    // Single-form import (`import "path"`, no parens) also resolves and links.
+    let other_file = node_id_in_file(db, "pkg/other/other.go", "file", "pkg/other/other.go");
+    assert!(edge_conf(db, &other_file, &util_file, "imports").is_some());
+    let use_id = node_id_in_file(db, "Use", "function", "pkg/other/other.go");
+    let use_fn = get_node(db, root, &use_id).unwrap();
+    assert_eq!(use_fn.node.docstring.as_deref(), Some("Use calls the util package through a single-form import."));
+    assert!(edge_conf(db, &use_id, &do_thing_id, "calls").is_some());
+}
+
+const CPP_WIDGET_H: &str = r#"#pragma once
+
+class Base {
+public:
+    virtual void run() = 0;
+};
+
+// A widget.
+class Widget : public Base {
+public:
+    Widget(int size);
+    void run();
+    int getSize() const;
+
+protected:
+    int size_;
+};
+
+struct Point {
+    int x;
+};
+
+// A generic box.
+template <typename T>
+struct Box {
+    T value;
+};
+
+template <typename T>
+T identity(T x) {
+    return x;
+}
+"#;
+
+const CPP_MAIN_CPP: &str = r#"#include "widget.h"
+
+int plain;
+int initialized = 5;
+
+void helper(int x) {
+}
+
+void Widget::run() {
+    helper(1);
+}
+
+int main() {
+    Widget w;
+    return 0;
+}
+"#;
+
+#[test]
+fn cpp_indexing_symbols_docs_and_resolution() {
+    let project = tempfile::tempdir().unwrap();
+    write_file(project.path(), "include/widget.h", CPP_WIDGET_H);
+    write_file(project.path(), "src/main.cpp", CPP_MAIN_CPP);
+    let dbdir = tempfile::tempdir().unwrap();
+    let db = dbdir.path().join("graph.db");
+    let summary = index_project(project.path(), &db, &|_| {}).unwrap();
+    assert_eq!(summary.files_indexed, 2);
+
+    let db = db.as_path();
+    let root = project.path();
+
+    let widget_id = node_id_in_file(db, "Widget", "class", "include/widget.h");
+    let widget = get_node(db, root, &widget_id).unwrap();
+    assert_eq!(widget.node.docstring.as_deref(), Some("A widget."));
+    assert_eq!(widget.node.signature.as_deref(), Some("class Widget : public Base"));
+    let contained: Vec<String> = widget
+        .outgoing
+        .iter()
+        .filter(|r| r.edge.kind == "contains")
+        .map(|r| format!("{}:{}", r.node.kind, r.node.qualified_name))
+        .collect();
+    assert!(contained.contains(&"method:Widget.Widget".to_string()), "{contained:?}");
+    assert!(contained.contains(&"method:Widget.run".to_string()));
+    assert!(contained.contains(&"method:Widget.getSize".to_string()));
+    assert!(contained.contains(&"property:Widget.size_".to_string()));
+
+    let vis_of = |qname: &str| -> Option<String> {
+        conn(db)
+            .query_row(
+                "SELECT visibility FROM nodes WHERE qualified_name = ?1 AND file_path = 'include/widget.h'",
+                params![qname],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(vis_of("Widget.Widget").as_deref(), Some("public"));
+    assert_eq!(vis_of("Widget.run").as_deref(), Some("public"));
+    assert_eq!(vis_of("Widget.size_").as_deref(), Some("protected"));
+
+    // Inheritance edge from the class to Base.
+    let base_id = node_id_in_file(db, "Base", "class", "include/widget.h");
+    assert!(
+        edge_conf(db, &widget_id, &base_id, "extends").is_some(),
+        "Widget : public Base should resolve to the Base class"
+    );
+
+    // struct defaults to public members.
+    let point_x_vis: Option<String> = conn(db)
+        .query_row(
+            "SELECT visibility FROM nodes WHERE qualified_name = 'Point.x' AND kind = 'property' AND file_path = 'include/widget.h'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(point_x_vis.as_deref(), Some("public"));
+
+    // Quoted include resolves via suffix match to include/widget.h.
+    let main_file = node_id_in_file(db, "src/main.cpp", "file", "src/main.cpp");
+    let widget_file = node_id_in_file(db, "include/widget.h", "file", "include/widget.h");
+    assert!(edge_conf(db, &main_file, &widget_file, "imports").is_some());
+
+    // Out-of-line method definition is a method owned by its class; the call
+    // inside resolves to the same-file helper.
+    let run_def_id = node_id_in_file(db, "Widget.run", "method", "src/main.cpp");
+    let helper_id = node_id_in_file(db, "helper", "function", "src/main.cpp");
+    assert!(edge_conf(db, &run_def_id, &helper_id, "calls").is_some());
+
+    // Type reference in a local declaration resolves to the class in the
+    // included header.
+    let main_fn_id = node_id_in_file(db, "main", "function", "src/main.cpp");
+    assert!(edge_conf(db, &main_fn_id, &widget_id, "references").is_some());
+
+    // Initializer-less variable declarations produce nodes.
+    let plain_id = node_id_in_file(db, "plain", "variable", "src/main.cpp");
+    let plain = get_node(db, root, &plain_id).unwrap();
+    assert_eq!(plain.node.signature.as_deref(), Some("int plain"));
+    assert!(node_id_in_file(db, "initialized", "variable", "src/main.cpp").len() > 0);
+
+    // Template declarations are unwrapped: struct + member, function.
+    let box_id = node_id_in_file(db, "Box", "class", "include/widget.h");
+    let box_node = get_node(db, root, &box_id).unwrap();
+    assert_eq!(box_node.node.docstring.as_deref(), Some("A generic box."));
+    let box_members: Vec<String> = box_node
+        .outgoing
+        .iter()
+        .filter(|r| r.edge.kind == "contains")
+        .map(|r| r.node.qualified_name.clone())
+        .collect();
+    assert!(box_members.contains(&"Box.value".to_string()), "{box_members:?}");
+    assert!(node_id_in_file(db, "identity", "function", "include/widget.h").len() > 0);
+}

@@ -1,12 +1,16 @@
 //! Source extraction: tree-sitter based symbol and reference extraction.
 //!
-//! v1 supports TypeScript, TSX, JavaScript and JSX through one shared
-//! tree-sitter walker ([`ts`]).
+//! Supports TypeScript, TSX, JavaScript, JSX ([`ts`]), Python ([`python`]),
+//! Go ([`go`]) and C/C++ ([`cpp`]).
 
+pub mod cpp;
+pub mod go;
+pub mod python;
 pub mod ts;
 
 use anyhow::{bail, Result};
 use sha1::{Digest, Sha1};
+use tree_sitter::Node;
 
 /// Maximum characters kept in a compact signature string.
 pub const MAX_SIGNATURE_LEN: usize = 200;
@@ -87,6 +91,44 @@ pub struct ExtractionResult {
     pub export_aliases: Vec<ExtractedExportAlias>,
 }
 
+/// 1-based line/col span of a node.
+pub(crate) struct Span {
+    pub start_line: u32,
+    pub end_line: u32,
+    pub start_col: u32,
+    pub end_col: u32,
+}
+
+pub(crate) fn span_of(node: Node) -> Span {
+    let s = node.start_position();
+    let e = node.end_position();
+    Span {
+        start_line: s.row as u32 + 1,
+        end_line: e.row as u32 + 1,
+        start_col: s.column as u32 + 1,
+        end_col: e.column as u32 + 1,
+    }
+}
+
+pub(crate) fn pos_of(node: Node) -> (u32, u32) {
+    let s = node.start_position();
+    (s.row as u32 + 1, s.column as u32 + 1)
+}
+
+/// Child of `node` with the given kind.
+pub(crate) fn find_child<'n>(node: Node<'n>, kind: &str) -> Option<Node<'n>> {
+    let mut cursor = node.walk();
+    let found: Option<Node<'n>> = node.children(&mut cursor).find(|c| c.kind() == kind);
+    found
+}
+
+/// All named children of `node`.
+pub(crate) fn named_children_vec<'n>(node: Node<'n>) -> Vec<Node<'n>> {
+    let mut cursor = node.walk();
+    let out: Vec<Node<'n>> = node.named_children(&mut cursor).collect();
+    out
+}
+
 /// Deterministic node id: first 16 hex chars of `sha1(file_path::qualified_name::kind)`.
 pub fn make_node_id(file_path: &str, qualified_name: &str, kind: &str) -> String {
     let mut hasher = Sha1::new();
@@ -107,6 +149,9 @@ pub fn make_node_id(file_path: &str, qualified_name: &str, kind: &str) -> String
 pub fn extract_file(file_path: &str, language: &str, source: &str) -> Result<ExtractionResult> {
     match language {
         "typescript" | "tsx" | "javascript" | "jsx" => ts::extract_file(file_path, language, source),
+        "python" => python::extract_file(file_path, source),
+        "go" => go::extract_file(file_path, source),
+        "cpp" => cpp::extract_file(file_path, source),
         other => bail!("unsupported language for extraction: {other}"),
     }
 }

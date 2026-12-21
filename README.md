@@ -4,7 +4,7 @@ Desktop app (Tauri 2 + Rust + React/TS) for understanding code as a graph — an
 
 ## Layers
 
-- **Index** — `src-tauri/crates/core`: tree-sitter extraction (TS/JS first), two-pass resolution, SQLite (WAL + FTS5) graph store, deterministic queries (search, callers/callees, impact, paths, module map).
+- **Index** — `src-tauri/crates/core`: tree-sitter extraction (TypeScript/JavaScript, Python, Go, C/C++), two-pass resolution, SQLite (WAL + FTS5) graph store, deterministic queries (search, callers/callees, impact, paths, module map).
 - **Explain / Ask** — `src-tauri/crates/explain`: runs local coding-agent CLIs (`claude`, `codex`, `opencode`) headless & read-only to produce structured briefs (purpose, inputs, outputs, side effects, steps, caveats, citations) cached by content hash, plus follow-up Q&A threads. No API keys.
 - **Read** — `src/`: React UI (React Flow graph, symbol view, module map, flow finder) with the Brief / Ask inspector.
 

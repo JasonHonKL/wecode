@@ -19,6 +19,8 @@ import langShell from "shiki/langs/shellscript.mjs";
 import langPython from "shiki/langs/python.mjs";
 import langGo from "shiki/langs/go.mjs";
 import langRust from "shiki/langs/rust.mjs";
+import langCpp from "shiki/langs/cpp.mjs";
+import langC from "shiki/langs/c.mjs";
 import langMarkdown from "shiki/langs/markdown.mjs";
 import langYaml from "shiki/langs/yaml.mjs";
 import type { HighlightedLine, HighlightToken } from "./highlightTokens";
@@ -351,6 +353,16 @@ const LANG_ALIASES: Record<string, string> = {
   golang: "go",
   rust: "rust",
   rs: "rust",
+  cpp: "cpp",
+  "c++": "cpp",
+  cxx: "cpp",
+  cc: "cpp",
+  hpp: "cpp",
+  hh: "cpp",
+  hxx: "cpp",
+  h: "cpp",
+  cppheaders: "cpp",
+  c: "c",
   md: "markdown",
   markdown: "markdown",
   mdx: "markdown",
@@ -408,6 +420,8 @@ function getHighlighter(): Promise<HighlighterCore | null> {
         langPython,
         langGo,
         langRust,
+        langCpp,
+        langC,
         langMarkdown,
         langYaml,
       ],
