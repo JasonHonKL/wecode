@@ -44,15 +44,25 @@ pub struct ResolveStats {
 
 /// Resolves module specifiers to indexed files.
 ///
-/// Supports relative specifiers (with extension probing and `/index.*`),
-/// root-relative `/src/...` specifiers and `tsconfig.json` / `jsconfig.json`
+/// TypeScript/JavaScript: relative specifiers (with extension probing and
+/// `/index.*`), root-relative `/src/...` and `tsconfig.json` / `jsconfig.json`
 /// `compilerOptions.baseUrl` + `compilerOptions.paths`.
+///
+/// Python: dotted module paths (extractors pre-resolve relative imports to
+/// project-relative paths) probing `mod.py` and `mod/__init__.py`.
+///
+/// Go: import paths stripped of the `go.mod` module prefix resolve to the
+/// package directory's first non-test file.
+///
+/// C/C++: `#include "x.h"` resolved against the including file's directory,
+/// the project root, then a deterministic suffix match.
 #[derive(Debug, Clone, Default)]
 pub struct ImportResolver {
     files: HashSet<String>,
     base_dir: String,
     has_base_url: bool,
     paths: Vec<(String, Vec<String>)>,
+    go_module: Option<String>,
 }
 
 impl ImportResolver {
@@ -63,6 +73,7 @@ impl ImportResolver {
             base_dir,
             has_base_url,
             paths,
+            go_module: load_go_module(root),
         }
     }
 
@@ -80,6 +91,17 @@ impl ImportResolver {
             base_dir: base_dir.to_string(),
             has_base_url,
             paths,
+            go_module: None,
+        }
+    }
+
+    /// Resolve `specifier` for a file of the given language.
+    pub fn resolve_for_language(&self, specifier: &str, from_file: &str, language: &str) -> Option<String> {
+        match language {
+            "python" => self.resolve_python(specifier),
+            "go" => self.resolve_go(specifier),
+            "cpp" => self.resolve_cpp(specifier, from_file),
+            _ => self.resolve(specifier, from_file),
         }
     }
 
@@ -134,6 +156,83 @@ impl ImportResolver {
             }
         }
         None
+    }
+
+    /// Dotted module path (extractors pre-resolve relative imports) probing
+    /// `mod.py`, `mod/__init__.py` and `mod.pyi`.
+    fn resolve_python(&self, specifier: &str) -> Option<String> {
+        let norm = normalize_rel_path(specifier)?;
+        if norm.is_empty() {
+            return None;
+        }
+        let candidates = [
+            norm.clone(),
+            format!("{norm}.py"),
+            format!("{norm}/__init__.py"),
+            format!("{norm}.pyi"),
+        ];
+        candidates.into_iter().find(|c| self.files.contains(c))
+    }
+
+    /// Go import path: project-local imports (module path from `go.mod`)
+    /// resolve to the package directory's first non-test file, sorted.
+    /// shortcut: external and stdlib imports stay unresolved, one file covers the package.
+    fn resolve_go(&self, specifier: &str) -> Option<String> {
+        let spec = specifier.trim();
+        if spec.is_empty() {
+            return None;
+        }
+        let module = self.go_module.as_deref()?;
+        let dir = if spec == module {
+            ""
+        } else {
+            spec.strip_prefix(&format!("{module}/"))?
+        };
+        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+        let in_dir = |f: &&String| {
+            let f = f.as_str();
+            f.ends_with(".go") && f.starts_with(&prefix) && !f[prefix.len()..].contains('/')
+        };
+        let mut candidates: Vec<&String> = self.files.iter().filter(|f| in_dir(f) && !f.ends_with("_test.go")).collect();
+        if candidates.is_empty() {
+            candidates = self.files.iter().filter(in_dir).collect();
+        }
+        candidates.sort();
+        candidates.into_iter().next().cloned()
+    }
+
+    /// C/C++ `#include` path: relative to the including file, then project
+    /// root, then a deterministic suffix match (include-path style).
+    fn resolve_cpp(&self, specifier: &str, from_file: &str) -> Option<String> {
+        let spec = specifier.trim().trim_matches('"').trim_matches('<').trim_matches('>');
+        if spec.is_empty() {
+            return None;
+        }
+        let dir = parent_dir(from_file);
+        if !dir.is_empty() {
+            if let Some(found) = self.probe_exact(&format!("{dir}/{spec}")) {
+                return Some(found);
+            }
+        }
+        if let Some(found) = self.probe_exact(spec) {
+            return Some(found);
+        }
+        let suffix = format!("/{spec}");
+        let mut matches: Vec<&String> = self.files.iter().filter(|f| f.as_str().ends_with(&suffix)).collect();
+        matches.sort();
+        matches.into_iter().next().cloned()
+    }
+
+    fn probe_exact(&self, candidate: &str) -> Option<String> {
+        let norm = normalize_rel_path(candidate)?;
+        if norm.is_empty() {
+            return None;
+        }
+        if self.files.contains(&norm) {
+            Some(norm)
+        } else {
+            None
+        }
     }
 }
 
@@ -204,6 +303,21 @@ fn expand_candidates(norm: &str) -> Vec<String> {
         push(format!("{norm}/index{ext}"), &mut out);
     }
     out
+}
+
+/// Best-effort `module` path from the project's `go.mod`.
+fn load_go_module(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join("go.mod")).ok()?;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("module") {
+            let module = rest.trim().trim_matches('"');
+            if !module.is_empty() {
+                return Some(module.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn pattern_order(a: &str, b: &str) -> std::cmp::Ordering {
@@ -568,8 +682,10 @@ impl ResolveCtx {
         let mut binding_targets: HashMap<(String, String), Option<String>> = HashMap::new();
         {
             let mut stmt = conn.prepare(
-                "SELECT file_path, module_specifier, local_name, imported_name, kind
-                 FROM import_bindings ORDER BY file_path, id",
+                "SELECT b.file_path, b.module_specifier, b.local_name, b.imported_name, b.kind,
+                        COALESCE(f.language, '')
+                 FROM import_bindings b LEFT JOIN files f ON f.path = b.file_path
+                 ORDER BY b.file_path, b.id",
             )?;
             let rows = stmt.query_map([], |row| {
                 Ok((
@@ -580,14 +696,15 @@ impl ResolveCtx {
                         imported_name: row.get(3)?,
                         kind: row.get(4)?,
                     },
+                    row.get::<_, String>(5)?,
                 ))
             })?;
             for row in rows {
-                let (file, b) = row?;
+                let (file, b, lang) = row?;
                 let key = (file.clone(), b.module_specifier.clone());
-                if !binding_targets.contains_key(&key) {
-                    let target = resolver.resolve(&b.module_specifier, &file);
-                    binding_targets.insert(key, target);
+                if let std::collections::hash_map::Entry::Vacant(e) = binding_targets.entry(key) {
+                    let resolved = resolver.resolve_for_language(&b.module_specifier, &file, &lang);
+                    e.insert(resolved);
                 }
                 bindings_by_file.entry(file).or_default().push(b);
             }
@@ -1130,6 +1247,16 @@ pub fn resolve_all(conn: &Connection, root: &Path) -> Result<ResolveStats> {
     let resolver = ImportResolver::new(files, root);
     let mut stats = ResolveStats::default();
 
+    let mut file_lang: HashMap<String, String> = HashMap::new();
+    {
+        let mut stmt = conn.prepare("SELECT path, language FROM files ORDER BY path")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (path, lang) = row?;
+            file_lang.insert(path, lang);
+        }
+    }
+
     // ---- Pass 1: imports --------------------------------------------------
     let import_refs = load_pending_refs(conn, Some("imports"))?;
     for r in import_refs {
@@ -1138,7 +1265,8 @@ pub fn resolve_all(conn: &Connection, root: &Path) -> Result<ResolveStats> {
             .get(&source_file)
             .cloned()
             .unwrap_or_else(|| r.from_node_id.clone());
-        let target_path = resolver.resolve(&r.reference_name, &source_file);
+        let lang = file_lang.get(&source_file).map(|s| s.as_str()).unwrap_or("");
+        let target_path = resolver.resolve_for_language(&r.reference_name, &source_file, lang);
         let mut resolved = false;
         if let Some(target_path) = target_path {
             if let Some(target_id) = file_nodes.get(&target_path) {

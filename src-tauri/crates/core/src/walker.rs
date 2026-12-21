@@ -28,7 +28,7 @@ pub struct SourceFile {
     pub path: String,
     /// Absolute (or root-joined) path on disk.
     pub abs_path: PathBuf,
-    /// Language tag: `typescript`, `tsx`, `javascript`, `jsx`.
+    /// Language tag: `typescript`, `tsx`, `javascript`, `jsx`, `python`, `go`, `cpp`.
     pub language: String,
     pub size: u64,
     /// Modification time in unix milliseconds.
@@ -59,9 +59,19 @@ pub fn candidate_language(path: &str) -> Option<&'static str> {
         Some("jsx")
     } else if lower.ends_with(".js") || lower.ends_with(".mjs") || lower.ends_with(".cjs") {
         Some("javascript")
+    } else if lower.ends_with(".py") || lower.ends_with(".pyi") {
+        Some("python")
+    } else if lower.ends_with(".go") {
+        Some("go")
+    } else if ends_with_any(&lower, &[".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".h", ".c"]) {
+        Some("cpp")
     } else {
         None
     }
+}
+
+fn ends_with_any(lower: &str, exts: &[&str]) -> bool {
+    exts.iter().any(|e| lower.ends_with(e))
 }
 
 /// Language tag for a file path, or `None` if it should not be indexed.
