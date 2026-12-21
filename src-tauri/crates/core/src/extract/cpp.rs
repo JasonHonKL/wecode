@@ -144,6 +144,18 @@ impl<'a> CppExtractor<'a> {
         }
     }
 
+    /// Doc comment for a declaration, also accepting a comment above a
+    /// wrapping `template_declaration`.
+    fn doc_for(&self, node: Node) -> Option<String> {
+        if let Some(direct) = self.doc_before(node) {
+            return Some(direct);
+        }
+        match node.parent() {
+            Some(p) if p.kind() == "template_declaration" => self.doc_before(p),
+            _ => None,
+        }
+    }
+
     fn add_symbol(&mut self, spec: SymbolSpec) -> String {
         let mut qname = spec.qname_base.clone();
         let key = (qname.clone(), spec.kind.to_string());
@@ -259,15 +271,24 @@ impl<'a> CppExtractor<'a> {
         Ok(())
     }
 
-    /// Process declaration nodes in a translation unit, namespace body or
-    /// template declaration.
+    /// Process declaration nodes in a translation unit or namespace body,
+    /// unwrapping template declarations to their wrapped definition.
     fn process_declarations(&mut self, scope: Node, container_id: &str) {
         for node in scope.children(&mut scope.walk()) {
             let node = match node.kind() {
-                "template_declaration" => match find_child(node, "declaration") {
-                    Some(inner) => inner,
-                    None => continue,
-                },
+                "template_declaration" => {
+                    let inner: Option<Node> = {
+                        let mut cursor = node.walk();
+                        let found: Option<Node> = node
+                            .named_children(&mut cursor)
+                            .find(|n| n.kind() != "template_parameter_list");
+                        found
+                    };
+                    match inner {
+                        Some(inner) => inner,
+                        None => continue,
+                    }
+                }
                 "declaration"
                 | "function_definition"
                 | "class_specifier"
@@ -364,7 +385,7 @@ impl<'a> CppExtractor<'a> {
             return;
         }
         let body = node.child_by_field_name("body");
-        let doc = self.doc_before(node);
+        let doc = self.doc_for(node);
         let class_id = self.add_symbol(SymbolSpec {
             kind: "class",
             name: name.clone(),
@@ -400,18 +421,13 @@ impl<'a> CppExtractor<'a> {
         }
 
         if let Some(body) = body {
-            self.handle_class_body(body, &name, &class_id);
+            let default_visibility = if node.kind() == "struct_specifier" { "public" } else { "private" };
+            self.handle_class_body(body, &name, &class_id, default_visibility);
         }
     }
 
-    fn handle_class_body(&mut self, body: Node, class_name: &str, class_id: &str) {
-        // struct members default to public, class members to private.
-        let mut visibility = if self.last_class_keyword(body) == "struct" {
-            "public"
-        } else {
-            "private"
-        }
-        .to_string();
+    fn handle_class_body(&mut self, body: Node, class_name: &str, class_id: &str, default_visibility: &str) {
+        let mut visibility = default_visibility.to_string();
 
         for member in body.children(&mut body.walk()) {
             match member.kind() {
@@ -429,21 +445,6 @@ impl<'a> CppExtractor<'a> {
                 }
                 _ => {}
             }
-        }
-    }
-
-    /// The `class`/`struct` keyword introducing the body's owner (the body's
-    /// previous sibling chain stops at the name; use the body's parent text).
-    fn last_class_keyword(&self, body: Node) -> &'static str {
-        let parent = match body.parent() {
-            Some(p) => p,
-            None => return "class",
-        };
-        let head = self.slice(parent.start_byte(), parent.start_byte() + 16);
-        if head.trim_start().starts_with("struct") {
-            "struct"
-        } else {
-            "class"
         }
     }
 
@@ -596,7 +597,7 @@ impl<'a> CppExtractor<'a> {
             node.start_byte(),
             body.map(|b| b.start_byte()).unwrap_or(node.end_byte()),
         );
-        let doc = self.doc_before(node);
+        let doc = self.doc_for(node);
 
         // Out-of-line method definition: `void Widget::run() { ... }`.
         match declarator.child_by_field_name("declarator") {
@@ -680,17 +681,23 @@ impl<'a> CppExtractor<'a> {
             }
         }
 
-        // Variable declaration with initializer: `const int kMax = 10;`
+        // Variable declaration: `const int kMax = 10;` (init_declarator) and
+        // the initializer-less `int plain;` (bare identifier declarator).
         let is_const = node
             .children(&mut node.walk())
             .any(|c| c.kind() == "type_qualifier" && self.text(c).contains("const"));
         let declarators: Vec<Node> = node
             .children(&mut node.walk())
-            .filter(|c| c.kind() == "init_declarator")
+            .filter(|c| matches!(c.kind(), "init_declarator" | "identifier"))
             .collect();
         let doc = self.doc_before(node);
         for d in declarators {
-            let Some(name_node) = d.child_by_field_name("declarator") else {
+            let name_node = if d.kind() == "identifier" {
+                Some(d)
+            } else {
+                d.child_by_field_name("declarator")
+            };
+            let Some(name_node) = name_node else {
                 continue;
             };
             if name_node.kind() != "identifier" {

@@ -311,6 +311,9 @@ fn load_go_module(root: &Path) -> Option<String> {
     for line in text.lines() {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix("module") {
+            if !rest.starts_with(char::is_whitespace) {
+                continue;
+            }
             let module = rest.trim().trim_matches('"');
             if !module.is_empty() {
                 return Some(module.to_string());

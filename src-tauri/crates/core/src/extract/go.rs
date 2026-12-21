@@ -286,12 +286,13 @@ impl<'a> GoExtractor<'a> {
                 .children(&mut list.walk())
                 .filter(|c| c.kind() == "import_spec")
                 .collect(),
-            None => vec![node],
+            // Single-import form: `import "path"` has a direct import_spec child.
+            None => node
+                .children(&mut node.walk())
+                .filter(|c| c.kind() == "import_spec")
+                .collect(),
         };
         for spec in specs {
-            if spec.kind() != "import_spec" {
-                continue;
-            }
             let Some(path_node) = spec.child_by_field_name("path") else {
                 continue;
             };

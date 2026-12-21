@@ -663,7 +663,6 @@ impl<'a> PyExtractor<'a> {
         for child in named_children_vec(node) {
             self.scan_refs(child, &next_owner, next_class.as_deref());
         }
-        // Comments are unnamed extras; walk them for refs only at no cost — skipped.
     }
 
     fn emit_call_ref(&mut self, func: Node, owner: &str, class_ctx: Option<&str>) {

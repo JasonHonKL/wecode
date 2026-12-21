@@ -3040,16 +3040,27 @@ func main() {
 }
 "#;
 
+const GO_OTHER: &str = r#"package other
+
+import "example.com/app/pkg/util"
+
+// Use calls the util package through a single-form import.
+func Use() int {
+	return util.DoThing(2)
+}
+"#;
+
 #[test]
 fn go_indexing_symbols_docs_and_resolution() {
     let project = tempfile::tempdir().unwrap();
     write_file(project.path(), "go.mod", GO_MOD);
     write_file(project.path(), "main.go", GO_MAIN);
     write_file(project.path(), "pkg/util/util.go", GO_UTIL);
+    write_file(project.path(), "pkg/other/other.go", GO_OTHER);
     let dbdir = tempfile::tempdir().unwrap();
     let db = dbdir.path().join("graph.db");
     let summary = index_project(project.path(), &db, &|_| {}).unwrap();
-    assert_eq!(summary.files_indexed, 2);
+    assert_eq!(summary.files_indexed, 3);
 
     let db = db.as_path();
     let root = project.path();
@@ -3105,6 +3116,14 @@ fn go_indexing_symbols_docs_and_resolution() {
     // Constructor-style composite literal creates an instantiates ref.
     let new_greeter_id = node_id_in_file(db, "NewGreeter", "function", "main.go");
     assert!(edge_conf(db, &new_greeter_id, &greeter_id, "instantiates").is_some());
+
+    // Single-form import (`import "path"`, no parens) also resolves and links.
+    let other_file = node_id_in_file(db, "pkg/other/other.go", "file", "pkg/other/other.go");
+    assert!(edge_conf(db, &other_file, &util_file, "imports").is_some());
+    let use_id = node_id_in_file(db, "Use", "function", "pkg/other/other.go");
+    let use_fn = get_node(db, root, &use_id).unwrap();
+    assert_eq!(use_fn.node.docstring.as_deref(), Some("Use calls the util package through a single-form import."));
+    assert!(edge_conf(db, &use_id, &do_thing_id, "calls").is_some());
 }
 
 const CPP_WIDGET_H: &str = r#"#pragma once
@@ -3128,9 +3147,23 @@ protected:
 struct Point {
     int x;
 };
+
+// A generic box.
+template <typename T>
+struct Box {
+    T value;
+};
+
+template <typename T>
+T identity(T x) {
+    return x;
+}
 "#;
 
 const CPP_MAIN_CPP: &str = r#"#include "widget.h"
+
+int plain;
+int initialized = 5;
 
 void helper(int x) {
 }
@@ -3218,4 +3251,23 @@ fn cpp_indexing_symbols_docs_and_resolution() {
     // included header.
     let main_fn_id = node_id_in_file(db, "main", "function", "src/main.cpp");
     assert!(edge_conf(db, &main_fn_id, &widget_id, "references").is_some());
+
+    // Initializer-less variable declarations produce nodes.
+    let plain_id = node_id_in_file(db, "plain", "variable", "src/main.cpp");
+    let plain = get_node(db, root, &plain_id).unwrap();
+    assert_eq!(plain.node.signature.as_deref(), Some("int plain"));
+    assert!(node_id_in_file(db, "initialized", "variable", "src/main.cpp").len() > 0);
+
+    // Template declarations are unwrapped: struct + member, function.
+    let box_id = node_id_in_file(db, "Box", "class", "include/widget.h");
+    let box_node = get_node(db, root, &box_id).unwrap();
+    assert_eq!(box_node.node.docstring.as_deref(), Some("A generic box."));
+    let box_members: Vec<String> = box_node
+        .outgoing
+        .iter()
+        .filter(|r| r.edge.kind == "contains")
+        .map(|r| r.node.qualified_name.clone())
+        .collect();
+    assert!(box_members.contains(&"Box.value".to_string()), "{box_members:?}");
+    assert!(node_id_in_file(db, "identity", "function", "include/widget.h").len() > 0);
 }
