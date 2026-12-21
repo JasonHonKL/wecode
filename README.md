@@ -19,9 +19,6 @@ cargo test -p wecode-core -p wecode-explain -p wecode --manifest-path src-tauri/
 npm run build            # typecheck + frontend build
 ```
 
-UI-only development without the Rust backend: `npm run dev` and open `http://localhost:1420/?mock=1`
-(in-browser fixture backend, dev builds only).
-
 Real-agent smoke test (uses your installed CLI, ignored by default):
 
 ```bash

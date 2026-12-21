@@ -16,7 +16,7 @@ export interface HarnessSnapshot {
   title: string | null;
   loading: boolean;
   error: string | null;
-  /** True when the native embedded webview rejected (browser preview / mock). */
+  /** True when the native embedded webview rejected (browser preview). */
   unavailable: boolean;
   unavailableMessage: string | null;
   /** Increments on explicit Retry to re-attempt the native webview call. */

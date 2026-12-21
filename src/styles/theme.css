@@ -338,7 +338,6 @@ html[data-calm="true"] .topbar .view-tab > span {
   display: inline;
 }
 
-html[data-calm="true"] .tac-sector:hover,
 html[data-calm="true"] .review-return-pill:hover {
   transform: none;
 }

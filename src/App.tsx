@@ -9,22 +9,21 @@ import { errMsg } from "./lib/format";
 import { fetchNodeDetail, resolveFileNodeId } from "./lib/nodes";
 import { normalizeFolderPath, normalizeTree } from "./lib/tree";
 import { loadLastView, saveLastView } from "./lib/lastLocation";
-import { refreshOpenPrs, toggleWatchPanel, useAgentWorkspace } from "./lib/agentWorkspace";
+import { refreshOpenPrs, resetOpenPrs } from "./lib/pullRequests";
 import { useI18n } from "./i18n";
 import type { AgentId, Citation, NodeRef } from "./types/wire";
 import type { ToastItem, ToastKind, ViewId } from "./types/ui";
-import { AgentWatchPanel } from "./components/AgentWatchPanel";
 import { BootErrorScreen, BootSplash, Landing } from "./components/Landing";
 import { IndexProgressStrip, IndexSummaryBanner } from "./components/IndexStatus";
 import { Inspector } from "./components/Inspector";
 import { EmptySymbolView, FolderOnGraphPlaceholder } from "./components/Placeholders";
+import { PullRequestsPanel } from "./components/PullRequestsPanel";
 import { SearchPalette } from "./components/SearchPalette";
 import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { HarnessPanel } from "./components/harness/HarnessPanel";
 import { TopBar } from "./components/TopBar";
-import { AgentPlanGraphView } from "./components/views/AgentPlanGraphView";
 import type { FlowLaunch } from "./components/views/FlowView";
 import { resetReviewSession } from "./lib/reviewSession";
 
@@ -132,9 +131,8 @@ function AppRoot() {
   const mapState = useMap(mapKey);
 
   const { selection, select, close, back, forward, reset, canBack, canForward } = useSelectionHistory();
-  const agentWs = useAgentWorkspace();
+  const [prPanelOpen, setPrPanelOpen] = useState(false);
   const [activeView, setActiveView] = useState<ViewId>("graph");
-  const [showStatsOverview, setShowStatsOverview] = useState(false);
   // One-shot handoff from Agents → Review (preselected worktree, keyed by nonce).
   const [reviewWorktree, setReviewWorktree] = useState<{ path: string; nonce: number } | null>(
     null,
@@ -204,18 +202,7 @@ function AppRoot() {
     [tree, project?.name],
   );
 
-  // Load open GitHub pull requests whenever a project is opened or switched.
-  useEffect(() => {
-    if (!project?.root) return;
-    void refreshOpenPrs();
-  }, [project?.root, projectEpoch]);
-
-  // Calm mode starts each project with fewer panels; the user can still reopen Agents & PR manually.
   const calmMode = Boolean(settings.ui?.calmMode);
-  useEffect(() => {
-    if (!calmMode || !project?.root) return;
-    toggleWatchPanel(false);
-  }, [calmMode, project?.root, projectEpoch]);
 
   // Reset navigation state when the open project changes.
   const prevRootRef = useRef<string | null>(null);
@@ -227,6 +214,12 @@ function AppRoot() {
     if (!rootChanged && !epochChanged) return;
     prevRootRef.current = root;
     prevEpochRef.current = projectEpoch;
+    // Loaded here rather than in the panel: child effects run first, so a
+    // panel-owned load on project switch would be discarded by the reset.
+    if (rootChanged) {
+      resetOpenPrs();
+      if (root) void refreshOpenPrs();
+    }
     reset();
     setActiveView("graph");
     setReviewWorktree(null);
@@ -445,26 +438,6 @@ function AppRoot() {
     [selectNode, pushToast],
   );
 
-  const focusFileInGraph = useCallback(
-    async (filePath: string) => {
-      let id = getCachedFileNodeId(filePath) ?? null;
-      if (!id) {
-        try {
-          id = await resolveFileNodeId(filePath);
-        } catch (e) {
-          pushToast("error", `Couldn’t locate file node for graph: ${errMsg(e)}`);
-          return;
-        }
-      }
-      if (!id) {
-        pushToast("info", `No file node found for ${filePath}.`);
-        return;
-      }
-      selectNode(id, { view: "graph" });
-    },
-    [selectNode, pushToast],
-  );
-
   const citationSeqRef = useRef(0);
   const navigateCitation = useCallback(
     async (c: Citation) => {
@@ -562,8 +535,7 @@ function AppRoot() {
     },
     [selectFolder],
   );
-  const showAgentPlanGraph = useCallback(() => {
-    setShowStatsOverview(false);
+  const showProjectOverview = useCallback(() => {
     setActiveView("graph");
     close();
   }, [close]);
@@ -582,7 +554,7 @@ function AppRoot() {
             focusId={selection.id}
             onRefocus={selectNodeStay}
             onOpenSymbol={openSymbol}
-            onBackToPlanGraph={showAgentPlanGraph}
+            onShowOverview={showProjectOverview}
           />
         );
       } else if (selection?.kind === "folder") {
@@ -592,17 +564,6 @@ function AppRoot() {
             projectName={project.name}
             onOpenMap={() => setActiveView("map")}
             onShowOverview={close}
-          />
-        );
-      } else if (!showStatsOverview) {
-        mainContent = (
-          <AgentPlanGraphView
-            key={`plan-graph:${refreshTick}`}
-            map={mapState.map}
-            mapLoading={mapState.loading}
-            onFocusNodeNeighborhood={(nodeId) => selectNode(nodeId, { view: "graph" })}
-            onOpenSymbolCode={openSymbol}
-            onShowProjectOverview={() => setShowStatsOverview(true)}
           />
         );
       } else {
@@ -623,7 +584,6 @@ function AppRoot() {
             isMac={isMac}
             anyAgent={installedAgents.length > 0}
             refreshTick={refreshTick}
-            onShowAgentPlanGraph={() => setShowStatsOverview(false)}
           />
         );
       }
@@ -751,6 +711,8 @@ function AppRoot() {
           inspectorCollapsed={inspectorCollapsed}
           onToggleInspector={toggleInspector}
           hasSelection={Boolean(selection)}
+          prPanelOpen={prPanelOpen}
+          onTogglePrPanel={() => setPrPanelOpen((v) => !v)}
         />
 
         <div className="workspace-banners">
@@ -825,28 +787,20 @@ function AppRoot() {
             </div>
           </main>
 
-          {!focusMode && agentWs.panelOpen ? (
-            <AgentWatchPanel
+          {!focusMode && prPanelOpen ? (
+            <PullRequestsPanel
               hasSelection={Boolean(selection)}
-              onSwitchToInspector={() => toggleWatchPanel(false)}
-              onShowPlanGraph={showAgentPlanGraph}
-              onOpenFile={(filePath) => {
-                void openFileNode(filePath, null);
-              }}
-              onFocusFileInGraph={(filePath) => {
-                void focusFileInGraph(filePath);
-              }}
-              onSelectFolder={(folderPath) => {
-                selectFolder(folderPath, { view: "map" });
-              }}
+              onSwitchToInspector={() => setPrPanelOpen(false)}
+              onClose={() => setPrPanelOpen(false)}
             />
           ) : null}
 
-          {!focusMode && selection && !inspectorCollapsed && !agentWs.panelOpen ? (
+          {!focusMode && selection && !inspectorCollapsed && !prPanelOpen ? (
             <Inspector
               key={`inspector:${refreshTick}`}
               selection={selection}
               onCollapse={() => setInspectorCollapsed(true)}
+              onOpenPullRequests={() => setPrPanelOpen(true)}
               agents={agents}
               agentsLoading={agentsLoading}
               agentsError={agentsError}
@@ -869,7 +823,7 @@ function AppRoot() {
             />
           ) : null}
 
-          {!focusMode && selection && inspectorCollapsed && !agentWs.panelOpen ? (
+          {!focusMode && selection && inspectorCollapsed && !prPanelOpen ? (
             <button
               type="button"
               className="inspector-rail"

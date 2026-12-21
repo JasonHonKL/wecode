@@ -96,10 +96,10 @@ interface GraphViewProps {
   focusId: string;
   onRefocus: (id: string) => void;
   onOpenSymbol: (id: string) => void;
-  onBackToPlanGraph?: () => void;
+  onShowOverview?: () => void;
 }
 
-function GraphCanvas({ focusId, onRefocus, onOpenSymbol, onBackToPlanGraph }: GraphViewProps) {
+function GraphCanvas({ focusId, onRefocus, onOpenSymbol, onShowOverview }: GraphViewProps) {
   const { t, lang } = useI18n();
   const theme = useResolvedTheme();
   const { detail, loading, error, reload } = useNodeDetail(focusId);
@@ -336,14 +336,14 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol, onBackToPlanGraph }: Gr
 
       <div className="graph-toolbar">
         <div className="graph-toolbar-row">
-          {onBackToPlanGraph ? (
+          {onShowOverview ? (
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={onBackToPlanGraph}
-              title="Back to full Agent Pre-Change Node Plan Graph"
+              onClick={onShowOverview}
+              title="Back to the project overview"
             >
-              <ArrowLeft size={12} /> Agent Plan Graph
+              <ArrowLeft size={12} /> {t("Show overview")}
             </button>
           ) : null}
           <span className="graph-toolbar-title">{t("Neighborhood")}</span>

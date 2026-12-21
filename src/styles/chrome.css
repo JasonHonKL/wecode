@@ -1,0 +1,373 @@
+/* ==========================================================================
+   UI chrome: TopBar layout, compact file-tree guides, pull requests panel
+   ========================================================================== */
+
+/* ---------- TopBar flex layout (prevents Search from overlapping View tabs) ---------- */
+
+.topbar {
+  gap: 8px;
+}
+
+.topbar-tabs {
+  margin-left: auto;
+  margin-right: auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.topbar-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.topbar-search {
+  position: static !important;
+  left: auto !important;
+  top: auto !important;
+  transform: none !important;
+  width: clamp(148px, 14vw, 220px);
+  flex-shrink: 0;
+}
+
+@media (max-width: 1260px) {
+  .topbar-search {
+    width: 32px !important;
+    padding: 0 !important;
+    justify-content: center;
+  }
+  .topbar-search-text,
+  .topbar-kbd {
+    display: none !important;
+  }
+  .view-tab {
+    padding: 0 8px;
+  }
+}
+
+@media (max-width: 980px) {
+  .view-tab span {
+    display: none;
+  }
+
+  .view-tab.is-active span {
+    display: inline;
+  }
+
+  .topbar-watch-btn span:not(.topbar-watch-badge) {
+    display: none;
+  }
+}
+
+/* ---------- TopBar pull requests toggle ---------- */
+
+.topbar-watch-btn {
+  position: relative;
+  background: var(--paper-3);
+  border-color: var(--hairline);
+  color: var(--ink-2);
+}
+
+.topbar-watch-btn:hover {
+  background: var(--paper-4);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.topbar-watch-btn.is-active {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.topbar-watch-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  color: var(--muted);
+}
+
+.topbar-watch-btn.is-active .topbar-watch-badge {
+  color: var(--accent-strong);
+  border-color: var(--accent-line);
+}
+
+.icon-btn--xs {
+  width: 22px;
+  height: 22px;
+}
+
+.icon-btn.is-toggled {
+  background: var(--accent-dim);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.tree-row {
+  position: relative;
+}
+
+.tree-guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tree-guide-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline-soft);
+  opacity: 0.7;
+}
+
+.tree-seg-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* ---------- Pull requests panel ---------- */
+
+.prs-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prs-topbar-icon {
+  color: var(--accent);
+}
+
+.prs-scroll {
+  padding-top: 12px;
+}
+
+.prs-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  margin-bottom: 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+}
+
+.prs-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.prs-hero-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.prs-hero-summary {
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--muted);
+}
+
+/* ---------- Live GitHub pull requests ---------- */
+
+.prs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prs-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px;
+  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+}
+
+.prs-card-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.prs-state {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+
+.prs-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.prs-branches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.prs-branches code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--teal);
+  background: var(--paper-inset);
+  padding: 1px 4px;
+  border-radius: 2px;
+  overflow-wrap: anywhere;
+}
+
+.prs-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.prs-stats .is-add,
+.prs-file .is-add {
+  color: var(--green);
+  font-family: var(--font-mono);
+}
+
+.prs-stats .is-del,
+.prs-file .is-del {
+  color: var(--red);
+  font-family: var(--font-mono);
+}
+
+.prs-files {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 7px;
+  border-radius: 3px;
+  border: 1px solid var(--hairline-soft);
+  background: var(--paper-inset);
+}
+
+.prs-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.prs-file > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prs-more {
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.prs-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.prs-wt,
+.prs-nowt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.prs-wt {
+  color: var(--teal);
+}
+
+.prs-nowt {
+  color: var(--faint);
+}
+
+.prs-open {
+  padding: 0 2px;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--accent-strong);
+}
+
+.prs-empty {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 11px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--hairline);
+  background: var(--paper-2);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.prs-empty .link-btn {
+  margin-left: auto;
+}
+
+.prs-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: var(--radius);
+  border: 1px solid var(--red-line);
+  background: var(--red-dim);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.prs-alert-icon {
+  color: var(--red);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.prs-error strong {
+  display: block;
+  color: var(--red);
+  margin-bottom: 3px;
+}
+
+.prs-error-detail {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin-bottom: 5px;
+}

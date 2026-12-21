@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Code2,
   FolderOpen,
+  Github,
   GitPullRequest,
   GraduationCap,
   House,
@@ -28,7 +29,7 @@ import { getModelForAgent, useAppSettings } from "../lib/appSettings";
 import { toggleHarness, useHarness } from "../lib/harnessStore";
 import { agentDisplayName } from "../lib/format";
 import { usePopover } from "../hooks/usePopover";
-import { getPathConflicts, toggleWatchPanel, useAgentWorkspace } from "../lib/agentWorkspace";
+import { useOpenPrs } from "../lib/pullRequests";
 import type { AgentId, AgentInfo } from "../types/wire";
 import type { ViewId } from "../types/ui";
 import { useI18n } from "../i18n";
@@ -69,6 +70,8 @@ interface TopBarProps {
   onToggleInspector: () => void;
   /** Whether there is an active selection for the inspector to show. */
   hasSelection?: boolean;
+  prPanelOpen: boolean;
+  onTogglePrPanel: () => void;
 }
 
 export function TopBar({
@@ -94,14 +97,15 @@ export function TopBar({
   inspectorCollapsed,
   onToggleInspector,
   hasSelection = true,
+  prPanelOpen,
+  onTogglePrPanel,
 }: TopBarProps) {
   const { t } = useI18n();
   const project = usePopover<HTMLDivElement>();
   const harness = useHarness();
   // Subscribe so the model portion of the chip updates as soon as settings change.
   useAppSettings();
-  const agentWs = useAgentWorkspace();
-  const conflictCount = getPathConflicts(agentWs.agents).size;
+  const { prs } = useOpenPrs();
 
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
@@ -340,17 +344,14 @@ export function TopBar({
 
         <button
           type="button"
-          className={`btn btn-sm topbar-watch-btn${agentWs.panelOpen ? " is-active" : ""}`}
-          onClick={() => toggleWatchPanel()}
-          title="Toggle Multi-Agent PR & Review Path Coordinator"
-          aria-pressed={agentWs.panelOpen}
+          className={`btn btn-sm topbar-watch-btn${prPanelOpen ? " is-active" : ""}`}
+          onClick={onTogglePrPanel}
+          title="Toggle the GitHub pull requests panel"
+          aria-pressed={prPanelOpen}
         >
-          <GitPullRequest size={13} />
-          <span>Agents &amp; PR</span>
-          <span className="topbar-watch-badge">{agentWs.agents.length}</span>
-          {conflictCount > 0 ? (
-            <span className="topbar-conflict-dot" title={`${conflictCount} overlapping path(s)`} />
-          ) : null}
+          <Github size={13} />
+          <span>Pull requests</span>
+          {prs.length > 0 ? <span className="topbar-watch-badge">{prs.length}</span> : null}
         </button>
       </div>
     </header>
