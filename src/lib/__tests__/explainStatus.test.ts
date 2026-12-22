@@ -16,6 +16,9 @@ describe("explainStatus", () => {
       "正在阅读代码并生成解释…",
     );
     expect(friendlyExplainStatus("cached", "fallback")).toBe("已读取已保存的解释");
+    expect(friendlyExplainStatus("running agent", "fallback", "ask")).toBe(
+      "正在阅读代码并撰写回答…",
+    );
     expect(friendlyExplainStatus("Asking opencode…", "fallback")).toBe("Asking opencode…");
     expect(friendlyExplainStatus("", "fallback")).toBe("fallback");
     expect(friendlyExplainStatus(null, "fallback")).toBe("fallback");

@@ -983,7 +983,7 @@ export function AskPanel({
               {streaming.running ? (
                 <span className="stream-meta">
                   <LoaderCircle size={11} className="spin" />{" "}
-                  {friendlyExplainStatus(streaming.status, t("Thinking…"))} · {elapsed}s
+                  {friendlyExplainStatus(streaming.status, t("Thinking…"), "ask")} · {elapsed}s
                 </span>
               ) : null}
               {streaming.cancelled ? (

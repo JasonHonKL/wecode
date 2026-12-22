@@ -1,6 +1,7 @@
 // Simplified Chinese strings for the Explain streaming/status improvements.
 export const zhExplain: Record<string, string> = {
   "Reading the code and drafting the explanation…": "正在阅读代码并生成解释…",
+  "Reading the code and writing an answer…": "正在阅读代码并撰写回答…",
   "Loaded from the saved brief": "已读取已保存的解释",
   "Usually takes 15–40 seconds. You can keep reading while it runs, or cancel and try a faster model.":
     "通常需要 15–40 秒。生成期间可以继续阅读，也可以取消后换用更快的模型。",

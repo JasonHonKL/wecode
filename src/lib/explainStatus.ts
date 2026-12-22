@@ -8,12 +8,15 @@ import { t } from "../i18n";
 export function friendlyExplainStatus(
   raw: string | null | undefined,
   fallback: string,
+  mode: "explain" | "ask" = "explain",
 ): string {
   const value = (raw ?? "").trim();
   if (!value) return fallback;
   const lower = value.toLowerCase();
   if (lower === "running agent" || lower === "running" || lower === "thinking") {
-    return t("Reading the code and drafting the explanation…");
+    return mode === "ask"
+      ? t("Reading the code and writing an answer…")
+      : t("Reading the code and drafting the explanation…");
   }
   if (lower === "cached") {
     return t("Loaded from the saved brief");

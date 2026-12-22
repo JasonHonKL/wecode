@@ -60,13 +60,16 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
   );
 
   const trimmed = text.trim();
+  // Opening the dropdown with an already-selected model should show the full list to browse,
+  // not filter everything else away. Only a newly typed query filters the suggestions.
+  const showingStored = trimmed.length > 0 && trimmed === storedValue.trim();
 
   const filtered = useMemo(() => {
     if (suggestions.length === 0) return [];
-    if (!trimmed) return suggestions;
+    if (!trimmed || showingStored) return suggestions;
     const q = trimmed.toLowerCase();
     return suggestions.filter((m) => m.toLowerCase().includes(q));
-  }, [suggestions, trimmed]);
+  }, [suggestions, trimmed, showingStored]);
 
   const exactSuggestion = useMemo(() => {
     if (!trimmed) return null;

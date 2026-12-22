@@ -292,7 +292,7 @@ export function ReviewPrPurpose({
   const running = Boolean(run?.running);
   const canExplain = Boolean(selectedAgent) && !running;
   const showEmptyCta =
-    !running &&
+    !run &&
     !freshRecord &&
     !stale &&
     (phase === "empty" || phase === "error");
