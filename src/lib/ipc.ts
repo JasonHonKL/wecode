@@ -256,8 +256,22 @@ export const getReviewFile = (worktreePath: string, filePath: string) =>
 /** Open GitHub pull requests for the current project repository (via the local `gh` CLI). */
 export const listOpenPrs = () => invoke<OpenPullRequest[]>("list_open_prs", {});
 
+/** Open a project file in the user's editor CLI at an optional 1-based line/column. */
+export const openInEditor = (filePath: string, line?: number | null, column?: number | null) =>
+  invoke<string>("open_in_editor", { filePath, line: line ?? null, column: column ?? null });
+
 export function onIndexProgress(handler: (p: IndexProgress) => void): Promise<UnlistenFn> {
   return listen<IndexProgress>("index:progress", (e) => handler(e.payload));
+}
+
+/** Fired after the workspace watcher finishes a debounced incremental sync. */
+export interface IndexSyncedEvent {
+  root: string;
+  summary: IndexSummary;
+}
+
+export function onIndexSynced(handler: (e: IndexSyncedEvent) => void): Promise<UnlistenFn> {
+  return listen<IndexSyncedEvent>("index:synced", (e) => handler(e.payload));
 }
 
 export function onExplainEvent(handler: (e: ExplainEvent) => void): Promise<UnlistenFn> {

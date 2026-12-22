@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -68,10 +69,16 @@ pub fn open_project(app: AppHandle, state: State<'_, AppState>, path: String) ->
     );
 
     let info = project_info(&project);
+    let watched_root = project.root.clone();
+    let watched_db = project.db_path.clone();
     let mut guard = state.project.lock().map_err(|_| "project state poisoned".to_string())?;
     *guard = Some(project);
     drop(guard);
-    let _ = app;
+    if info.indexed {
+        let _ = crate::watcher::watch(app, &watched_root, &watched_db);
+    } else {
+        crate::watcher::stop();
+    }
     Ok(info)
 }
 
@@ -81,16 +88,53 @@ pub async fn index_project(
     state: State<'_, AppState>,
 ) -> Result<wecode_core::IndexSummary, String> {
     let project = current_project(&state)?;
+    let root = project.root.clone();
+    let db_path = project.db_path.clone();
+    let watch_root = project.root.clone();
+    let watch_db = project.db_path.clone();
     let emitter_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        // Serialize manual indexing with background watcher syncs.
+        let _guard = crate::watcher::sync_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // Throttle IPC progress events (~100ms or phase boundaries) so large
+        // repos don't flood the webview with thousands of events.
+        let progress_state = std::sync::Mutex::new((
+            String::new(),
+            Instant::now() - Duration::from_millis(200),
+        ));
         let on_progress = move |p: wecode_core::IndexProgress| {
-            let _ = emitter_app.emit("index:progress", &p);
+            let should_emit = {
+                let Ok(mut state) = progress_state.lock() else {
+                    return;
+                };
+                let phase_changed = state.0 != p.phase;
+                let boundary = p.current == 0 || p.current >= p.total;
+                if phase_changed || boundary || state.1.elapsed() >= Duration::from_millis(100) {
+                    state.0 = p.phase.clone();
+                    state.1 = Instant::now();
+                    true
+                } else {
+                    false
+                }
+            };
+            if should_emit {
+                let _ = emitter_app.emit("index:progress", &p);
+            }
         };
-        wecode_core::index_project(&project.root, &project.db_path, &on_progress)
+        wecode_core::index_project(&root, &db_path, &on_progress)
             .map_err(|e| format!("Indexing failed: {e}"))
     })
     .await
-    .map_err(|e| format!("Indexing task failed: {e}"))?
+    .map_err(|e| format!("Indexing task failed: {e}"))?;
+    match result {
+        Ok(summary) => {
+            let _ = crate::watcher::watch(app, &watch_root, &watch_db);
+            Ok(summary)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 #[tauri::command]
@@ -124,6 +168,17 @@ pub fn get_source(
 ) -> Result<wecode_core::SourceCode, String> {
     let project = current_project(&state)?;
     wecode_core::get_source(&project.root, &path, start, end).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_in_editor(
+    state: State<'_, AppState>,
+    file_path: String,
+    line: Option<u32>,
+    column: Option<u32>,
+) -> Result<String, String> {
+    let project = current_project(&state)?;
+    crate::ide::open_in_editor(&project.root, &file_path, line, column)
 }
 
 #[tauri::command]

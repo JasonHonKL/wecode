@@ -1400,6 +1400,83 @@ fn jsconfig_baseurl_with_js_files() {
 }
 
 #[test]
+fn nested_tsconfig_and_go_module_workspace_resolution() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    write_file(
+        root,
+        "tsconfig.json",
+        r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@root/*": ["root-src/*"] } } }"#,
+    );
+    write_file(root, "root-src/shared.ts", "export function shared() { return 1; }\n");
+    write_file(
+        root,
+        "src/app.ts",
+        "import { shared } from \"@root/shared\";\nexport function rootApp() { return shared(); }\n",
+    );
+    write_file(
+        root,
+        "packages/web/tsconfig.json",
+        r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"], "@root/*": ["src/*"] } } }"#,
+    );
+    write_file(
+        root,
+        "packages/web/src/feature.ts",
+        "export function feature() { return 2; }\n",
+    );
+    write_file(
+        root,
+        "packages/web/src/page.ts",
+        "import { feature } from \"@/feature\";\nexport function page() { return feature(); }\n",
+    );
+
+    // Nested Go module workspace member.
+    write_file(root, "go.mod", "module example.com/root\n\ngo 1.22\n");
+    write_file(
+        root,
+        "pkg/rootutil/util.go",
+        "package rootutil\n\nfunc RootHelper() int { return 1 }\n",
+    );
+    write_file(
+        root,
+        "rootmain.go",
+        "package main\n\nimport \"example.com/root/pkg/rootutil\"\n\nfunc RootUse() int { return rootutil.RootHelper() }\n",
+    );
+    write_file(root, "services/api/go.mod", "module example.com/api\n\ngo 1.22\n");
+    write_file(
+        root,
+        "services/api/pkg/util/util.go",
+        "package util\n\nfunc ApiHelper() int { return 2 }\n",
+    );
+    write_file(
+        root,
+        "services/api/main.go",
+        "package main\n\nimport \"example.com/api/pkg/util\"\n\nfunc Use() int { return util.ApiHelper() }\n",
+    );
+
+    let dbdir = tempfile::tempdir().unwrap();
+    let db = dbdir.path().join("graph.db");
+    let summary = index_project(root, &db, &|_| {}).unwrap();
+    assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+
+    // Each file uses its nearest tsconfig paths mapping.
+    let root_shared = node_id_in_file(&db, "shared", "function", "root-src/shared.ts");
+    let web_feature = node_id_in_file(&db, "feature", "function", "packages/web/src/feature.ts");
+    let root_app = node_id_in_file(&db, "rootApp", "function", "src/app.ts");
+    let page = node_id_in_file(&db, "page", "function", "packages/web/src/page.ts");
+    assert_eq!(edge_conf(&db, &root_app, &root_shared, "calls"), Some(0.9));
+    assert_eq!(edge_conf(&db, &page, &web_feature, "calls"), Some(0.9));
+
+    // Each Go file resolves imports against its nearest go.mod module.
+    let root_helper = node_id_in_file(&db, "RootHelper", "function", "pkg/rootutil/util.go");
+    let root_use = node_id_in_file(&db, "RootUse", "function", "rootmain.go");
+    assert_eq!(edge_conf(&db, &root_use, &root_helper, "calls"), Some(0.9));
+    let api_helper = node_id_in_file(&db, "ApiHelper", "function", "services/api/pkg/util/util.go");
+    let api_use = node_id_in_file(&db, "Use", "function", "services/api/main.go");
+    assert_eq!(edge_conf(&db, &api_use, &api_helper, "calls"), Some(0.9));
+}
+
+#[test]
 fn import_resolver_unit_cases() {
     use resolve::{normalize_rel_path, ImportResolver};
     use std::collections::HashSet;
@@ -3544,6 +3621,250 @@ fn rust_indexing_symbols_docs_and_resolution() {
     let helpers_file = node_id_in_file(db, "src/greet/helpers.rs", "file", "src/greet/helpers.rs");
     let greet_file = node_id_in_file(db, "src/greet.rs", "file", "src/greet.rs");
     assert!(edge_conf(db, &greet_file, &helpers_file, "imports").is_some());
+}
+
+#[test]
+fn incremental_index_reuses_unchanged_files_and_cleans_deleted_ones() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    let math_v1 = r#"export function add(a: number, b: number) { return a + b; }
+export function mul(a: number, b: number) { return a * b; }
+"#;
+    let greet_v1 = r#"import { add } from "./math";
+
+export function greet(n: number) {
+  return add(n, 1);
+}
+
+export function unused(n: number) {
+  return n;
+}
+"#;
+    let main_v1 = r#"import { greet } from "./lib/greet";
+
+export function run() {
+  return greet(1);
+}
+"#;
+    write_file(root, "src/lib/math.ts", math_v1);
+    write_file(root, "src/lib/greet.ts", greet_v1);
+    write_file(root, "src/main.ts", main_v1);
+
+    let dbdir = tempfile::tempdir().unwrap();
+    let db = dbdir.path().join("graph.db");
+    let first = index_project(root, &db, &|_| {}).unwrap();
+    assert_eq!(first.files_indexed, 3);
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+
+    let add_id = node_id_in_file(&db, "add", "function", "src/lib/math.ts");
+    let mul_id = node_id_in_file(&db, "mul", "function", "src/lib/math.ts");
+    let greet_id = node_id_in_file(&db, "greet", "function", "src/lib/greet.ts");
+    let run_id = node_id_in_file(&db, "run", "function", "src/main.ts");
+    assert_eq!(edge_conf(&db, &greet_id, &add_id, "calls"), Some(0.9));
+    assert_eq!(edge_conf(&db, &run_id, &greet_id, "calls"), Some(0.9));
+
+    let greet_updated = |db: &Path, id: &str| -> i64 {
+        conn(db)
+            .query_row(
+                "SELECT updated_at FROM nodes WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let math_before = greet_updated(&db, &add_id);
+    let greet_before = greet_updated(&db, &greet_id);
+    let run_before = greet_updated(&db, &run_id);
+
+    // No-op sync reuses every file (no node timestamps change).
+    let noop = index_project_incremental(root, &db, &|_| {}).unwrap();
+    assert_eq!(noop.files_indexed, first.files_indexed);
+    assert_eq!(noop.nodes, first.nodes);
+    assert_eq!(noop.edges, first.edges);
+    assert_eq!(noop.unresolved, first.unresolved);
+    assert_eq!(greet_updated(&db, &add_id), math_before);
+    assert_eq!(greet_updated(&db, &greet_id), greet_before);
+    assert_eq!(greet_updated(&db, &run_id), run_before);
+
+    std::thread::sleep(std::time::Duration::from_millis(8));
+    write_file(
+        root,
+        "src/lib/greet.ts",
+        r#"import { add } from "./math";
+
+export function greet(n: number) {
+  return add(n, 2);
+}
+
+export function unused(n: number) {
+  return n;
+}
+"#,
+    );
+    let inc1 = index_project_incremental(root, &db, &|_| {}).unwrap();
+    assert!(inc1.errors.is_empty(), "{:?}", inc1.errors);
+    assert_eq!(inc1.files_indexed, 3);
+    assert_eq!(inc1.nodes, first.nodes);
+    assert_eq!(inc1.edges, first.edges);
+    assert_eq!(inc1.unresolved, first.unresolved);
+    assert!(greet_updated(&db, &greet_id) > greet_before);
+    assert_eq!(greet_updated(&db, &add_id), math_before);
+    assert_eq!(greet_updated(&db, &run_id), run_before);
+    assert_eq!(edge_conf(&db, &greet_id, &add_id, "calls"), Some(0.9));
+    assert_eq!(edge_conf(&db, &run_id, &greet_id, "calls"), Some(0.9));
+
+    // Replacing a symbol in a first-party file drops stale nodes and re-links refs.
+    std::thread::sleep(std::time::Duration::from_millis(8));
+    write_file(
+        root,
+        "src/lib/math.ts",
+        r#"export function add(a: number, b: number) { return a + b; }
+// mul replaced below
+export function sub(a: number, b: number) { return a - b; }
+"#,
+    );
+    let inc2 = index_project_incremental(root, &db, &|_| {}).unwrap();
+    assert!(inc2.errors.is_empty(), "{:?}", inc2.errors);
+    let sub_id = node_id_in_file(&db, "sub", "function", "src/lib/math.ts");
+    assert_ne!(sub_id, mul_id);
+    let mul_left: i64 = conn(&db)
+        .query_row("SELECT COUNT(*) FROM nodes WHERE id = ?1", params![mul_id], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mul_left, 0);
+    assert_eq!(edge_conf(&db, &greet_id, &add_id, "calls"), Some(0.9));
+
+    // Adding a file creates its nodes and resolves imports against existing modules.
+    std::thread::sleep(std::time::Duration::from_millis(8));
+    write_file(
+        root,
+        "src/lib/extra.ts",
+        r#"import { sub } from "./math";
+
+export function run2() {
+  return sub(3, 1);
+}
+"#,
+    );
+    let inc3 = index_project_incremental(root, &db, &|_| {}).unwrap();
+    assert!(inc3.errors.is_empty(), "{:?}", inc3.errors);
+    assert_eq!(inc3.files_indexed, 4);
+    let run2_id = node_id_in_file(&db, "run2", "function", "src/lib/extra.ts");
+    assert_eq!(edge_conf(&db, &run2_id, &sub_id, "calls"), Some(0.9));
+
+    // Deleting a file removes its symbols/edges and turns remaining refs into failures.
+    std::thread::sleep(std::time::Duration::from_millis(8));
+    fs::remove_file(root.join("src/lib/greet.ts")).unwrap();
+    let inc4 = index_project_incremental(root, &db, &|_| {}).unwrap();
+    assert!(inc4.errors.is_empty(), "{:?}", inc4.errors);
+    assert_eq!(inc4.files_indexed, 3);
+    let greet_left: i64 = conn(&db)
+        .query_row(
+            "SELECT COUNT(*) FROM nodes WHERE file_path = 'src/lib/greet.ts'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(greet_left, 0);
+    assert_eq!(edge_conf(&db, &run_id, &greet_id, "calls"), None);
+    let failed_greet: i64 = conn(&db)
+        .query_row(
+            "SELECT COUNT(*) FROM unresolved_refs WHERE status = 'failed' AND reference_name = 'greet' AND file_path = 'src/main.ts'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(failed_greet, 1);
+
+    // Incremental state matches a clean full rebuild of the final project.
+    let fresh_db = dbdir.path().join("fresh.db");
+    let fresh = index_project(root, &fresh_db, &|_| {}).unwrap();
+    assert_eq!(inc4.files_indexed, fresh.files_indexed);
+    assert_eq!(inc4.nodes, fresh.nodes);
+    assert_eq!(inc4.edges, fresh.edges);
+    assert_eq!(inc4.unresolved, fresh.unresolved);
+    let node_ids = |path: &Path| -> Vec<String> {
+        let c = conn(path);
+        let mut stmt = c.prepare("SELECT id FROM nodes ORDER BY id").unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    };
+    assert_eq!(node_ids(&db), node_ids(&fresh_db));
+    let edge_tuples = |path: &Path| -> Vec<(String, String, String, i64, Option<i64>, i64)> {
+        let c = conn(path);
+        let mut stmt = c
+            .prepare(
+                "SELECT source, target, kind, CAST(confidence * 1000 AS INTEGER), line, col
+                 FROM edges ORDER BY source, target, kind, line, col",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get::<_, Option<i64>>(5)?.unwrap_or(-1)))
+            })
+            .unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    };
+    assert_eq!(edge_tuples(&db), edge_tuples(&fresh_db));
+}
+
+#[test]
+fn schema_migration_versions_db_and_preserves_explain_tables() {
+    let project = fixture_project();
+    let dbdir = tempfile::tempdir().unwrap();
+    let db = dbdir.path().join("graph.db");
+    index_project(project.path(), &db, &|_| {}).unwrap();
+
+    // Simulate an older generation database that predates extracted_refs and
+    // already contains explain-owned data.
+    {
+        let c = conn(&db);
+        assert_eq!(
+            c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            store::DB_USER_VERSION
+        );
+        c.execute_batch(
+            "DROP TABLE extracted_refs;
+             PRAGMA user_version = 1;
+             CREATE TABLE annotations (id TEXT PRIMARY KEY, note TEXT NOT NULL);
+             INSERT INTO annotations(id, note) VALUES ('keep-me', 'survives');",
+        )
+        .unwrap();
+    }
+
+    let summary = index_project_incremental(project.path(), &db, &|_| {}).unwrap();
+    assert!(summary.errors.is_empty(), "{:?}", summary.errors);
+    let c = conn(&db);
+    assert_eq!(
+        c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        store::DB_USER_VERSION
+    );
+    let extracted_table: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='extracted_refs'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(extracted_table, 1);
+    let note: String = c
+        .query_row("SELECT note FROM annotations WHERE id='keep-me'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(note, "survives");
+
+    // An extractor-version change also transparently triggers a full rebuild.
+    c.execute(
+        "UPDATE meta SET value = 'legacy-extractor' WHERE key = 'extractor_version'",
+        [],
+    )
+    .unwrap();
+    let rebuilt = index_project_incremental(project.path(), &db, &|_| {}).unwrap();
+    assert_eq!(rebuilt.files_indexed, summary.files_indexed);
+    let version: String = c
+        .query_row("SELECT value FROM meta WHERE key='extractor_version'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, store::EXTRACTOR_VERSION);
 }
 
 #[test]

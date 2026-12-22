@@ -16,7 +16,9 @@ pub mod walker;
 pub use model::*;
 
 pub use diff::diff_graphs;
-pub use indexer::{has_index, index_project, IndexOptions, IndexProgress, IndexSummary};
+pub use indexer::{
+    has_index, index_project, index_project_incremental, IndexOptions, IndexProgress, IndexSummary,
+};
 pub use query::{
     find_path, folder_content_hash, folder_files, get_call_flow, get_entry_paths, get_entry_points,
     get_file_node, get_file_tree, get_impact, get_learn_graph, get_map, get_node, get_nodes_by_ids,
