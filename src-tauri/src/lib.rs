@@ -4,6 +4,7 @@ pub mod harness;
 pub mod ide;
 pub mod learn;
 pub mod rules;
+pub mod swarm;
 pub mod watcher;
 pub mod worktree;
 
@@ -292,6 +293,13 @@ pub fn run() {
             commands::submit_pr_review,
             commands::predict_prompt_paths,
             commands::list_open_prs,
+            commands::get_swarm_store,
+            commands::get_swarm_checkpoint,
+            commands::create_swarm_mission,
+            commands::set_swarm_mission_status,
+            commands::refresh_swarm_mission,
+            commands::set_swarm_unit_sector,
+            commands::all_stop_swarm,
             commands::list_agent_runs,
             commands::start_agent_run,
             commands::stop_agent_run,

@@ -4,7 +4,9 @@ import { kindLabel, shortenPath } from "../../lib/format";
 import { edgeColor, edgeLabel } from "../../lib/kindMeta";
 import { t, useI18n } from "../../i18n";
 import { changeKindLabel } from "../../lib/prReview";
+import { RISK_REASON_LABELS, RISK_TIER_LABELS, riskReasonsText } from "../../lib/reviewTriage";
 import type { ReviewGraphLayout, ReviewLayoutEdge, ReviewLayoutNode } from "../../lib/reviewLayout";
+import type { ReviewRiskAssessment } from "../../types/wire";
 import { KindGlyph } from "../KindGlyph";
 import { PathText } from "../PathText";
 
@@ -18,6 +20,8 @@ interface ReviewGraphProps {
   explainedIds?: Set<string>;
   /** Isolated focus fallback → switch to the All changes overview. */
   onSeeAllChanges?: () => void;
+  /** Risk assessment keyed by symbol id (risk dots + titles on changed cards). */
+  riskById?: Map<string, ReviewRiskAssessment>;
 }
 
 function safeIdPart(value: string): string {
@@ -34,13 +38,18 @@ function neighborTitle(item: ReviewLayoutNode): string {
   ].join("\n");
 }
 
-function changedTitle(item: ReviewLayoutNode): string {
+function changedTitle(item: ReviewLayoutNode, risk?: ReviewRiskAssessment): string {
   const node = item.node;
   return [
     `${node.qualifiedName || node.name} — ${changeKindLabel(item.change ?? "modified")}`,
+    risk
+      ? `${risk.tier.toUpperCase()} risk · ${risk.score} · ${riskReasonsText(risk) || RISK_REASON_LABELS.leaf_helper}`
+      : null,
     `${node.filePath}:${node.startLine}`,
     t("Click to focus this change"),
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 /**
@@ -53,6 +62,7 @@ export function ReviewGraph({
   onFocusSymbol,
   explainedIds,
   onSeeAllChanges,
+  riskById,
 }: ReviewGraphProps) {
   const { t: tr } = useI18n();
   const rawUid = useId();
@@ -191,6 +201,7 @@ export function ReviewGraph({
       {layout.nodes.map((item) => {
         const node = item.node;
         const loc = `${node.filePath}:${node.startLine}`;
+        const risk = riskById?.get(node.id) ?? null;
 
         if (item.role === "focus") {
           const change = item.change ?? "modified";
@@ -205,11 +216,22 @@ export function ReviewGraph({
                 name: node.name,
                 change: changeKindLabel(change),
               })}
-              title={[node.qualifiedName || node.name, loc].join("\n")}
+              title={[
+                node.qualifiedName || node.name,
+                risk ? `${tr(RISK_TIER_LABELS[risk.tier])} · ${risk.score}` : null,
+                loc,
+              ]
+                .filter(Boolean)
+                .join("\n")}
             >
               <div className="review-gnode-top">
                 <span className="review-gnode-tags">
                   <span className={`review-gbadge is-${change}`}>{changeKindLabel(change)}</span>
+                  {risk ? (
+                    <span className={`review-risk-pill is-${risk.tier}`} title={riskReasonsText(risk)}>
+                      {risk.tier}
+                    </span>
+                  ) : null}
                   {explained ? (
                     <span className="review-explained-dot" title={tr("Explanation ready")}>
                       <Sparkles size={9} aria-hidden="true" />
@@ -275,7 +297,7 @@ export function ReviewGraph({
             className="review-gnode review-gnode--all"
             style={{ left: item.x, top: item.y, width: item.w, height: item.h }}
             onClick={() => onFocusSymbol(node.id)}
-            title={changedTitle(item)}
+            title={changedTitle(item, risk ?? undefined)}
             aria-label={tr("Focus the {change} symbol {name}", {
               change: changeKindLabel(change),
               name: node.name,
@@ -284,6 +306,9 @@ export function ReviewGraph({
             <span className="review-gnode-top">
               <span className="review-gnode-tags">
                 <span className={`review-gbadge is-${change}`}>{changeKindLabel(change)}</span>
+                {risk ? (
+                  <span className={`review-risk-dot is-${risk.tier}`} title={riskReasonsText(risk)} aria-hidden="true" />
+                ) : null}
                 {explained ? (
                   <span className="review-explained-dot" title={tr("Explanation ready")}>
                     <Sparkles size={9} aria-hidden="true" />

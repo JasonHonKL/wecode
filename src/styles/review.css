@@ -5290,3 +5290,670 @@ button.review-gnode:focus-visible {
     max-width: 100%;
   }
 }
+
+/* ==========================================================================
+   Risk-ranked review triage + Executive Sitrep
+   ========================================================================== */
+
+.review-risk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--hairline);
+  background: var(--paper-2);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.review-risk-pill.is-high {
+  color: var(--red);
+  border-color: var(--red-line);
+  background: var(--red-dim);
+}
+
+.review-risk-pill.is-medium {
+  color: var(--amber);
+  border-color: var(--amber-line);
+  background: var(--amber-dim);
+}
+
+.review-risk-pill.is-low {
+  color: var(--green);
+  border-color: var(--green-line);
+  background: var(--green-dim);
+}
+
+.review-risk-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.review-risk-dot.is-high {
+  background: var(--red);
+}
+
+.review-risk-dot.is-medium {
+  background: var(--amber);
+}
+
+.review-risk-dot.is-low {
+  background: var(--green);
+}
+
+.review-sitrep {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background:
+    linear-gradient(180deg, var(--paper-2), var(--paper)),
+    repeating-linear-gradient(90deg, transparent 0 39px, color-mix(in srgb, var(--hairline) 30%, transparent) 39px 40px);
+}
+
+.review-sitrep-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.review-sitrep-sub {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.review-sitrep-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.review-sitrep-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.review-sitrep-item {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--paper) 82%, transparent);
+}
+
+.review-sitrep-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.review-sitrep-item p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.review-sitrep-muted {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.review-sitrep-flows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.review-flow-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 5px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: var(--paper-2);
+  font-size: 9.5px;
+  color: var(--ink-3);
+}
+
+.review-flow-chip span {
+  font-family: var(--font-mono);
+  color: var(--accent);
+}
+
+.review-sitrep-proof-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 11px;
+}
+
+.review-triage {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--paper);
+}
+
+.review-triage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.review-triage-sub {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.review-shortcut-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.review-shortcut-hints kbd {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 4px;
+  margin-right: 2px;
+  border: 1px solid var(--hairline-strong);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-align: center;
+}
+
+.review-triage-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.review-triage-group {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  padding: 6px 8px;
+}
+
+.review-triage-group.is-high {
+  border-color: var(--red-line);
+}
+
+.review-triage-group.is-medium {
+  border-color: var(--amber-line);
+}
+
+.review-triage-group.is-low {
+  border-color: var(--hairline);
+  background: color-mix(in srgb, var(--paper-2) 65%, transparent);
+}
+
+.review-triage-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.review-triage-low-summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.review-triage-low-summary::-webkit-details-marker {
+  display: none;
+}
+
+.review-triage-low-chev {
+  transition: transform 120ms var(--ease);
+}
+
+.review-triage-low[open] .review-triage-low-chev {
+  transform: rotate(180deg);
+}
+
+.review-triage-count {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--paper-3);
+  border: 1px solid var(--hairline);
+  font-size: 9px;
+  color: var(--ink-3);
+}
+
+.review-triage-group-hint {
+  margin-left: auto;
+  font-size: 9px;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+  font-family: var(--font-sans);
+}
+
+.review-triage-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.review-triage-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 5px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: var(--paper);
+}
+
+.review-triage-item:hover {
+  border-color: var(--hairline);
+}
+
+.review-triage-item.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-wash);
+}
+
+.review-triage-item.is-reviewed .review-triage-name {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.review-triage-check {
+  flex-shrink: 0;
+}
+
+.review-triage-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+
+.review-triage-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.review-triage-name {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-triage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.review-triage-loc {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.review-triage-flow {
+  color: var(--ink-3);
+}
+
+.review-triage-stats {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.review-triage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 8px 0 0;
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.review-triage-legend span::before {
+  content: "· ";
+}
+
+.review-risk-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.review-risk-reasons {
+  color: var(--ink-2);
+}
+
+.review-risk-fan {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--faint);
+}
+
+.review-detail-note-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 9.5px;
+  color: var(--accent);
+}
+
+.review-send-fix-btn {
+  border-color: var(--amber-line);
+  background: var(--amber-dim);
+  color: var(--amber);
+}
+
+.review-fix-banner {
+  border-color: var(--green-line);
+  background: var(--green-dim);
+  color: var(--green);
+}
+
+.review-fix-error {
+  border-color: var(--amber-line);
+  background: var(--amber-dim);
+  color: var(--amber);
+}
+
+html[data-calm="true"] .review-triage-low-chev {
+  transition: none;
+}
+
+@media (max-width: 1180px) {
+  .review-sitrep-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .review-shortcut-hints {
+    display: none;
+  }
+  .review-triage-group-hint {
+    display: none;
+  }
+}
+
+/* ---------------------- Semantic cross-file hunk groups ------------------- */
+
+.review-flow-chip {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.review-flow-chip:hover {
+  border-color: var(--accent-line);
+  color: var(--ink);
+}
+
+.review-flows {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--paper);
+}
+
+.review-flows-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.review-flows-sub {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.review-flows-total {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.review-flows-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
+}
+
+.review-flow-card {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  overflow: hidden;
+}
+
+.review-flow-card.has-high {
+  border-color: var(--red-line);
+}
+
+.review-flow-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 9px;
+  cursor: pointer;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+}
+
+.review-flow-head::-webkit-details-marker {
+  display: none;
+}
+
+.review-flow-chev {
+  transition: transform 120ms var(--ease);
+}
+
+.review-flow-card[open] .review-flow-chev {
+  transform: rotate(180deg);
+}
+
+.review-flow-title {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.review-flow-count {
+  padding: 0 5px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--paper-3);
+  font-size: 9px;
+  color: var(--ink-3);
+}
+
+.review-flows-stats {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.review-flow-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px 7px;
+  border-bottom: 1px dashed var(--hairline);
+  font-size: 9.5px;
+  color: var(--muted);
+}
+
+.review-flow-file {
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--ink-3);
+}
+
+.review-flow-file-more {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--faint);
+}
+
+.review-flow-items {
+  list-style: none;
+  margin: 0;
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.review-flow-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 3px;
+  padding: 2px 3px;
+}
+
+.review-flow-item.is-active {
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+
+.review-flow-item.is-reviewed .review-flow-item-name {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.review-flow-item-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-flow-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.review-flow-item-name {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-flow-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  font-size: 9.5px;
+  color: var(--muted);
+}
+
+.review-flow-item-meta code {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink-3);
+}
+
+.review-flow-item-stats {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  flex-shrink: 0;
+}
+
+html[data-calm="true"] .review-flow-chev {
+  transition: none;
+}

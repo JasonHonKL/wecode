@@ -128,6 +128,7 @@ export function ReviewNotes({ note, onSave }: ReviewNotesProps) {
           className="review-note-textarea"
           rows={3}
           maxLength={REVIEW_NOTE_MAX_CHARS}
+          data-review-note-input="true"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}

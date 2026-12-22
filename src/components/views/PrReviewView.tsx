@@ -28,7 +28,18 @@ import {
   getReviewOverview,
   listReviewBranches,
   listWorktrees,
+  runReviewChecks,
 } from "../../lib/ipc";
+import { startRun, useAgentsList } from "../../lib/agentsStore";
+import { useActiveSwarmMission } from "../../lib/swarmStore";
+import {
+  applyValidationToRisk,
+  buildFixOrderPrompt,
+  buildTriageGroups,
+  groupSymbolsByFlow,
+  rankSymbolsByRisk,
+  reviewShortcutAction,
+} from "../../lib/reviewTriage";
 import {
   countChangeKinds,
   countReviewNotes,
@@ -62,7 +73,7 @@ import {
   useOpenPrs,
 } from "../../lib/pullRequests";
 import { normalizeGitHubBaseName, resolvePrBaseRef } from "../../lib/githubPr";
-import { layoutAllChanges, layoutFocusGraph, sortSymbolChanges } from "../../lib/reviewLayout";
+import { layoutAllChanges, layoutFocusGraph } from "../../lib/reviewLayout";
 import {
   cacheReviewOverview,
   cancelReviewBatch,
@@ -90,7 +101,9 @@ import type {
   PrReviewOutcome,
   ReviewCommit,
   ReviewOverviewPayload,
+  ReviewValidation,
   Settings,
+  SymbolChange,
   WorktreeInfo,
 } from "../../types/wire";
 import { FlowViewport, MIN_ALL_FIT_SCALE } from "../flow/FlowViewport";
@@ -104,7 +117,9 @@ import { ReviewGraphFullscreen } from "../review/ReviewGraphFullscreen";
 import { ReviewNewWorktree } from "../review/ReviewNewWorktree";
 import { ReviewPrChip } from "../review/ReviewPrChip";
 import { ReviewPrPurpose } from "../review/ReviewPrPurpose";
+import { ReviewSemanticGroups } from "../review/ReviewSemanticGroups";
 import { ReviewSubmitDialog } from "../review/ReviewSubmitDialog";
+import { ReviewTriageQueue } from "../review/ReviewTriageQueue";
 import { useDismiss } from "../review/overlayHooks";
 
 /** Legible floor for automatic Focus-node fit (keeps the focused change centered + readable). */
@@ -162,12 +177,16 @@ function normalizeOverview(payload: ReviewOverviewPayload | null | undefined): R
   const edges = Array.isArray(payload?.edges)
     ? payload.edges.filter((e) => e && e.source && e.target)
     : [];
+  const risk = Array.isArray(payload?.risk)
+    ? payload.risk.filter((r) => r && r.symbolId && r.tier)
+    : [];
   return {
     base: payload?.base?.trim() || "main",
     files,
     symbols,
     neighbors,
     edges,
+    risk,
   };
 }
 
@@ -267,6 +286,15 @@ export function PrReviewView({
     nonce: number;
   } | null>(null);
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
+  const [checks, setChecks] = useState<ReviewValidation | null>(null);
+  const [checksLoading, setChecksLoading] = useState(false);
+  const [checksError, setChecksError] = useState<string | null>(null);
+  const [fixSendingId, setFixSendingId] = useState<string | null>(null);
+  const [fixRunId, setFixRunId] = useState<string | null>(null);
+  const [fixBanner, setFixBanner] = useState<string | null>(null);
+  const [fixError, setFixError] = useState<string | null>(null);
+  const activeMission = useActiveSwarmMission();
+  const agentRuns = useAgentsList();
 
   const reviewViewRef = useRef<HTMLDivElement | null>(null);
   const restoredScrollRef = useRef(false);
@@ -506,6 +534,34 @@ export function PrReviewView({
     };
   }, [selectedPath, requestedBase, refreshTick, nonce]);
 
+  // Deterministic pre-review verification proof (rules run instantly, no agent).
+  useEffect(() => {
+    if (!selectedPath) {
+      setChecks(null);
+      setChecksLoading(false);
+      setChecksError(null);
+      return;
+    }
+    let alive = true;
+    setChecksLoading(true);
+    setChecksError(null);
+    runReviewChecks(selectedPath, effectiveBase || null)
+      .then((result) => {
+        if (!alive) return;
+        setChecks(result ?? null);
+        setChecksLoading(false);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setChecks(null);
+        setChecksError(errMsg(e));
+        setChecksLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedPath, effectiveBase, overviewRev, refreshTick, nonce]);
+
   // Reset per-worktree view state only when the worktree actually changes (not on restored mounts).
   useEffect(() => {
     if (prevSelectedPathRef.current === selectedPath) return;
@@ -537,6 +593,11 @@ export function PrReviewView({
     setDetailFlash(0);
     setOtherFlash(null);
     setScrollRequest(null);
+    setChecks(null);
+    setFixBanner(null);
+    setFixError(null);
+    setFixSendingId(null);
+    setFixRunId(null);
   }, [selectedPath]);
 
   useEffect(() => {
@@ -564,13 +625,40 @@ export function PrReviewView({
 
   /* ------------------------------ derived data ----------------------------- */
 
-  const orderedSymbols = useMemo(
-    () => (currentOverview ? sortSymbolChanges(currentOverview.symbols) : []),
-    [currentOverview],
+  const riskMap = useMemo(
+    () => applyValidationToRisk(currentOverview, checks),
+    [currentOverview, checks],
   );
+  const rankedSymbols = useMemo(() => {
+    if (!currentOverview) return [];
+    return rankSymbolsByRisk({
+      ...currentOverview,
+      risk: Array.from(riskMap.values()),
+    });
+  }, [currentOverview, riskMap]);
+  const orderedSymbols = useMemo(
+    () => rankedSymbols.map((item) => item.symbol),
+    [rankedSymbols],
+  );
+  const triageGroups = useMemo(
+    () =>
+      currentOverview
+        ? buildTriageGroups({ ...currentOverview, risk: Array.from(riskMap.values()) })
+        : [],
+    [currentOverview, riskMap],
+  );
+  const flowGroups = useMemo(() => groupSymbolsByFlow(rankedSymbols), [rankedSymbols]);
+  const riskCounts = useMemo(() => {
+    const counts = { high: 0, medium: 0, low: 0 };
+    for (const item of rankedSymbols) {
+      const tier = item.risk.tier;
+      if (tier in counts) counts[tier] += 1;
+    }
+    return counts;
+  }, [rankedSymbols]);
   const defaultFocusId = useMemo(
-    () => pickDefaultFocusSymbol(currentOverview)?.node.id ?? null,
-    [currentOverview],
+    () => rankedSymbols[0]?.symbol.node.id ?? pickDefaultFocusSymbol(currentOverview)?.node.id ?? null,
+    [rankedSymbols, currentOverview],
   );
   const activeFocusId = useMemo(() => {
     if (!currentOverview) return null;
@@ -856,6 +944,162 @@ export function PrReviewView({
     setFocusId(id);
     setGraphMode("focus");
   };
+
+  /** One-click "Fix this" loop: dispatch the reviewer's private note to a worker in this worktree. */
+  const handleSendFix = useCallback(
+    async (symbol: SymbolChange, note: string) => {
+      const trimmed = note.trim();
+      setFixError(null);
+      setFixBanner(null);
+      if (!selectedWorktree || !selectedAgent) {
+        setFixError(t("Install a coding agent first."));
+        return;
+      }
+      if (!trimmed) {
+        setFixError(t("Add a private note before sending a fix order."));
+        return;
+      }
+      const risk = riskMap.get(symbol.node.id) ?? null;
+      const pathNorm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+      const owningUnit = activeMission?.units.find(
+        (u) => pathNorm(u.worktreePath) === pathNorm(selectedWorktree.path),
+      );
+      const fixAgent = (owningUnit?.agent || selectedAgent) as AgentId;
+      const fixModel = owningUnit ? owningUnit.model ?? null : model ?? null;
+      setFixSendingId(symbol.node.id);
+      try {
+        const run = await startRun({
+          title: `Fix: ${symbol.node.name}`,
+          prompt: buildFixOrderPrompt({
+            worktreePath: selectedWorktree.path,
+            branch: selectedWorktree.branch || selectedWorktree.relativePath,
+            symbolName: symbol.node.name,
+            qualifiedName: symbol.node.qualifiedName,
+            filePath: symbol.node.filePath,
+            line: symbol.node.startLine,
+            note: trimmed,
+            riskTier: risk?.tier ?? null,
+            reasons: risk?.reasons ?? [],
+          }),
+          worktreePath: selectedWorktree.path,
+          agent: fixAgent,
+          model: fixModel,
+          missionId: activeMission?.status === "active" ? activeMission.id : undefined,
+          role: activeMission?.status === "active" ? "engineer" : undefined,
+          sectorPaths:
+            activeMission?.status === "active"
+              ? owningUnit && owningUnit.sectorPaths.length > 0
+                ? owningUnit.sectorPaths
+                : [symbol.node.filePath]
+              : undefined,
+        });
+        setFixBanner(
+          t("Fix order sent to {agent} in {branch}", {
+            agent: run.agent,
+            branch: selectedWorktree.branch || selectedWorktree.relativePath,
+          }),
+        );
+        setFixRunId(run.id);
+      } catch (e) {
+        setFixError(errMsg(e));
+      } finally {
+        setFixSendingId(null);
+      }
+    },
+    [selectedWorktree, selectedAgent, model, activeMission, t, riskMap],
+  );
+
+  // When a dispatched fix worker settles, re-run deterministic checks + refresh review overview automatically.
+  useEffect(() => {
+    if (!fixRunId) return;
+    const run = agentRuns.runs.find((r) => r.id === fixRunId);
+    if (!run || (run.status !== "succeeded" && run.status !== "failed" && run.status !== "cancelled")) {
+      return;
+    }
+    setFixRunId(null);
+    if (run.status === "succeeded") {
+      setFixBanner(t("Fix worker finished — review changes and checks refreshed."));
+    } else if (run.status === "failed") {
+      setFixError(run.error || t("Fix worker failed."));
+    }
+    reload();
+  }, [fixRunId, agentRuns.runs, reload, t]);
+
+  // Single-key triage loop: J/K navigate risk queue, V reviewed, C note, R fix order, A approve/PR.
+  useEffect(() => {
+    if (!selectedWorktree) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? "";
+      const typing =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean(target?.isContentEditable);
+      const action = reviewShortcutAction(e.key, {
+        typing,
+        modifier: e.metaKey || e.ctrlKey || e.altKey,
+      });
+      if (!action) return;
+      if (action === "next") {
+        e.preventDefault();
+        stepFocus(1);
+        return;
+      }
+      if (action === "prev") {
+        e.preventDefault();
+        stepFocus(-1);
+        return;
+      }
+      if (action === "toggle_reviewed") {
+        if (!focusSymbol) return;
+        e.preventDefault();
+        toggleReviewed(symbolReviewId(focusSymbol.node.id));
+        return;
+      }
+      if (action === "note") {
+        e.preventDefault();
+        const existing = document.querySelector<HTMLTextAreaElement>("[data-review-note-input]");
+        if (existing) {
+          existing.focus();
+        } else {
+          document.querySelector<HTMLButtonElement>(".review-note-add")?.click();
+          window.setTimeout(() => {
+            document.querySelector<HTMLTextAreaElement>("[data-review-note-input]")?.focus();
+          }, 0);
+        }
+        return;
+      }
+      if (action === "send_fix") {
+        if (!focusSymbol) return;
+        e.preventDefault();
+        const note = notes[symbolReviewId(focusSymbol.node.id)] ?? "";
+        if (note.trim()) {
+          void handleSendFix(focusSymbol, note);
+        } else {
+          setFixError(t("Add a private note before sending a fix order."));
+        }
+        return;
+      }
+      if (action === "approve") {
+        e.preventDefault();
+        if (matchingPr) setSubmitReviewOpen(true);
+        else if (hasChanges) setCreatePrOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    selectedWorktree,
+    focusSymbol,
+    orderedSymbols,
+    focusIdx,
+    notes,
+    handleSendFix,
+    matchingPr,
+    hasChanges,
+    reviewed,
+  ]);
 
   const handleNextUnreviewed = () => {
     if (!currentOverview || reviewItems.length === 0 || allReviewed) return;
@@ -1550,6 +1794,36 @@ export function PrReviewView({
                 </button>
               </div>
             ) : null}
+            {fixBanner ? (
+              <div className="banner review-banner review-fix-banner" role="status">
+                <Check size={14} aria-hidden="true" />
+                <span className="banner-grow">{fixBanner}</span>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--sm"
+                  onClick={() => setFixBanner(null)}
+                  title={t("Dismiss")}
+                  aria-label={t("Dismiss")}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            ) : null}
+            {fixError ? (
+              <div className="banner banner--warn review-banner review-fix-error" role="alert">
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span className="banner-grow">{fixError}</span>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--sm"
+                  onClick={() => setFixError(null)}
+                  title={t("Dismiss")}
+                  aria-label={t("Dismiss")}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            ) : null}
 
             {overviewError ? (
               <div className="banner banner--error review-banner review-overview-error" role="alert">
@@ -1680,6 +1954,158 @@ export function PrReviewView({
                   </div>
                 ) : null}
 
+                <section className="review-sitrep" aria-label={t("Executive sitrep")}>
+                  <div className="review-sitrep-head">
+                    <div>
+                      <div className="section-label">{t("Executive sitrep")}</div>
+                      <p className="review-sitrep-sub">
+                        {t("Why it changed, blast radius and verification proof before the diff.")}
+                      </p>
+                    </div>
+                    <div className="review-sitrep-badges">
+                      {riskCounts.high > 0 ? (
+                        <span className="review-risk-pill is-high">
+                          {t("High")} {riskCounts.high}
+                        </span>
+                      ) : null}
+                      {riskCounts.medium > 0 ? (
+                        <span className="review-risk-pill is-medium">
+                          {t("Medium")} {riskCounts.medium}
+                        </span>
+                      ) : null}
+                      {riskCounts.low > 0 ? (
+                        <span className="review-risk-pill is-low">
+                          {t("Low")} {riskCounts.low}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="review-sitrep-grid">
+                    <div className="review-sitrep-item">
+                      <div className="review-sitrep-label">{t("Intent")}</div>
+                      <p>
+                        {purposeText?.trim()
+                          ? purposeText.trim().split("\n")[0]
+                          : t("Reviewing {n} changed symbols across {f} files.", {
+                              n: orderedSymbols.length,
+                              f: currentOverview.files.length,
+                            })}
+                      </p>
+                    </div>
+                    <div className="review-sitrep-item">
+                      <div className="review-sitrep-label">{t("What changed")}</div>
+                      <p>
+                        {t("{n} symbol(s) · {f} file(s) · +{add} −{del}", {
+                          n: orderedSymbols.length,
+                          f: currentOverview.files.length,
+                          add: currentOverview.files.reduce((sum, f) => sum + (f.additions ?? 0), 0),
+                          del: currentOverview.files.reduce((sum, f) => sum + (f.deletions ?? 0), 0),
+                        })}
+                      </p>
+                      {flowGroups.length > 0 ? (
+                        <div className="review-sitrep-flows">
+                          {flowGroups.slice(0, 4).map((g) => (
+                            <button
+                              key={g.id}
+                              type="button"
+                              className="review-flow-chip"
+                              onClick={() =>
+                                document
+                                  .getElementById(`review-flow-${g.id}`)
+                                  ?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" })
+                              }
+                              title={t("Jump to {flow}", { flow: t(g.label) })}
+                            >
+                              {t(g.label)} <span>{g.symbols.length}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="review-sitrep-item">
+                      <div className="review-sitrep-label">{t("Verification proof")}</div>
+                      {checksLoading ? (
+                        <p className="review-sitrep-muted">
+                          <LoaderCircle size={11} className="spin" aria-hidden="true" />{" "}
+                          {t("Running deterministic rules…")}
+                        </p>
+                      ) : checksError ? (
+                        <p className="review-sitrep-muted">
+                          {t("Checks unavailable: {error}", { error: checksError })}
+                        </p>
+                      ) : checks ? (
+                        <p>
+                          {checks.passed
+                            ? t("Rules passed")
+                            : t("Rules need attention")}{" "}
+                          · {t("{passed} passed · {failed} failed · {total} total", {
+                            passed: checks.results.filter((r) => r.status === "pass").length,
+                            failed: checks.results.filter((r) => r.status === "fail").length,
+                            total: checks.results.length,
+                          })}
+                        </p>
+                      ) : (
+                        <p className="review-sitrep-muted">{t("No rule results yet")}</p>
+                      )}
+                      <div className="review-sitrep-proof-actions">
+                        <button type="button" className="link-btn" onClick={onOpenRules}>
+                          {t("Rules")}
+                        </button>
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => {
+                            if (!selectedPath) return;
+                            setChecksLoading(true);
+                            setChecksError(null);
+                            void runReviewChecks(selectedPath, effectiveBase || null)
+                              .then((r) => setChecks(r ?? null))
+                              .catch((e) => setChecksError(errMsg(e)))
+                              .finally(() => setChecksLoading(false));
+                          }}
+                        >
+                          {t("Re-run")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                {triageGroups.length > 0 ? (
+                  <ReviewTriageQueue
+                    groups={triageGroups}
+                    activeFocusId={activeFocusId}
+                    reviewed={reviewed}
+                    onSelect={(id) => {
+                      focusFromAll(id);
+                      setScrollRequest((prev) => ({
+                        kind: "detail",
+                        nonce: (prev?.nonce ?? 0) + 1,
+                      }));
+                    }}
+                    onToggleReviewed={toggleReviewed}
+                    reviewIdFor={symbolReviewId}
+                  />
+                ) : null}
+
+                {flowGroups.length > 0 ? (
+                  <ReviewSemanticGroups
+                    groups={flowGroups}
+                    riskMap={riskMap}
+                    activeFocusId={activeFocusId}
+                    reviewed={reviewed}
+                    reviewIdFor={symbolReviewId}
+                    onSelect={(id) => {
+                      focusFromAll(id);
+                      setScrollRequest((prev) => ({
+                        kind: "detail",
+                        nonce: (prev?.nonce ?? 0) + 1,
+                      }));
+                    }}
+                    onToggleReviewed={toggleReviewed}
+                  />
+                ) : null}
+
                 <ReviewPrPurpose
                   key={`${selectedWorktree.path}:${lang}:${effectiveBase}`}
                   worktreePath={selectedWorktree.path}
@@ -1796,6 +2222,7 @@ export function PrReviewView({
                                   onFocusSymbol={focusFromAll}
                                   explainedIds={explainedIds}
                                   onSeeAllChanges={() => setGraphMode("all")}
+                                  riskById={riskMap}
                                 />
                               </FlowViewport>
                             ) : null}
@@ -1861,6 +2288,13 @@ export function PrReviewView({
                         onOpenPreview={openPreview}
                         note={notes[symbolReviewId(focusSymbol.node.id)] ?? ""}
                         onSaveNote={(next) => handleSaveNote(symbolReviewId(focusSymbol.node.id), next)}
+                        risk={riskMap.get(focusSymbol.node.id) ?? null}
+                        onSendFix={
+                          selectedAgent
+                            ? (noteText) => void handleSendFix(focusSymbol, noteText)
+                            : undefined
+                        }
+                        fixSending={fixSendingId === focusSymbol.node.id}
                         liveRecord={liveForFocus}
                         onRecord={handleAnnotationKnown}
                         agents={agents}
