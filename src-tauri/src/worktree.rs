@@ -3421,6 +3421,7 @@ mod tests {
                 "updatedAt": "2026-12-19T08:00:00Z",
                 "reviewDecision": "",
                 "mergeStateStatus": "CLEAN",
+                "headRefOid": "1111111abcdef1234567890abcdef1234567890ab",
                 "files": [{"path": "src/lib.rs", "additions": 12, "deletions": 3}]
             },
             {
@@ -3434,6 +3435,7 @@ mod tests {
                 "updatedAt": "2026-12-19T09:00:00Z",
                 "reviewDecision": "APPROVED",
                 "mergeStateStatus": "BLOCKED",
+                "headRefOid": "2222222abcdef1234567890abcdef1234567890ab",
                 "files": []
             }
         ]"#;
@@ -3463,6 +3465,10 @@ mod tests {
         assert_eq!(mapped[0].head_branch, "agent/worktrees");
         assert_eq!(mapped[0].review_decision, None);
         assert_eq!(mapped[0].merge_state_status.as_deref(), Some("CLEAN"));
+        assert_eq!(
+            mapped[0].head_ref_oid.as_deref(),
+            Some("1111111abcdef1234567890abcdef1234567890ab")
+        );
         assert_eq!(
             mapped[0].worktree_path.as_deref(),
             Some("/repo/.worktrees/agent-worktrees")
