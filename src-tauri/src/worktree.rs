@@ -519,3 +519,530 @@ pub fn predict_prompt_paths(
 
     Ok(out)
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedPrOperation {
+    pub op: String,
+    pub kind: String,
+    pub name: String,
+    pub signature: String,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedPrFile {
+    pub path: String,
+    pub status: String,
+    pub purpose: String,
+    pub review_note: String,
+    pub symbols: Vec<String>,
+    pub operations: Vec<LoadedPrOperation>,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedPrSection {
+    pub id: String,
+    pub short_label: String,
+    pub title: String,
+    pub rationale: String,
+    pub risk: String,
+    pub reviewer_agent: String,
+    pub paths: Vec<LoadedPrFile>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedPrReview {
+    pub id: String,
+    pub number: u32,
+    pub title: String,
+    pub author: String,
+    pub base_branch: String,
+    pub head_branch: String,
+    pub summary: String,
+    pub url: Option<String>,
+    pub source: String,
+    pub sections: Vec<LoadedPrSection>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhPrMeta {
+    number: Option<u32>,
+    title: Option<String>,
+    author: Option<GhPrAuthor>,
+    base_ref_name: Option<String>,
+    head_ref_name: Option<String>,
+    body: Option<String>,
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GhPrAuthor {
+    login: Option<String>,
+}
+
+fn parse_symbol_decl(line: &str) -> Option<(String, String, String)> {
+    let s = line.trim();
+    if s.starts_with("//") || s.starts_with("/*") || s.starts_with('*') {
+        return None;
+    }
+    let clean = s
+        .strip_prefix("export default ")
+        .or_else(|| s.strip_prefix("export "))
+        .or_else(|| s.strip_prefix("pub(crate) "))
+        .or_else(|| s.strip_prefix("pub "))
+        .unwrap_or(s);
+
+    let (kind, rest) = if let Some(r) = clean.strip_prefix("async function ") {
+        ("function", r)
+    } else if let Some(r) = clean.strip_prefix("function ") {
+        ("function", r)
+    } else if let Some(r) = clean.strip_prefix("async fn ") {
+        ("function", r)
+    } else if let Some(r) = clean.strip_prefix("fn ") {
+        ("function", r)
+    } else if let Some(r) = clean.strip_prefix("class ") {
+        ("class", r)
+    } else if let Some(r) = clean.strip_prefix("struct ") {
+        ("class", r)
+    } else if let Some(r) = clean.strip_prefix("interface ") {
+        ("interface", r)
+    } else if let Some(r) = clean.strip_prefix("type ") {
+        ("interface", r)
+    } else {
+        return None;
+    };
+
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$')
+        .collect();
+    if name.len() < 2 {
+        return None;
+    }
+    let sig = s.trim_end_matches('{').trim().to_string();
+    Some((kind.to_string(), name, sig))
+}
+
+fn parse_hunk_new_start(header: &str) -> Option<(u32, u32)> {
+    // Format: @@ -a,b +c,d @@
+    let plus = header.split('+').nth(1)?;
+    let range = plus.split_whitespace().next()?;
+    let mut parts = range.split(',');
+    let start = parts.next()?.parse::<u32>().ok()?;
+    let len = parts
+        .next()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1);
+    Some((start, start.saturating_add(len.max(1))))
+}
+
+fn extract_ops_from_diff_text(
+    diff_text: &str,
+    file_path: &str,
+    file_status: &str,
+    db_path: &Path,
+    project_root: &Path,
+) -> (Vec<String>, Vec<LoadedPrOperation>) {
+    let mut ops: Vec<LoadedPrOperation> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut touched_ranges: Vec<(u32, u32)> = Vec::new();
+
+    for line in diff_text.lines() {
+        if line.starts_with("@@") {
+            if let Some(r) = parse_hunk_new_start(line) {
+                touched_ranges.push(r);
+            }
+            continue;
+        }
+        if line.starts_with("+++") || line.starts_with("---") {
+            continue;
+        }
+        if let Some(added) = line.strip_prefix('+') {
+            if let Some((kind, name, sig)) = parse_symbol_decl(added) {
+                if seen.insert(name.clone()) && ops.len() < 5 {
+                    let op = if file_status == "added" { "add" } else { "add" };
+                    ops.push(LoadedPrOperation {
+                        op: op.to_string(),
+                        kind,
+                        name,
+                        signature: sig,
+                        summary: if file_status == "added" {
+                            "Added in new file".to_string()
+                        } else {
+                            "Added in this PR".to_string()
+                        },
+                    });
+                }
+            }
+        } else if let Some(removed) = line.strip_prefix('-') {
+            if let Some((kind, name, sig)) = parse_symbol_decl(removed) {
+                if seen.insert(name.clone()) && ops.len() < 5 {
+                    let op = if file_status == "deleted" { "delete" } else { "modify" };
+                    ops.push(LoadedPrOperation {
+                        op: op.to_string(),
+                        kind,
+                        name,
+                        signature: sig,
+                        summary: if file_status == "deleted" {
+                            "Removed with file".to_string()
+                        } else {
+                            "Updated signature or implementation".to_string()
+                        },
+                    });
+                }
+            }
+        }
+    }
+
+    // Intersect touched line ranges with real indexed symbols from SQLite graph when available
+    if wecode_core::has_index(db_path) {
+        if let Ok(Some(fnode)) = wecode_core::get_file_node(db_path, file_path) {
+            if let Ok(fdetail) = wecode_core::get_node(db_path, project_root, &fnode.id) {
+                for rel in fdetail.outgoing {
+                    if rel.edge.kind != "contains" || rel.node.kind == "file" {
+                        continue;
+                    }
+                    let overlaps = touched_ranges
+                        .iter()
+                        .any(|(s, e)| rel.node.start_line <= *e && rel.node.end_line >= *s);
+                    if overlaps && seen.insert(rel.node.name.clone()) && ops.len() < 5 {
+                        ops.push(LoadedPrOperation {
+                            op: "modify".to_string(),
+                            kind: rel.node.kind.clone(),
+                            name: rel.node.name.clone(),
+                            signature: rel.node.signature.clone().unwrap_or_default(),
+                            summary: format!(
+                                "Modified lines {}–{}",
+                                rel.node.start_line, rel.node.end_line
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    let symbols: Vec<String> = ops.iter().map(|o| o.name.clone()).collect();
+    (symbols, ops)
+}
+
+fn classify_pr_file(path: &str) -> (&'static str, &'static str) {
+    if path.starts_with("src-tauri/src/")
+        || path.starts_with("src/types/")
+        || path.starts_with("src/lib/")
+    {
+        ("high", "Shared backend, IPC contract, or core logic — verify types & callers.")
+    } else if path.starts_with("src/components/")
+        || path == "src/App.tsx"
+        || path == "src/main.tsx"
+        || path.starts_with("src/hooks/")
+    {
+        ("medium", "UI view or interactive panel — verify layout, state sync & navigation.")
+    } else {
+        ("low", "Styling, dev fixture, config, or docs.")
+    }
+}
+
+fn first_summary_line(body: Option<&str>, fallback: &str) -> String {
+    if let Some(b) = body {
+        for line in b.lines() {
+            let trimmed = line.trim().trim_start_matches('#').trim();
+            if trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case("summary")
+                || trimmed.eq_ignore_ascii_case("verification")
+            {
+                continue;
+            }
+            return if trimmed.len() > 180 {
+                format!("{}…", &trimmed[..177])
+            } else {
+                trimmed.to_string()
+            };
+        }
+    }
+    fallback.to_string()
+}
+
+pub fn load_pull_request(
+    project_root: &Path,
+    db_path: &Path,
+    pr_ref: Option<&str>,
+) -> Result<LoadedPrReview, String> {
+    let ref_clean = pr_ref.map(str::trim).filter(|s| !s.is_empty());
+
+    // 1. Try GitHub CLI (`gh pr view`) first when available
+    let mut gh_meta: Option<GhPrMeta> = None;
+    let mut gh_cmd = Command::new("gh");
+    gh_cmd.current_dir(project_root).arg("pr").arg("view");
+    if let Some(r) = ref_clean {
+        gh_cmd.arg(r);
+    }
+    gh_cmd.args([
+        "--json",
+        "number,title,author,baseRefName,headRefName,body,url",
+    ]);
+    if let Ok(out) = gh_cmd.output() {
+        if out.status.success() {
+            gh_meta = serde_json::from_slice::<GhPrMeta>(&out.stdout).ok();
+        }
+    }
+
+    let base_branch = gh_meta
+        .as_ref()
+        .and_then(|m| m.base_ref_name.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "main".to_string());
+    let head_branch = gh_meta
+        .as_ref()
+        .and_then(|m| m.head_ref_name.clone())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            Command::new("git")
+                .arg("-C")
+                .arg(project_root)
+                .args(["rev-parse", "--abbrev-ref", "HEAD"])
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "HEAD".to_string())
+        });
+
+    let pr_number = gh_meta.as_ref().and_then(|m| m.number).unwrap_or(1);
+    let source = if gh_meta.is_some() {
+        "github".to_string()
+    } else {
+        "git".to_string()
+    };
+
+    // 2. Compute file list & numstat from git diff base...HEAD (fallback to `gh pr diff`)
+    let diff_range = format!("{base_branch}...HEAD");
+    let mut status_by_path: BTreeMap<String, String> = BTreeMap::new();
+    let mut stats_by_path: BTreeMap<String, (u32, u32)> = BTreeMap::new();
+    let mut full_diff = String::new();
+
+    if let Ok(st_out) = Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["diff", "--name-status", &diff_range])
+        .output()
+    {
+        if st_out.status.success() {
+            for line in String::from_utf8_lossy(&st_out.stdout).lines() {
+                let parts: Vec<&str> = line.split('\t').collect();
+                if parts.len() >= 2 {
+                    let st = match parts[0].chars().next().unwrap_or('M') {
+                        'A' => "added",
+                        'D' => "deleted",
+                        _ => "modified",
+                    };
+                    let path = parts.last().unwrap().trim().to_string();
+                    status_by_path.insert(path, st.to_string());
+                }
+            }
+        }
+    }
+
+    if let Ok(num_out) = Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["diff", "--numstat", &diff_range])
+        .output()
+    {
+        if num_out.status.success() {
+            for line in String::from_utf8_lossy(&num_out.stdout).lines() {
+                let parts: Vec<&str> = line.split('\t').collect();
+                if parts.len() >= 3 {
+                    let adds = parts[0].parse::<u32>().unwrap_or(0);
+                    let dels = parts[1].parse::<u32>().unwrap_or(0);
+                    stats_by_path.insert(parts[2].trim().to_string(), (adds, dels));
+                }
+            }
+        }
+    }
+
+    if let Ok(diff_out) = Command::new("git")
+        .arg("-C")
+        .arg(project_root)
+        .args(["diff", "-U0", &diff_range])
+        .output()
+    {
+        if diff_out.status.success() {
+            full_diff = String::from_utf8_lossy(&diff_out.stdout).to_string();
+        }
+    }
+
+    // If local branch wasn't on the PR head, fall back to `gh pr diff`
+    if status_by_path.is_empty() {
+        let mut gh_diff = Command::new("gh");
+        gh_diff.current_dir(project_root).arg("pr").arg("diff");
+        if let Some(r) = ref_clean {
+            gh_diff.arg(r);
+        }
+        if let Ok(out) = gh_diff.output() {
+            if out.status.success() {
+                full_diff = String::from_utf8_lossy(&out.stdout).to_string();
+                let mut cur_path: Option<String> = None;
+                let mut adds = 0u32;
+                let mut dels = 0u32;
+                for line in full_diff.lines() {
+                    if let Some(rest) = line.strip_prefix("diff --git a/") {
+                        if let Some(prev) = cur_path.take() {
+                            stats_by_path.insert(prev, (adds, dels));
+                        }
+                        if let Some((_, b)) = rest.split_once(" b/") {
+                            cur_path = Some(b.trim().to_string());
+                            status_by_path.insert(b.trim().to_string(), "modified".to_string());
+                        }
+                        adds = 0;
+                        dels = 0;
+                    } else if line.starts_with("new file mode") {
+                        if let Some(p) = &cur_path {
+                            status_by_path.insert(p.clone(), "added".to_string());
+                        }
+                    } else if line.starts_with("deleted file mode") {
+                        if let Some(p) = &cur_path {
+                            status_by_path.insert(p.clone(), "deleted".to_string());
+                        }
+                    } else if line.starts_with('+') && !line.starts_with("+++") {
+                        adds += 1;
+                    } else if line.starts_with('-') && !line.starts_with("---") {
+                        dels += 1;
+                    }
+                }
+                if let Some(prev) = cur_path.take() {
+                    stats_by_path.insert(prev, (adds, dels));
+                }
+            }
+        }
+    }
+
+    // Split unified diff per file path
+    let mut diff_by_file: BTreeMap<String, String> = BTreeMap::new();
+    let mut current_file: Option<String> = None;
+    for line in full_diff.lines() {
+        if let Some(rest) = line.strip_prefix("diff --git a/") {
+            current_file = rest.split_once(" b/").map(|(_, b)| b.trim().to_string());
+            continue;
+        }
+        if let Some(f) = &current_file {
+            let entry = diff_by_file.entry(f.clone()).or_default();
+            entry.push_str(line);
+            entry.push('\n');
+        }
+    }
+
+    if status_by_path.is_empty() {
+        return Err(format!(
+            "No diff found against `{base_branch}` (and no matching GitHub PR diff)."
+        ));
+    }
+
+    let mut high_files = Vec::new();
+    let mut med_files = Vec::new();
+    let mut low_files = Vec::new();
+
+    for (path, status) in status_by_path {
+        let (additions, deletions) = stats_by_path.get(&path).copied().unwrap_or((0, 0));
+        let file_diff = diff_by_file.get(&path).map(String::as_str).unwrap_or("");
+        let (symbols, operations) =
+            extract_ops_from_diff_text(file_diff, &path, &status, db_path, project_root);
+        let (risk, note) = classify_pr_file(&path);
+        let purpose = if operations.is_empty() {
+            format!("{} (+{} / −{} lines)", status, additions, deletions)
+        } else {
+            format!(
+                "{} {} symbol(s): {}",
+                if status == "added" { "Adds" } else { "Touches" },
+                operations.len(),
+                symbols.join(", ")
+            )
+        };
+
+        let item = LoadedPrFile {
+            path,
+            status,
+            purpose,
+            review_note: note.to_string(),
+            symbols,
+            operations,
+            additions,
+            deletions,
+        };
+        match risk {
+            "high" => high_files.push(item),
+            "medium" => med_files.push(item),
+            _ => low_files.push(item),
+        }
+    }
+
+    let mut sections = Vec::new();
+    if !high_files.is_empty() {
+        sections.push(LoadedPrSection {
+            id: "pr-step-1".to_string(),
+            short_label: "Step 1".to_string(),
+            title: "1. Core Backend, IPC & Shared Logic".to_string(),
+            rationale: "Highest impact contracts and data flow — review first.".to_string(),
+            risk: "high".to_string(),
+            reviewer_agent: "Graph".to_string(),
+            paths: high_files,
+        });
+    }
+    if !med_files.is_empty() {
+        sections.push(LoadedPrSection {
+            id: "pr-step-2".to_string(),
+            short_label: "Step 2".to_string(),
+            title: "2. UI Views & Interactive Panels".to_string(),
+            rationale: "Main screens, map rendering, and user workflows.".to_string(),
+            risk: "medium".to_string(),
+            reviewer_agent: "Graph".to_string(),
+            paths: med_files,
+        });
+    }
+    if !low_files.is_empty() {
+        sections.push(LoadedPrSection {
+            id: "pr-step-3".to_string(),
+            short_label: "Step 3".to_string(),
+            title: "3. Styles, Fixtures & Config".to_string(),
+            rationale: "CSS, dev mock backend, and repo config — lowest blast radius.".to_string(),
+            risk: "low".to_string(),
+            reviewer_agent: "Graph".to_string(),
+            paths: low_files,
+        });
+    }
+
+    let title = gh_meta
+        .as_ref()
+        .and_then(|m| m.title.clone())
+        .unwrap_or_else(|| format!("Diff: {head_branch} → {base_branch}"));
+    let author = gh_meta
+        .as_ref()
+        .and_then(|m| m.author.as_ref())
+        .and_then(|a| a.login.clone())
+        .unwrap_or_else(|| "local".to_string());
+    let summary = first_summary_line(
+        gh_meta.as_ref().and_then(|m| m.body.as_deref()),
+        "Grouped by risk & architectural layer from git diff and the indexed code graph.",
+    );
+    let url = gh_meta.as_ref().and_then(|m| m.url.clone());
+
+    Ok(LoadedPrReview {
+        id: format!("pr-{pr_number}"),
+        number: pr_number,
+        title,
+        author,
+        base_branch,
+        head_branch,
+        summary,
+        url,
+        source,
+        sections,
+    })
+}

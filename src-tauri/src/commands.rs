@@ -407,3 +407,16 @@ pub fn predict_prompt_paths(
     let project = current_project(&state)?;
     worktree::predict_prompt_paths(&project.db_path, &prompt, limit.unwrap_or(5))
 }
+
+#[tauri::command]
+pub async fn load_pull_request(
+    state: State<'_, AppState>,
+    pr_ref: Option<String>,
+) -> Result<worktree::LoadedPrReview, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        worktree::load_pull_request(&project.root, &project.db_path, pr_ref.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}

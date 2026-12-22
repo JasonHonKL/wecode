@@ -20,6 +20,7 @@ import type {
   ImpactResult,
   IndexProgress,
   IndexSummary,
+  LoadedPrReview,
   MapPayload,
   NodeDetail,
   NodeRef,
@@ -123,6 +124,9 @@ export const commitAndPushWorktree = (opts: {
 
 export const predictPromptPaths = (prompt: string, limit = 5) =>
   invoke<PredictedPath[]>("predict_prompt_paths", { prompt, limit });
+
+export const loadPullRequest = (prRef?: string | null) =>
+  invoke<LoadedPrReview>("load_pull_request", { prRef: prRef ?? null });
 
 export function onIndexProgress(handler: (p: IndexProgress) => void): Promise<UnlistenFn> {
   return listen<IndexProgress>("index:progress", (e) => handler(e.payload));

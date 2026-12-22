@@ -27,6 +27,7 @@ import type {
   ImpactResult,
   IndexProgress,
   IndexSummary,
+  LoadedPrReview,
   MapPayload,
   ModuleLink,
   ModuleNode,
@@ -2091,6 +2092,105 @@ export function installMockBackend(): void {
               symbols: v.symbols,
               confidence: v.score >= 3 ? "high" : "medium",
             }));
+        }
+        case "load_pull_request": {
+          await sleep(220);
+          return {
+            id: "pr-1",
+            number: 1,
+            title: "feat: multi-agent worktree Project Map, PR path review & compact nested explorer",
+            author: "JasonHonKL",
+            baseBranch: "main",
+            headBranch: "feat/agent-pr-paths",
+            summary:
+              "Implements the Multi-Agent Worktree Project Map, PR Path Review, and Compact Nested File Explorer in an isolated worktree.",
+            url: "https://github.com/JasonHonKL/wecode/pull/1",
+            source: "github",
+            sections: [
+              {
+                id: "pr-step-1",
+                shortLabel: "Step 1",
+                title: "1. Core Backend, IPC & Shared Logic",
+                rationale: "Highest impact contracts and git worktree commands — review first.",
+                risk: "high",
+                reviewerAgent: "Graph",
+                paths: [
+                  {
+                    path: "src-tauri/src/worktree.rs",
+                    status: "added",
+                    purpose: "Adds real git worktree & GitHub PR loader commands",
+                    reviewNote: "Check path canonicalization prevents escaping .worktrees/.",
+                    symbols: ["list_worktrees", "create_agent_worktree", "commit_and_push_worktree", "load_pull_request"],
+                    operations: [
+                      { op: "add", kind: "function", name: "create_agent_worktree", signature: "pub fn create_agent_worktree(...)", summary: "Creates isolated .worktrees/<slug> branch." },
+                      { op: "add", kind: "function", name: "commit_and_push_worktree", signature: "pub fn commit_and_push_worktree(...)", summary: "Commits, pushes & opens PR from worktree." },
+                      { op: "add", kind: "function", name: "load_pull_request", signature: "pub fn load_pull_request(...)", summary: "Loads GitHub PR or local git diff with graph symbols." },
+                    ],
+                    additions: 521,
+                    deletions: 0,
+                  },
+                  {
+                    path: "src/lib/agentWorkspace.ts",
+                    status: "added",
+                    purpose: "Shared store for agents, sub-agents, prompts & PR review",
+                    reviewNote: "Verify overlap detection rolls up cleanly to parent folders.",
+                    symbols: ["launchAgentWithWorktree", "syncAgentWorktreeGit", "loadLivePrReview"],
+                    operations: [
+                      { op: "add", kind: "function", name: "loadLivePrReview", signature: "loadLivePrReview(prRef?): Promise<PrReviewSession>", summary: "Loads real PR review into Project Map & panel." },
+                    ],
+                    additions: 947,
+                    deletions: 0,
+                  },
+                  {
+                    path: "src/lib/tree.ts",
+                    status: "modified",
+                    purpose: "Single-child folder chain compaction & nested path filter",
+                    reviewNote: "Verify clicking intermediate segments selects the right folder.",
+                    symbols: ["compactTreeNodes", "filterTreeNodes"],
+                    operations: [
+                      { op: "add", kind: "function", name: "compactTreeNodes", signature: "compactTreeNodes(nodes, enableCompact)", summary: "Folds nested single-child dirs onto one row." },
+                    ],
+                    additions: 118,
+                    deletions: 7,
+                  },
+                ],
+              },
+              {
+                id: "pr-step-2",
+                shortLabel: "Step 2",
+                title: "2. UI Views & Interactive Panels",
+                rationale: "Project Map, Agents & PR panel, and Explorer sidebar.",
+                risk: "medium",
+                reviewerAgent: "Graph",
+                paths: [
+                  {
+                    path: "src/components/views/AgentPlanGraphView.tsx",
+                    status: "added",
+                    purpose: "Whole-repo Project Map with file-grouped agent tags & zoom-in blueprint",
+                    reviewNote: "Check fitView and zoom-in back navigation.",
+                    symbols: ["AgentPlanGraphView", "FolderMapCard", "BlueprintFnCard"],
+                    operations: [
+                      { op: "add", kind: "function", name: "AgentPlanGraphView", signature: "AgentPlanGraphView(props)", summary: "Renders full Project Map + folder function zoom." },
+                    ],
+                    additions: 1108,
+                    deletions: 0,
+                  },
+                  {
+                    path: "src/components/AgentWatchPanel.tsx",
+                    status: "added",
+                    purpose: "Right panel for Agents, Prompts, Predicted Paths & PR Review",
+                    reviewNote: "Confirm Load PR bar handles GitHub URLs and empty input cleanly.",
+                    symbols: ["AgentWatchPanel"],
+                    operations: [
+                      { op: "add", kind: "function", name: "AgentWatchPanel", signature: "AgentWatchPanel(props)", summary: "Renders Agents & PR tabs with worktree actions." },
+                    ],
+                    additions: 854,
+                    deletions: 0,
+                  },
+                ],
+              },
+            ],
+          } satisfies LoadedPrReview;
         }
         case "plugin:dialog|open":
           return "/Users/demo/acme-web";

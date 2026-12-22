@@ -396,3 +396,45 @@ export interface PredictedPath {
   symbols: string[];
   confidence: "high" | "medium";
 }
+
+export interface LoadedPrOperation {
+  op: "add" | "modify" | "delete";
+  kind: "function" | "method" | "class" | "interface";
+  name: string;
+  signature: string;
+  summary: string;
+}
+
+export interface LoadedPrFile {
+  path: string;
+  status: "added" | "modified" | "deleted";
+  purpose: string;
+  reviewNote: string;
+  symbols: string[];
+  operations: LoadedPrOperation[];
+  additions: number;
+  deletions: number;
+}
+
+export interface LoadedPrSection {
+  id: string;
+  shortLabel: string;
+  title: string;
+  rationale: string;
+  risk: "high" | "medium" | "low";
+  reviewerAgent: string;
+  paths: LoadedPrFile[];
+}
+
+export interface LoadedPrReview {
+  id: string;
+  number: number;
+  title: string;
+  author: string;
+  baseBranch: string;
+  headBranch: string;
+  summary: string;
+  url?: string | null;
+  source: "github" | "git";
+  sections: LoadedPrSection[];
+}

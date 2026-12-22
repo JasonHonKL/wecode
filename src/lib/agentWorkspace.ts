@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { commitAndPushWorktree, createAgentWorktree } from "./ipc";
+import { commitAndPushWorktree, createAgentWorktree, loadPullRequest } from "./ipc";
 
 export type ChangeStatus = "added" | "modified" | "deleted";
 export type SymbolOpType = "add" | "modify" | "delete";
@@ -79,6 +79,8 @@ export interface PrReviewSession {
   baseBranch: string;
   headBranch: string;
   summary: string;
+  url?: string | null;
+  source?: "demo" | "github" | "git";
   sections: PrReviewSection[];
 }
 
@@ -632,6 +634,58 @@ export function toggleReviewPathChecked(sectionId: string, path: string): void {
     },
   };
   emitChange();
+}
+
+/** Loads a real GitHub PR or local git diff (`main...HEAD`) into the PR Review Map & panel. */
+export async function loadLivePrReview(prRef?: string | null): Promise<PrReviewSession> {
+  const loaded = await loadPullRequest(prRef);
+  const nextSession: PrReviewSession = {
+    id: loaded.id,
+    number: loaded.number,
+    title: loaded.title,
+    author: loaded.author,
+    baseBranch: loaded.baseBranch,
+    headBranch: loaded.headBranch,
+    summary: loaded.summary,
+    url: loaded.url ?? null,
+    source: loaded.source,
+    sections: loaded.sections.map((sec) => ({
+      id: sec.id,
+      shortLabel: sec.shortLabel,
+      title: sec.title,
+      rationale: sec.rationale,
+      risk: sec.risk,
+      reviewerAgent: sec.reviewerAgent,
+      paths: sec.paths.map((f) => ({
+        path: f.path,
+        status: f.status,
+        purpose: f.purpose,
+        reviewNote: f.reviewNote,
+        symbols: f.symbols,
+        operations: f.operations.map((op) => ({
+          op: op.op,
+          kind: op.kind,
+          name: op.name,
+          signature: op.signature,
+          summary: op.summary,
+        })),
+        additions: f.additions,
+        deletions: f.deletions,
+        reviewed: false,
+      })),
+    })),
+  };
+
+  state = {
+    ...state,
+    mode: "review",
+    panelOpen: true,
+    selectedReviewSectionId: null,
+    enlargedSectorPath: null,
+    prReview: nextSession,
+  };
+  emitChange();
+  return nextSession;
 }
 
 function slugifyTask(text: string): string {

@@ -8,7 +8,7 @@ import { getCachedFileNodeId } from "./lib/caches";
 import { errMsg } from "./lib/format";
 import { fetchNodeDetail, resolveFileNodeId } from "./lib/nodes";
 import { normalizeFolderPath, normalizeTree } from "./lib/tree";
-import { toggleWatchPanel, useAgentWorkspace } from "./lib/agentWorkspace";
+import { loadLivePrReview, toggleWatchPanel, useAgentWorkspace } from "./lib/agentWorkspace";
 import type { AgentId, Citation, NodeRef } from "./types/wire";
 import type { ToastItem, ToastKind, ViewId } from "./types/ui";
 import { AgentWatchPanel } from "./components/AgentWatchPanel";
@@ -141,6 +141,20 @@ function AppRoot() {
 
   const workspaceVisible = boot === "ready" && !!project && project.indexed && !showLanding;
   const landingVisible = boot === "ready" && !workspaceVisible;
+
+  // On real desktop repos (not ?mock=1), automatically load the current branch's PR / git diff into PR Review.
+  const autoPrLoadedRootRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!workspaceVisible || !project) return;
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mock")) {
+      return;
+    }
+    if (autoPrLoadedRootRef.current === project.root) return;
+    autoPrLoadedRootRef.current = project.root;
+    void loadLivePrReview(null).catch(() => {
+      // Quietly keep default state if the folder has no git diff or PR.
+    });
+  }, [workspaceVisible, project]);
 
   // Global ⌘K / Ctrl+K for the search palette.
   useEffect(() => {

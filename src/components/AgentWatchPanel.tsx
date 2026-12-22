@@ -27,6 +27,7 @@ import { useResizablePanel } from "../hooks/useResizablePanel";
 import {
   computePathConflicts,
   launchAgentWithWorktree,
+  loadLivePrReview,
   sectorForFilePath,
   selectReviewSection,
   selectWatchedAgent,
@@ -126,6 +127,26 @@ export function AgentWatchPanel({
   /* ---------- Worktree Commit / Push / PR Busy State ---------- */
   const [gitBusyId, setGitBusyId] = useState<string | null>(null);
   const [gitError, setGitError] = useState<string | null>(null);
+
+  /* ---------- Load Real PR / Branch Diff State ---------- */
+  const [prRefInput, setPrRefInput] = useState("");
+  const [prLoading, setPrLoading] = useState(false);
+  const [prError, setPrError] = useState<string | null>(null);
+
+  const handleLoadPr = async (overrideRef?: string) => {
+    if (prLoading) return;
+    setPrLoading(true);
+    setPrError(null);
+    try {
+      const target = (overrideRef ?? prRefInput).trim() || null;
+      await loadLivePrReview(target);
+      onShowPlanGraph();
+    } catch (e) {
+      setPrError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPrLoading(false);
+    }
+  };
 
   const conflicts = useMemo(() => computePathConflicts(ws.agents), [ws.agents]);
   const detailAgent = useMemo(
@@ -734,14 +755,57 @@ export function AgentWatchPanel({
         ) : (
           /* ---------------- PR Review Tab (Clean & Guided) ---------------- */
           <>
+            <form
+              className="aw-pr-loader"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleLoadPr();
+              }}
+            >
+              <input
+                className="text-input"
+                value={prRefInput}
+                onChange={(e) => setPrRefInput(e.target.value)}
+                placeholder="PR # or URL (empty = current branch)"
+                aria-label="Pull request number or URL"
+              />
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={prLoading}
+              >
+                {prLoading ? <LoaderCircle size={12} className="spin" /> : null}
+                Load PR
+              </button>
+            </form>
+            {prError ? <div className="inline-error aw-pr-error">{prError}</div> : null}
+
             <div className="aw-pr-hero">
               <div className="aw-pr-top">
                 <span className="pill pill--accent">PR #{ws.prReview.number}</span>
+                {ws.prReview.source && ws.prReview.source !== "demo" ? (
+                  <span className="pill pill--ok">
+                    {ws.prReview.source === "github" ? "live GitHub" : "local git"}
+                  </span>
+                ) : null}
                 <span className="aw-branch">
                   <GitBranch size={11} /> {ws.prReview.headBranch} → {ws.prReview.baseBranch}
                 </span>
               </div>
-              <h3 className="aw-pr-title">{ws.prReview.title}</h3>
+              <h3 className="aw-pr-title">
+                {ws.prReview.title}
+                {ws.prReview.url ? (
+                  <a
+                    href={ws.prReview.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="aw-pr-ext"
+                    title="Open PR on GitHub"
+                  >
+                    <ExternalLink size={12} />
+                  </a>
+                ) : null}
+              </h3>
               <div className="aw-pr-progress">
                 <div className="aw-pr-progress-row">
                   <span className="section-label">Reviewed Paths</span>
@@ -819,6 +883,20 @@ export function AgentWatchPanel({
 
                             <div className="aw-review-note">{item.reviewNote}</div>
 
+                            {item.operations.length > 0 ? (
+                              <div className="aw-fn-ops">
+                                {item.operations.map((op) => (
+                                  <div key={`${op.op}:${op.name}`} className="aw-fn-op-compact">
+                                    <OpBadge op={op.op} />
+                                    <code className={`aw-fn-name${op.op === "delete" ? " is-strike" : ""}`}>
+                                      {op.name}()
+                                    </code>
+                                    <span className="aw-fn-why">— {op.summary}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
+
                             <div className="aw-path-foot">
                               <button
                                 type="button"
@@ -829,6 +907,13 @@ export function AgentWatchPanel({
                                 }}
                               >
                                 <Maximize2 size={10} /> Zoom on Map
+                              </button>
+                              <button
+                                type="button"
+                                className="aw-mini-btn"
+                                onClick={() => onOpenFile(item.path)}
+                              >
+                                <Code2 size={11} /> View Code
                               </button>
                               <button
                                 type="button"

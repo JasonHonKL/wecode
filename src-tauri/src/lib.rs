@@ -163,6 +163,7 @@ pub fn run() {
             commands::get_worktree_diff,
             commands::commit_and_push_worktree,
             commands::predict_prompt_paths,
+            commands::load_pull_request,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
