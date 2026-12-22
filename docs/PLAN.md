@@ -27,7 +27,7 @@ Desktop app (Tauri 2 + Rust + React/TS) to understand code as a graph, with clic
 - **M3** Vertical slice: search → symbol page + streamed Brief + citations + Ask.
 - **M4** Graph views: neighborhood graph, module Map, Flow.
 - **M5** Live sync: watcher, incremental re-index, stale briefs.
-- **M6** More languages behind the extractor trait: done for Python, Go and C/C++ (Rust still pending).
+- **M6** More languages behind the extractor trait: done for Python, Go, C/C++ and Rust.
 - **Later** PR review overlay, multi-agent workspace.
 
 ## Contracts
