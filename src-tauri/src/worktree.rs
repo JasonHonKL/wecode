@@ -93,6 +93,8 @@ pub struct OpenPullRequest {
     pub updated_at: String,
     pub review_decision: Option<String>,
     pub merge_state_status: Option<String>,
+    /// GitHub head commit SHA for the PR branch (when reported by gh).
+    pub head_ref_oid: Option<String>,
     /// Matching local linked-worktree path when this PR branch is checked out.
     pub worktree_path: Option<String>,
     pub files: Vec<PullRequestFile>,
@@ -130,6 +132,8 @@ struct GhPr {
     review_decision: Option<String>,
     #[serde(default)]
     merge_state_status: Option<String>,
+    #[serde(default)]
+    head_ref_oid: String,
     #[serde(default)]
     files: Vec<PullRequestFile>,
 }
@@ -2664,7 +2668,23 @@ fn normalize_pr_base(base_branch: Option<&str>) -> Result<Option<String>, String
             "Invalid base branch: base branch must be at most {MAX_PR_BASE_CHARS} characters."
         ));
     }
-    Ok(Some(trimmed.to_string()))
+    // `gh pr create --base` expects the GitHub branch name, not a local remote-tracking ref.
+    let mut base = trimmed;
+    for prefix in ["refs/remotes/", "refs/heads/"] {
+        if let Some(rest) = base.strip_prefix(prefix) {
+            base = rest;
+        }
+    }
+    for remote in ["origin/", "upstream/"] {
+        if let Some(rest) = base.strip_prefix(remote) {
+            base = rest;
+            break;
+        }
+    }
+    if base.is_empty() {
+        return Err("Invalid base branch: base branch name is empty.".to_string());
+    }
+    Ok(Some(base.to_string()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3036,6 +3056,7 @@ fn build_open_prs(prs: Vec<GhPr>, worktrees: &[WorktreeInfo]) -> Vec<OpenPullReq
                 updated_at: pr.updated_at,
                 review_decision: normalize_optional(pr.review_decision),
                 merge_state_status: normalize_optional(pr.merge_state_status),
+                head_ref_oid: normalize_optional(Some(pr.head_ref_oid)),
                 worktree_path,
                 files: pr.files,
             }
@@ -3049,7 +3070,7 @@ pub fn list_open_pull_requests(project_root: &Path) -> Result<Vec<OpenPullReques
     let canonical_root = std::fs::canonicalize(project_root)
         .map_err(|e| format!("Cannot resolve project root: {e}"))?;
     const FIELDS: &str =
-        "number,title,headRefName,baseRefName,author,url,isDraft,updatedAt,reviewDecision,mergeStateStatus,files";
+        "number,title,headRefName,baseRefName,author,url,isDraft,updatedAt,reviewDecision,mergeStateStatus,headRefOid,files";
     let out = Command::new("gh")
         .current_dir(&canonical_root)
         .args([
@@ -3647,6 +3668,22 @@ mod tests {
         let args = build_pr_create_args("--title", "--body", "feature/x", None, false, &none, &none).unwrap();
         assert_eq!(arg_slices(&args)[3], "--title");
         assert_eq!(arg_slices(&args)[5], "--body");
+    }
+
+    #[test]
+    fn normalize_pr_base_strips_ref_and_remote_prefixes() {
+        assert_eq!(normalize_pr_base(Some("main")).unwrap(), Some("main".to_string()));
+        assert_eq!(normalize_pr_base(Some("  origin/main  ")).unwrap(), Some("main".to_string()));
+        assert_eq!(normalize_pr_base(Some("upstream/release/2.0")).unwrap(), Some("release/2.0".to_string()));
+        assert_eq!(normalize_pr_base(Some("refs/heads/main")).unwrap(), Some("main".to_string()));
+        assert_eq!(
+            normalize_pr_base(Some("refs/remotes/origin/main")).unwrap(),
+            Some("main".to_string())
+        );
+        assert_eq!(normalize_pr_base(None).unwrap(), None);
+        assert_eq!(normalize_pr_base(Some("   ")).unwrap(), None);
+        assert!(normalize_pr_base(Some("origin/")).is_err());
+        assert!(normalize_pr_base(Some("-main")).is_err());
     }
 
     #[test]

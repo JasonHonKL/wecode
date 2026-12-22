@@ -61,6 +61,7 @@ import {
   refreshOpenPrsIfStale,
   useOpenPrs,
 } from "../../lib/pullRequests";
+import { normalizeGitHubBaseName, resolvePrBaseRef } from "../../lib/githubPr";
 import { layoutAllChanges, layoutFocusGraph, sortSymbolChanges } from "../../lib/reviewLayout";
 import {
   cacheReviewOverview,
@@ -98,6 +99,7 @@ import { ReviewCreatePr } from "../review/ReviewCreatePr";
 import { ReviewDetail } from "../review/ReviewDetail";
 import { ReviewFilePreview, type PreviewTarget } from "../review/ReviewFilePreview";
 import { ReviewGraph } from "../review/ReviewGraph";
+import { ReviewGitHubPr } from "../review/ReviewGitHubPr";
 import { ReviewGraphFullscreen } from "../review/ReviewGraphFullscreen";
 import { ReviewNewWorktree } from "../review/ReviewNewWorktree";
 import { ReviewPrChip } from "../review/ReviewPrChip";
@@ -286,11 +288,30 @@ export function PrReviewView({
     () => linkedWorktrees.find((w) => w.path === selectedPath) ?? null,
     [linkedWorktrees, selectedPath],
   );
+  // Open GitHub PR for the selected worktree (also drives the default review base).
+  const { prs: openPrs, error: prsError, loading: prsLoading } = useOpenPrs();
+  const matchingPr = useMemo(
+    () => findOpenPrForBranch(openPrs, selectedWorktree?.branch),
+    [openPrs, selectedWorktree?.branch],
+  );
+  const prBaseRef = useMemo(() => {
+    if (!matchingPr) return null;
+    const resolved = resolvePrBaseRef(matchingPr.baseBranch, branches);
+    if (resolved) return resolved;
+    // Branches haven't loaded yet: optimistically use origin/<pr base> so we fetch only once.
+    if (branches.length === 0 && !branchesError) {
+      const base = normalizeGitHubBaseName(matchingPr.baseBranch);
+      return base ? `origin/${base}` : null;
+    }
+    return null;
+  }, [matchingPr, branches, branchesError]);
+  /** Base used for fetches: explicit user choice, else the GitHub PR's base branch when available. */
+  const requestedBase = baseBranch ?? prBaseRef;
   const currentOverview =
-    overview && overview.path === selectedPath && overview.base === baseBranch
+    overview && overview.path === selectedPath && overview.base === requestedBase
       ? overview.payload
       : null;
-  const effectiveBase = baseBranch ?? currentOverview?.base ?? "";
+  const effectiveBase = baseBranch ?? currentOverview?.base ?? prBaseRef ?? "";
   const compareBranch = selectedWorktree?.branch?.trim() || selectedWorktree?.relativePath || "";
   const branchLabel = compareBranch;
 
@@ -306,14 +327,6 @@ export function PrReviewView({
       ? session.batch
       : null;
   const liveAnnotation = session.lastAnnotation;
-
-  /* ------------------------- open GitHub PR for branch --------------------- */
-
-  const { prs: openPrs } = useOpenPrs();
-  const matchingPr = useMemo(
-    () => findOpenPrForBranch(openPrs, selectedWorktree?.branch),
-    [openPrs, selectedWorktree?.branch],
-  );
 
   // Refresh PRs quietly on mount / worktree change when the store is stale.
   useEffect(() => {
@@ -431,7 +444,7 @@ export function PrReviewView({
     setCommitsLoading(true);
     setCommitsError(null);
     setShowAllCommits(false);
-    getReviewCommits(selectedPath, baseBranch)
+    getReviewCommits(selectedPath, requestedBase)
       .then((list) => {
         if (!alive) return;
         const clean = (Array.isArray(list) ? list : []).filter(
@@ -450,7 +463,7 @@ export function PrReviewView({
     return () => {
       alive = false;
     };
-  }, [selectedPath, baseBranch, refreshTick, nonce]);
+  }, [selectedPath, requestedBase, refreshTick, nonce]);
 
   /* ------------------------------ load overview ---------------------------- */
 
@@ -463,22 +476,22 @@ export function PrReviewView({
     }
     let alive = true;
     // Show the cached overview immediately when returning to a worktree; refresh quietly after.
-    const cached = getCachedReviewOverview(selectedPath, baseBranch);
+    const cached = getCachedReviewOverview(selectedPath, requestedBase);
     if (cached) {
-      setOverview({ path: selectedPath, base: baseBranch, payload: cached });
+      setOverview({ path: selectedPath, base: requestedBase, payload: cached });
     } else {
       setOverview((prev) =>
-        prev && prev.path === selectedPath && prev.base === baseBranch ? prev : null,
+        prev && prev.path === selectedPath && prev.base === requestedBase ? prev : null,
       );
     }
     setOverviewLoading(true);
     setOverviewError(null);
-    getReviewOverview(selectedPath, baseBranch)
+    getReviewOverview(selectedPath, requestedBase)
       .then((payload) => {
         if (!alive) return;
         const normalized = normalizeOverview(payload);
-        cacheReviewOverview(selectedPath, normalized, baseBranch);
-        setOverview({ path: selectedPath, base: baseBranch, payload: normalized });
+        cacheReviewOverview(selectedPath, normalized, requestedBase);
+        setOverview({ path: selectedPath, base: requestedBase, payload: normalized });
         setOverviewRev((n) => n + 1);
         setOverviewLoading(false);
       })
@@ -491,7 +504,7 @@ export function PrReviewView({
     return () => {
       alive = false;
     };
-  }, [selectedPath, baseBranch, refreshTick, nonce]);
+  }, [selectedPath, requestedBase, refreshTick, nonce]);
 
   // Reset per-worktree view state only when the worktree actually changes (not on restored mounts).
   useEffect(() => {
@@ -1512,6 +1525,32 @@ export function PrReviewView({
               </div>
             ) : null}
 
+            {matchingPr ? (
+              <ReviewGitHubPr
+                pr={matchingPr}
+                worktreeHead={selectedWorktree.head}
+                dirtyFiles={selectedWorktree.dirtyFiles}
+                onRefresh={() => void refreshOpenPrs()}
+                refreshing={prsLoading}
+              />
+            ) : null}
+            {prsError ? (
+              <div className="review-gh-error" role="status">
+                <AlertTriangle size={13} aria-hidden="true" />
+                <span className="banner-grow">
+                  {t("Couldn’t refresh GitHub pull requests: {error}", { error: prsError })}
+                </span>
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => void refreshOpenPrs()}
+                  disabled={prsLoading}
+                >
+                  {t("Retry")}
+                </button>
+              </div>
+            ) : null}
+
             {overviewError ? (
               <div className="banner banner--error review-banner review-overview-error" role="alert">
                 <AlertTriangle size={15} aria-hidden="true" />
@@ -1645,7 +1684,11 @@ export function PrReviewView({
                   key={`${selectedWorktree.path}:${lang}:${effectiveBase}`}
                   worktreePath={selectedWorktree.path}
                   base={effectiveBase || currentOverview.base}
-                  baseLabel={effectiveBase || currentOverview.base}
+                  baseLabel={
+                    normalizeGitHubBaseName(effectiveBase || currentOverview.base) ||
+                    effectiveBase ||
+                    currentOverview.base
+                  }
                   branchLabel={branchLabel}
                   files={currentOverview.files}
                   refreshToken={overviewRev}

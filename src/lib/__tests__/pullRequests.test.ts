@@ -108,6 +108,37 @@ describe("open pull requests store", () => {
     vi.restoreAllMocks();
   });
 
+  it("background refresh dedupes/cools down and respects hidden documents", async () => {
+    let now = 5_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    listOpenPrs.mockResolvedValue([pr(8)]);
+    store.refreshOpenPrsInBackground();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listOpenPrs).toHaveBeenCalledTimes(1);
+
+    // A second focus immediately after the first is in cooldown.
+    store.refreshOpenPrsInBackground();
+    expect(listOpenPrs).toHaveBeenCalledTimes(1);
+
+    now += 2_000;
+    const originalDocument = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = { visibilityState: "hidden" };
+    try {
+      store.refreshOpenPrsInBackground();
+      expect(listOpenPrs).toHaveBeenCalledTimes(1);
+    } finally {
+      (globalThis as { document?: unknown }).document = originalDocument;
+    }
+    now += 2_000;
+    store.refreshOpenPrsInBackground();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listOpenPrs).toHaveBeenCalledTimes(2);
+    expect(store.getOpenPrsSnapshot().prs.map((p) => p.number)).toEqual([8]);
+    vi.restoreAllMocks();
+  });
+
   it("skips the stale helper while a request is already in flight", async () => {
     let resolveFirst: (v: OpenPullRequest[]) => void = () => {};
     listOpenPrs.mockImplementationOnce(() => new Promise<OpenPullRequest[]>((r) => (resolveFirst = r)));
@@ -154,7 +185,7 @@ describe("pull request helpers", () => {
     expect(store.prMergeStateBadge("DIRTY")).toEqual({ label: "Has conflicts", tone: "danger" });
     expect(store.prMergeStateBadge("UNSTABLE")).toEqual({ label: "Checks failing", tone: "danger" });
     expect(store.prMergeStateBadge("PENDING")).toEqual({ label: "Checks pending", tone: "warn" });
-    expect(store.prMergeStateBadge("UNKNOWN")).toEqual({ label: "unknown", tone: "muted" });
+    expect(store.prMergeStateBadge("UNKNOWN")).toBeNull();
     expect(store.prMergeStateBadge("")).toBeNull();
 
     expect(store.prPrimaryBadge({ ...pr(1), isDraft: true, reviewDecision: "APPROVED" })).toEqual({

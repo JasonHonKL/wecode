@@ -454,6 +454,8 @@ export interface OpenPullRequest {
   updatedAt: string;
   reviewDecision: string | null;
   mergeStateStatus: string | null;
+  /** GitHub head commit SHA for the PR branch (when reported by gh). */
+  headRefOid?: string | null;
   /** Matching local linked-worktree path when this PR branch is checked out. */
   worktreePath: string | null;
   files: PullRequestFile[];

@@ -51,6 +51,7 @@ import {
   validateOptionalBaseBranch,
   worktreeSyncSummary,
 } from "../../lib/prReview";
+import { normalizeGitHubBaseName } from "../../lib/githubPr";
 import { refreshOpenPrs } from "../../lib/pullRequests";
 import {
   resultKindLabel,
@@ -260,7 +261,9 @@ export function ReviewCreatePr({
   const [prTitle, setPrTitle] = useState("");
   const [prBody, setPrBody] = useState("");
   const [descOpen, setDescOpen] = useState(false);
-  const [baseInput, setBaseInput] = useState(effectiveBase);
+  const [baseInput, setBaseInput] = useState(
+    () => normalizeGitHubBaseName(effectiveBase) || effectiveBase,
+  );
   const [draft, setDraft] = useState(false);
   const [labelsInput, setLabelsInput] = useState("");
   const [reviewersInput, setReviewersInput] = useState("");
@@ -467,14 +470,14 @@ export function ReviewCreatePr({
         reviewedCount,
         reviewedTotal,
         results: validation.results,
-        base: effectiveBase,
+        base: normalizeGitHubBaseName(effectiveBase) || effectiveBase,
         purposeText: purposeText ?? null,
         notes: notes ?? [],
       }),
     );
     setIntent("pr");
     setDescOpen(false);
-    setBaseInput(effectiveBase);
+    setBaseInput(normalizeGitHubBaseName(effectiveBase) || effectiveBase);
     setDraft(false);
     setLabelsInput("");
     setReviewersInput("");
@@ -533,7 +536,9 @@ export function ReviewCreatePr({
         createPr: prRequested,
         prTitle: prRequested ? prTitle.trim() || null : null,
         prBody: prRequested ? prBody.trim() || null : null,
-        baseBranch: prRequested ? baseInput.trim() || effectiveBase : null,
+        baseBranch: prRequested
+          ? baseInput.trim() || normalizeGitHubBaseName(effectiveBase) || effectiveBase
+          : null,
         draft: prRequested ? draft : false,
         labels: prRequested ? parseCsvList(labelsInput) : [],
         reviewers: prRequested ? parseReviewerList(reviewersInput) : [],
@@ -1160,7 +1165,7 @@ export function ReviewCreatePr({
                           list="review-wiz-base-options"
                           value={baseInput}
                           onChange={(e) => setBaseInput(e.target.value)}
-                          placeholder={effectiveBase}
+                          placeholder={normalizeGitHubBaseName(effectiveBase) || effectiveBase}
                           disabled={submitting}
                           autoComplete="off"
                           spellCheck={false}

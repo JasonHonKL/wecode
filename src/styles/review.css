@@ -5088,3 +5088,205 @@ button.review-gnode:focus-visible {
   margin-top: 14px;
   padding: 28px 20px;
 }
+
+/* ---------- Live GitHub PR summary in Review ---------- */
+
+.review-gh-pr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+}
+
+.review-gh-pr-main {
+  min-width: 0;
+  flex: 1 1 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.review-gh-pr-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 7px;
+  min-width: 0;
+}
+
+.review-gh-pr-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent-strong);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.review-gh-pr-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink);
+  font-size: var(--ui-size-sm);
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-gh-pr-title > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-gh-pr-title > svg {
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+.review-gh-pr-title:hover {
+  color: var(--accent-strong);
+}
+
+.review-gh-pr-title:hover > svg {
+  color: var(--accent-strong);
+}
+
+.review-gh-pr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  min-width: 0;
+  font-size: var(--ui-size-xs);
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.review-gh-pr-branches {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.review-gh-pr-branches code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.review-gh-pr-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.review-gh-pr-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.review-gh-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 230px;
+  padding: 2px 7px;
+  border: 1px solid var(--rule-soft);
+  border-radius: 999px;
+  background: var(--paper);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.review-gh-sync.is-ok {
+  color: var(--green);
+  border-color: var(--green-line);
+  background: var(--green-dim);
+}
+
+.review-gh-sync.is-warn {
+  color: var(--amber);
+  border-color: var(--amber-line);
+  background: var(--amber-dim);
+}
+
+.review-gh-sync > svg {
+  flex-shrink: 0;
+}
+
+.review-gh-pr-note {
+  flex-basis: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 0;
+  font-size: var(--ui-size-xs);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.review-gh-pr-note > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--amber);
+}
+
+.review-gh-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius);
+  background: var(--paper-inset);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.review-gh-error > svg {
+  flex-shrink: 0;
+  color: var(--amber);
+}
+
+@media (max-width: 900px) {
+  .review-gh-pr-side {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .review-gh-sync {
+    max-width: 100%;
+  }
+}

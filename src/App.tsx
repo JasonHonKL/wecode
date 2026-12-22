@@ -9,7 +9,11 @@ import { errMsg } from "./lib/format";
 import { fetchNodeDetail, resolveFileNodeId } from "./lib/nodes";
 import { normalizeFolderPath, normalizeTree } from "./lib/tree";
 import { loadLastView, saveLastView } from "./lib/lastLocation";
-import { refreshOpenPrs, resetOpenPrs } from "./lib/pullRequests";
+import {
+  refreshOpenPrs,
+  refreshOpenPrsInBackground,
+  resetOpenPrs,
+} from "./lib/pullRequests";
 import { preloadAgentModels } from "./lib/agentModels";
 import { useI18n } from "./i18n";
 import type { AgentId, Citation, NodeRef } from "./types/wire";
@@ -331,6 +335,23 @@ function AppRoot() {
       agents.filter((a) => a && a.installed).map((a) => a.id),
     );
   }, [agents]);
+
+  // Keep the open GitHub PR list following GitHub: refresh on focus/visibility and periodically.
+  useEffect(() => {
+    if (!projectRoot) return;
+    const onFocus = () => refreshOpenPrsInBackground();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshOpenPrsInBackground();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    const timer = window.setInterval(onFocus, 60_000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(timer);
+    };
+  }, [projectRoot]);
 
   const openSettings = useCallback(() => setSettingsOpen(true), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);

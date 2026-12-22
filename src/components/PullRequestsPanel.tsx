@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   AlertTriangle,
@@ -16,9 +17,10 @@ import {
   prDiffTotals,
   prMergeStateBadge,
   prReviewDecisionBadge,
+  prToneClass,
   refreshOpenPrs,
+  refreshOpenPrsIfStale,
   useOpenPrs,
-  type PrTone,
 } from "../lib/pullRequests";
 import { useResizablePanel } from "../hooks/useResizablePanel";
 import { useI18n, tCount } from "../i18n";
@@ -31,13 +33,6 @@ interface PullRequestsPanelProps {
   onClose: () => void;
   /** Jump to Review with the PR's matching local worktree selected (optional). */
   onOpenReviewWorktree?: (path: string) => void;
-}
-
-function pillClass(tone: PrTone): string {
-  if (tone === "ok") return "pill pill--ok";
-  if (tone === "warn") return "pill pill--warn";
-  if (tone === "danger") return "pill pill--danger";
-  return "pill pill--muted";
 }
 
 function openExternal(url: string): void {
@@ -59,6 +54,10 @@ export function PullRequestsPanel({
 }: PullRequestsPanelProps) {
   const { t } = useI18n();
   const { prs, loading, error } = useOpenPrs();
+  // Opening the panel should follow GitHub even if the cached list is old.
+  useEffect(() => {
+    void refreshOpenPrsIfStale(10_000).catch(() => {});
+  }, []);
   const { width, dragging, handleProps } = useResizablePanel({
     storageKey: "wecode.pullRequestsWidth.v1",
     defaultWidth: 344,
@@ -166,7 +165,7 @@ export function PullRequestsPanel({
                     <span className="pill pill--accent">#{pr.number}</span>
                     {pr.isDraft ? <span className="pill pill--muted">{t("Draft")}</span> : null}
                     {reviewBadge ? (
-                      <span className={pillClass(reviewBadge.tone)}>{reviewBadge.label}</span>
+                      <span className={prToneClass(reviewBadge.tone)}>{reviewBadge.label}</span>
                     ) : null}
                     {mergeBadge ? (
                       <span className="prs-state">{mergeBadge.label}</span>

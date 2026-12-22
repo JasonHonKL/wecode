@@ -83,6 +83,18 @@ export async function refreshOpenPrsIfStale(maxAgeMs = OPEN_PRS_STALE_MS): Promi
   await refreshOpenPrs();
 }
 
+/**
+ * Refreshes open PRs on window focus / visibility / periodic sync. Skips while hidden,
+ * already loading, or within a short cooldown so rapid focus events don't spam `gh`.
+ */
+export function refreshOpenPrsInBackground(): void {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+  if (state.loading) return;
+  const now = Date.now();
+  if (lastAttemptAt > 0 && now - lastAttemptAt < 1_500) return;
+  void refreshOpenPrs();
+}
+
 /** Drops the current list when the open project changes. */
 export function resetOpenPrs(): void {
   ++requestSeq;
@@ -113,6 +125,14 @@ export function findOpenPrForBranch(
 }
 
 export type PrTone = "ok" | "warn" | "danger" | "muted";
+
+/** Shared pill class for PR tone badges. */
+export function prToneClass(tone: PrTone): string {
+  if (tone === "ok") return "pill pill--ok";
+  if (tone === "warn") return "pill pill--warn";
+  if (tone === "danger") return "pill pill--danger";
+  return "pill pill--muted";
+}
 
 export interface PrBadge {
   label: string;
@@ -153,6 +173,9 @@ export function prMergeStateBadge(value: string | null | undefined): PrBadge | n
       return { label: t("Checks pending"), tone: "warn" };
     case "DRAFT":
       return { label: t("Draft"), tone: "muted" };
+    case "UNKNOWN":
+      // GitHub reports UNKNOWN when mergeability is still being computed — show no badge.
+      return null;
     default:
       return { label: humanizePrState(key), tone: "muted" };
   }
