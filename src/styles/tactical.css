@@ -1440,3 +1440,306 @@ html[data-calm="true"] .tactical-view .tactical-radio-main {
   height: 25px;
   font-size: 10px;
 }
+
+/* ------------------------- Checkpoint replay inspector ------------------- */
+
+.tactical-replay-panel {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 1px var(--accent-dim);
+}
+
+.tactical-replay {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tactical-replay-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tactical-replay-head .tactical-unit-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.tactical-replay-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.tactical-replay-summary > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: var(--paper-2);
+}
+
+.tactical-replay-worktree {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tactical-replay-worktree code {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.tactical-replay-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--hairline);
+}
+
+.tactical-replay-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.tactical-replay-section-title > span:not(.review-risk-pill) {
+  color: var(--faint);
+}
+
+.tactical-replay-validation-list,
+.tactical-replay-files,
+.tactical-replay-hits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tactical-replay-validation {
+  padding: 5px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: var(--paper-2);
+  font-size: 10.5px;
+}
+
+.tactical-replay-validation.is-fail {
+  border-color: var(--red-line);
+  background: var(--red-dim);
+}
+
+.tactical-replay-validation.is-warn {
+  border-color: var(--amber-line);
+  background: var(--amber-dim);
+}
+
+.tactical-replay-validation.is-pass {
+  border-color: var(--green-line);
+}
+
+.tactical-replay-validation-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.tactical-replay-validation-kind,
+.tactical-replay-validation-status {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.tactical-replay-validation-status {
+  margin-left: auto;
+}
+
+.tactical-replay-validation.is-fail .tactical-replay-validation-status {
+  color: var(--red);
+}
+
+.tactical-replay-validation.is-pass .tactical-replay-validation-status {
+  color: var(--green);
+}
+
+.tactical-replay-validation-msg {
+  margin-top: 3px;
+  color: var(--ink-2);
+}
+
+.tactical-replay-hits {
+  margin-top: 4px;
+  gap: 2px;
+}
+
+.tactical-replay-hits li {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tactical-replay-files li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+}
+
+.tactical-replay-files code {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tactical-replay-file-status {
+  width: 58px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.tactical-replay-file-status.is-added {
+  color: var(--green);
+}
+
+.tactical-replay-file-status.is-deleted {
+  color: var(--red);
+}
+
+.tactical-replay-symbol {
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: var(--paper-2);
+  overflow: hidden;
+}
+
+.tactical-replay-symbol-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 10.5px;
+}
+
+.tactical-replay-symbol-head::-webkit-details-marker {
+  display: none;
+}
+
+.tactical-replay-symbol-meta {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  overflow-wrap: anywhere;
+}
+
+.tactical-replay-failed-rules {
+  padding: 0 8px 5px;
+  color: var(--red);
+  font-size: 10px;
+}
+
+.tactical-replay-diff {
+  border-top: 1px solid var(--hairline);
+  background: var(--paper-inset);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.45;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.tactical-replay-diffline {
+  display: grid;
+  grid-template-columns: 30px 12px minmax(0, 1fr);
+  gap: 4px;
+  padding: 0 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tactical-replay-diffline.is-add {
+  background: var(--green-dim);
+  color: var(--green);
+}
+
+.tactical-replay-diffline.is-del {
+  background: var(--red-dim);
+  color: var(--red);
+}
+
+.tactical-replay-lineno {
+  text-align: right;
+  color: var(--faint);
+  user-select: none;
+}
+
+.tactical-replay-sign {
+  color: var(--muted);
+  user-select: none;
+}
+
+.tactical-replay-code {
+  color: var(--ink-2);
+}
+
+.tactical-replay-changed-symbols {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.tactical-replay-changed-symbols summary {
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-transform: uppercase;
+}
+
+.tactical-replay-changed-symbols ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tactical-replay-changed-symbols code {
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.tactical-radio-kind-badge.is-checkpoint {
+  color: var(--teal);
+  border-color: var(--teal-line);
+}

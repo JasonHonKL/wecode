@@ -51,6 +51,7 @@ import type {
   ReviewRules,
   ReviewValidation,
   SearchHit,
+  SwarmCheckpoint,
   SwarmEventPayload,
   SwarmStore,
   ValidateReviewRequest,
@@ -304,6 +305,8 @@ export const stopAgentRun = (runId: string) => invoke<void>("stop_agent_run", { 
 // ---------------------------------------------------------------------------
 
 export const getSwarmStore = () => invoke<SwarmStore>("get_swarm_store", {});
+export const getSwarmCheckpoint = (missionId: string, checkpointId: string) =>
+  invoke<SwarmCheckpoint | null>("get_swarm_checkpoint", { missionId, checkpointId });
 export const createSwarmMission = (objective: string, title?: string | null) =>
   invoke<SwarmEventPayload>("create_swarm_mission", {
     title: title ?? null,

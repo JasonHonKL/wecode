@@ -182,7 +182,12 @@ export function ReviewDetail({
           {risk ? (
             <div className="review-risk-strip" aria-label={t("Risk assessment")}>
               <span className={`review-risk-dot is-${risk.tier}`} aria-hidden="true" />
-              <span className="review-risk-reasons">{riskReasonsText(risk) || t("Routine change")}</span>
+              <span className="review-risk-reasons">
+                {riskReasonsText(risk) || t("Routine change")}
+                {risk.failedRules && risk.failedRules.length > 0
+                  ? ` · ${t("Failed rules")}: ${risk.failedRules.join(", ")}`
+                  : ""}
+              </span>
               <span className="review-risk-fan">
                 {t("fan-in {in} · fan-out {out}", { in: risk.fanIn, out: risk.fanOut })}
               </span>

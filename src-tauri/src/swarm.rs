@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agents::{AgentEvent, AgentRun};
-use crate::worktree::WorktreeChangedFile;
+use crate::rules::ReviewValidation;
+use crate::worktree::{ReviewOverviewPayload, ReviewRiskAssessment, WorktreeChangedFile};
 
 pub const ROLE_PLANNER: &str = "planner";
 pub const ROLE_RECON: &str = "recon";
@@ -30,6 +31,8 @@ pub const GATE_RED: &str = "red";
 const MAX_MISSIONS: usize = 20;
 const MAX_EVENTS_PER_MISSION: usize = 400;
 const MAX_UNITS_PER_MISSION: usize = 32;
+const MAX_CHECKPOINTS_PER_MISSION: usize = 12;
+const MAX_CHECKPOINTS_TOTAL: usize = 60;
 const MAX_SECTORS_PER_UNIT: usize = 32;
 const MAX_TITLE_CHARS: usize = 140;
 const MAX_OBJECTIVE_CHARS: usize = 2_000;
@@ -97,6 +100,9 @@ pub struct SwarmUnit {
     pub sector_paths: Vec<String>,
     #[serde(default)]
     pub changed_files: Vec<String>,
+    /// Changed symbols (`file::qualifiedName`) currently owned by this unit.
+    #[serde(default)]
+    pub changed_symbols: Vec<String>,
     /// Rules of Engagement gate: `green` | `amber` | `red`.
     pub gate: String,
     #[serde(default)]
@@ -119,6 +125,9 @@ pub struct SwarmConflict {
     pub paths: Vec<String>,
     pub message: String,
     pub detected_at: i64,
+    /// Human-readable symbol names involved (for `symbol_overlap` / `call_coupled`).
+    #[serde(default)]
+    pub symbols: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -166,6 +175,69 @@ fn default_alert_level() -> u8 {
     5
 }
 
+/// One persisted replay snapshot: changed files, symbol diffs, risk and validation output.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmCheckpoint {
+    pub id: String,
+    pub mission_id: String,
+    #[serde(default)]
+    pub unit_id: Option<String>,
+    #[serde(default)]
+    pub callsign: Option<String>,
+    pub ts: i64,
+    pub label: String,
+    pub worktree_path: String,
+    pub branch: String,
+    #[serde(default)]
+    pub run_status: Option<String>,
+    #[serde(default)]
+    pub gate: Option<String>,
+    #[serde(default)]
+    pub files: Vec<WorktreeChangedFile>,
+    #[serde(default)]
+    pub symbols: Vec<wecode_core::SymbolChange>,
+    #[serde(default)]
+    pub risk: Vec<ReviewRiskAssessment>,
+    #[serde(default)]
+    pub validation: Option<ReviewValidation>,
+    #[serde(default)]
+    pub changed_symbols: Vec<String>,
+    #[serde(default)]
+    pub conflicts: Vec<SwarmConflict>,
+}
+
+/// Rich snapshot data captured for a unit during a mission patrol.
+#[derive(Clone, Debug, Default)]
+pub struct SwarmSnapshotData {
+    pub symbols: Vec<wecode_core::SymbolChange>,
+    pub risk: Vec<ReviewRiskAssessment>,
+    pub validation: Option<ReviewValidation>,
+    pub edges: Vec<wecode_core::EdgeInfo>,
+}
+
+/// Patrol input per worker run: lightweight changed files plus an optional rich snapshot.
+#[derive(Clone, Debug, Default)]
+pub struct SwarmReviewInput {
+    pub files: Vec<WorktreeChangedFile>,
+    pub snapshot: Option<SwarmSnapshotData>,
+}
+
+impl SwarmReviewInput {
+    pub fn from_overview(overview: ReviewOverviewPayload, validation: Option<ReviewValidation>) -> Self {
+        let files = overview.files.clone();
+        Self {
+            files,
+            snapshot: Some(SwarmSnapshotData {
+                symbols: overview.symbols,
+                risk: overview.risk,
+                validation,
+                edges: overview.edges,
+            }),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmStore {
@@ -173,6 +245,8 @@ pub struct SwarmStore {
     pub missions: Vec<SwarmMission>,
     #[serde(default)]
     pub active_mission_id: Option<String>,
+    #[serde(default)]
+    pub checkpoints: Vec<SwarmCheckpoint>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -270,6 +344,22 @@ fn normalize_store(store: &mut SwarmStore) {
         }
         update_alert_level(mission);
     }
+    let mission_ids: BTreeSet<String> = store.missions.iter().map(|m| m.id.clone()).collect();
+    let mut kept_rev: Vec<SwarmCheckpoint> = Vec::new();
+    let mut per_mission: BTreeMap<String, usize> = BTreeMap::new();
+    for checkpoint in store.checkpoints.drain(..).rev() {
+        if !mission_ids.contains(&checkpoint.mission_id) {
+            continue;
+        }
+        let count = per_mission.entry(checkpoint.mission_id.clone()).or_insert(0);
+        if *count < MAX_CHECKPOINTS_PER_MISSION {
+            *count += 1;
+            kept_rev.push(checkpoint);
+        }
+    }
+    kept_rev.truncate(MAX_CHECKPOINTS_TOTAL);
+    kept_rev.reverse();
+    store.checkpoints = kept_rev;
 }
 
 /* ---------------------------------- Helpers ---------------------------------- */
@@ -580,6 +670,7 @@ pub fn register_unit_in_store(
         run_id: Some(run.id.clone()),
         sector_paths: sectors.clone(),
         changed_files: Vec::new(),
+        changed_symbols: Vec::new(),
         gate: gate.to_string(),
         gate_reason: if gate == GATE_RED {
             run.error.clone()
@@ -784,8 +875,48 @@ pub fn handle_agent_event_in_store(
     })
 }
 
-/// Pure conflict detection from current unit file/sector ownership.
-pub fn detect_conflicts(mission: &SwarmMission) -> Vec<SwarmConflict> {
+fn symbol_key(node: &wecode_core::NodeRef) -> String {
+    format!("{}::{}", node.file_path, node.qualified_name)
+}
+
+fn symbol_display(key: &str) -> String {
+    match key.split_once("::") {
+        Some((file, qname)) => format!("{qname} ({file})"),
+        None => key.to_string(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_conflict(
+    existing: &BTreeMap<String, i64>,
+    key: &str,
+    kind: &str,
+    severity: &str,
+    unit_ids: Vec<String>,
+    paths: Vec<String>,
+    symbols: Vec<String>,
+    message: String,
+    now: i64,
+) -> SwarmConflict {
+    let id = format!("conflict_{}", fnv1a_hex(&format!("{kind}:{key}")));
+    SwarmConflict {
+        detected_at: existing.get(&id).copied().unwrap_or(now),
+        id,
+        kind: kind.to_string(),
+        severity: severity.to_string(),
+        unit_ids,
+        paths,
+        message,
+        symbols,
+    }
+}
+
+/// Pure conflict detection from file/sector/symbol ownership and cross-unit call edges.
+/// `inputs` supplies per-run review snapshots (symbols + edges) when available.
+pub fn detect_conflicts(
+    mission: &SwarmMission,
+    inputs: &BTreeMap<String, SwarmReviewInput>,
+) -> Vec<SwarmConflict> {
     let now = now_ms();
     let existing: BTreeMap<String, i64> = mission
         .conflicts
@@ -804,6 +935,34 @@ pub fn detect_conflicts(mission: &SwarmMission) -> Vec<SwarmConflict> {
             let b = active[j];
             let mut unit_ids = vec![a.id.clone(), b.id.clone()];
             unit_ids.sort();
+            // Symbol overlap (red): both units modify the same changed symbol.
+            let symbols_a: BTreeSet<&str> = a.changed_symbols.iter().map(String::as_str).collect();
+            let symbols_b: BTreeSet<&str> = b.changed_symbols.iter().map(String::as_str).collect();
+            let mut symbol_overlap: Vec<String> = symbols_a
+                .intersection(&symbols_b)
+                .map(|s| s.to_string())
+                .collect();
+            symbol_overlap.sort();
+            if !symbol_overlap.is_empty() {
+                let displays: Vec<String> = symbol_overlap.iter().map(|s| symbol_display(s)).collect();
+                out.push(build_conflict(
+                    &existing,
+                    &format!("{}:{}", unit_ids.join(":"), symbol_overlap.join("|")),
+                    "symbol_overlap",
+                    GATE_RED,
+                    unit_ids.clone(),
+                    symbol_overlap.clone(),
+                    displays.clone(),
+                    format!(
+                        "{} and {} are both modifying {}",
+                        a.callsign,
+                        b.callsign,
+                        displays.join(", ")
+                    ),
+                    now,
+                ));
+                continue;
+            }
             // File overlap (red): both units modify the same path.
             let files_a: BTreeSet<&str> = a.changed_files.iter().map(String::as_str).collect();
             let files_b: BTreeSet<&str> = b.changed_files.iter().map(String::as_str).collect();
@@ -813,26 +972,22 @@ pub fn detect_conflicts(mission: &SwarmMission) -> Vec<SwarmConflict> {
                 .collect();
             file_overlap.sort();
             if !file_overlap.is_empty() {
-                let key = format!(
-                    "file_overlap:{}:{}",
-                    unit_ids.join(":"),
-                    file_overlap.join("|")
-                );
-                let id = format!("conflict_{}", fnv1a_hex(&key));
-                out.push(SwarmConflict {
-                    detected_at: existing.get(&id).copied().unwrap_or(now),
-                    id,
-                    kind: "file_overlap".to_string(),
-                    severity: GATE_RED.to_string(),
-                    unit_ids: unit_ids.clone(),
-                    paths: file_overlap.clone(),
-                    message: format!(
+                out.push(build_conflict(
+                    &existing,
+                    &format!("{}:{}", unit_ids.join(":"), file_overlap.join("|")),
+                    "file_overlap",
+                    GATE_RED,
+                    unit_ids.clone(),
+                    file_overlap.clone(),
+                    Vec::new(),
+                    format!(
                         "{} and {} are both modifying {}",
                         a.callsign,
                         b.callsign,
                         file_overlap.join(", ")
                     ),
-                });
+                    now,
+                ));
                 continue;
             }
             // Sector overlap (amber): assigned ownership prefixes intersect/prefix each other.
@@ -856,29 +1011,141 @@ pub fn detect_conflicts(mission: &SwarmMission) -> Vec<SwarmConflict> {
             }
             sector_overlap.sort();
             if !sector_overlap.is_empty() {
-                let key = format!(
-                    "sector_overlap:{}:{}",
-                    unit_ids.join(":"),
-                    sector_overlap.join("|")
-                );
-                let id = format!("conflict_{}", fnv1a_hex(&key));
-                out.push(SwarmConflict {
-                    detected_at: existing.get(&id).copied().unwrap_or(now),
-                    id,
-                    kind: "sector_overlap".to_string(),
-                    severity: GATE_AMBER.to_string(),
-                    unit_ids,
-                    paths: sector_overlap.clone(),
-                    message: format!(
+                out.push(build_conflict(
+                    &existing,
+                    &format!("{}:{}", unit_ids.join(":"), sector_overlap.join("|")),
+                    "sector_overlap",
+                    GATE_AMBER,
+                    unit_ids.clone(),
+                    sector_overlap.clone(),
+                    Vec::new(),
+                    format!(
                         "{} and {} have overlapping sectors: {}",
                         a.callsign,
                         b.callsign,
                         sector_overlap.join(", ")
                     ),
-                });
+                    now,
+                ));
             }
         }
     }
+
+    // Call-coupled overlap: changed symbols owned by different units call/reference
+    // each other (calls, instantiations, references). Mutual calls escalate to red.
+    let active_ids: BTreeSet<&str> = active.iter().map(|u| u.id.as_str()).collect();
+    let callsign_by_unit: BTreeMap<&str, &str> = active
+        .iter()
+        .map(|u| (u.id.as_str(), u.callsign.as_str()))
+        .collect();
+    let mut owner_by_node: BTreeMap<String, (String, String)> = BTreeMap::new();
+    for unit in &active {
+        let Some(run_id) = unit.run_id.as_deref() else {
+            continue;
+        };
+        let Some(snapshot) = inputs.get(run_id).and_then(|i| i.snapshot.as_ref()) else {
+            continue;
+        };
+        for sym in &snapshot.symbols {
+            owner_by_node.insert(
+                sym.node.id.clone(),
+                (unit.id.clone(), symbol_key(&sym.node)),
+            );
+        }
+    }
+    let mut coupled: BTreeMap<(String, String), (BTreeSet<String>, BTreeSet<String>)> =
+        BTreeMap::new();
+    let mut directed_pairs: BTreeSet<(String, String)> = BTreeSet::new();
+    for unit in &active {
+        let Some(run_id) = unit.run_id.as_deref() else {
+            continue;
+        };
+        let Some(snapshot) = inputs.get(run_id).and_then(|i| i.snapshot.as_ref()) else {
+            continue;
+        };
+        for edge in &snapshot.edges {
+            if !matches!(
+                edge.kind.as_str(),
+                "calls" | "instantiates" | "references"
+            ) {
+                continue;
+            }
+            let Some((src_unit, src_key)) = owner_by_node.get(&edge.source) else {
+                continue;
+            };
+            let Some((dst_unit, dst_key)) = owner_by_node.get(&edge.target) else {
+                continue;
+            };
+            if src_unit == dst_unit
+                || !active_ids.contains(src_unit.as_str())
+                || !active_ids.contains(dst_unit.as_str())
+            {
+                continue;
+            }
+            if src_key == dst_key {
+                continue;
+            }
+            let pair = if src_unit <= dst_unit {
+                (src_unit.clone(), dst_unit.clone())
+            } else {
+                (dst_unit.clone(), src_unit.clone())
+            };
+            let entry = coupled.entry(pair).or_default();
+            let verb = if edge.kind == "calls" {
+                "calls"
+            } else if edge.kind == "instantiates" {
+                "instantiates"
+            } else {
+                "references"
+            };
+            entry.0.insert(format!(
+                "{} {} {}",
+                symbol_display(src_key),
+                verb,
+                symbol_display(dst_key)
+            ));
+            entry.1.insert(src_key.clone());
+            entry.1.insert(dst_key.clone());
+            directed_pairs.insert((src_unit.clone(), dst_unit.clone()));
+        }
+    }
+    for ((u1, u2), (labels, keys)) in coupled {
+        let mutual = directed_pairs.contains(&(u1.clone(), u2.clone()))
+            && directed_pairs.contains(&(u2.clone(), u1.clone()));
+        let c1 = callsign_by_unit.get(u1.as_str()).copied().unwrap_or("UNIT");
+        let c2 = callsign_by_unit.get(u2.as_str()).copied().unwrap_or("UNIT");
+        let label_list: Vec<String> = labels.into_iter().collect();
+        let key_list: Vec<String> = keys.iter().cloned().collect();
+        let symbols: Vec<String> = keys.iter().map(|k| symbol_display(k)).collect();
+        let key = format!("{}:{}:{}", u1, u2, key_list.join("|"));
+        let message = if mutual {
+            format!(
+                "{} and {} have mutually calling changed symbols: {}",
+                c1,
+                c2,
+                label_list.join("; ")
+            )
+        } else {
+            format!(
+                "{} and {} have call-coupled changed symbols: {}",
+                c1,
+                c2,
+                label_list.join("; ")
+            )
+        };
+        out.push(build_conflict(
+            &existing,
+            &key,
+            "call_coupled",
+            if mutual { GATE_RED } else { GATE_AMBER },
+            vec![u1, u2],
+            key_list,
+            symbols,
+            message,
+            now,
+        ));
+    }
+
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
 }
@@ -889,13 +1156,18 @@ fn file_touches_sector(path: &str, sectors: &[String]) -> bool {
     })
 }
 
-/// Refresh changed files, RoE gates and conflicts for one mission.
+/// Refresh changed files/symbols, RoE gates, conflicts and persisted replay checkpoints.
 pub fn refresh_mission_in_store(
     store: &mut SwarmStore,
     mission_id: &str,
-    files_by_run: &BTreeMap<String, Vec<WorktreeChangedFile>>,
+    inputs: &BTreeMap<String, SwarmReviewInput>,
 ) -> Result<(SwarmMission, Vec<SwarmEvent>), String> {
-    let mission = find_mission_mut(store, mission_id)?;
+    let idx = store
+        .missions
+        .iter()
+        .position(|m| m.id == mission_id)
+        .ok_or_else(|| format!("Mission not found: {mission_id}"))?;
+    let mut mission = store.missions[idx].clone();
     let now = now_ms();
     let mut new_events: Vec<SwarmEvent> = Vec::new();
     let mut pending_events: Vec<(String, String, String, String, Option<String>)> = Vec::new();
@@ -903,9 +1175,10 @@ pub fn refresh_mission_in_store(
         let Some(run_id) = unit.run_id.as_deref() else {
             continue;
         };
-        let Some(files) = files_by_run.get(run_id) else {
+        let Some(input) = inputs.get(run_id) else {
             continue;
         };
+        let files = &input.files;
         let mut paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
         paths.sort();
         paths.dedup();
@@ -913,8 +1186,31 @@ pub fn refresh_mission_in_store(
         if changed {
             unit.changed_files = paths.clone();
             unit.updated_at = now;
+        }
+        if let Some(snapshot) = &input.snapshot {
+            let mut symbols: Vec<String> = snapshot
+                .symbols
+                .iter()
+                .map(|s| symbol_key(&s.node))
+                .collect();
+            symbols.sort();
+            symbols.dedup();
+            if symbols != unit.changed_symbols {
+                unit.changed_symbols = symbols;
+                unit.updated_at = now;
+            }
+        }
+        if changed || input.snapshot.is_some() {
             if !paths.is_empty() {
-                unit.last_activity = Some(format!("Modified {} file(s)", paths.len()));
+                unit.last_activity = Some(if unit.changed_symbols.is_empty() {
+                    format!("Modified {} file(s)", paths.len())
+                } else {
+                    format!(
+                        "Modified {} symbol(s) across {} file(s)",
+                        unit.changed_symbols.len(),
+                        paths.len()
+                    )
+                });
             }
         }
         let deleted: Vec<&str> = files
@@ -982,7 +1278,7 @@ pub fn refresh_mission_in_store(
     }
     for (kind, callsign, unit_id, message, gate) in pending_events {
         new_events.push(append_event(
-            mission,
+            &mut mission,
             &kind,
             Some(callsign),
             Some(unit_id),
@@ -992,11 +1288,11 @@ pub fn refresh_mission_in_store(
         ));
     }
     let previous_ids: BTreeSet<String> = mission.conflicts.iter().map(|c| c.id.clone()).collect();
-    let conflicts = detect_conflicts(mission);
+    let conflicts = detect_conflicts(&mission, inputs);
     for conflict in &conflicts {
         if !previous_ids.contains(&conflict.id) {
             new_events.push(append_event(
-                mission,
+                &mut mission,
                 "conflict",
                 None,
                 conflict.unit_ids.first().cloned(),
@@ -1007,17 +1303,105 @@ pub fn refresh_mission_in_store(
                     "kind": conflict.kind,
                     "unitIds": conflict.unit_ids,
                     "paths": conflict.paths,
+                    "symbols": conflict.symbols,
                 })),
             ));
         }
     }
     mission.conflicts = conflicts;
-    update_alert_level(mission);
-    // Keep mission.updated_at fresh when conflict set changes without new files.
-    if mission.updated_at == 0 {
-        mission.updated_at = now;
+
+    // Capture persisted replay checkpoints whenever a unit's snapshot/status/gate changes.
+    let unit_views = mission.units.clone();
+    for unit in unit_views {
+        let Some(run_id) = unit.run_id.as_deref() else {
+            continue;
+        };
+        let Some(input) = inputs.get(run_id) else {
+            continue;
+        };
+        let Some(snapshot) = &input.snapshot else {
+            continue;
+        };
+        let last = store.checkpoints.iter().rev().find(|c| {
+            c.mission_id == mission.id && c.unit_id.as_deref() == Some(unit.id.as_str())
+        });
+        let unchanged = last
+            .map(|c| {
+                c.files == input.files
+                    && c.symbols == snapshot.symbols
+                    && c.risk == snapshot.risk
+                    && c.validation == snapshot.validation
+                    && c.run_status.as_deref() == Some(unit.status.as_str())
+                    && c.gate.as_deref() == Some(unit.gate.as_str())
+            })
+            .unwrap_or(false);
+        if unchanged {
+            continue;
+        }
+        let total_rules = snapshot
+            .validation
+            .as_ref()
+            .map(|v| v.results.len())
+            .unwrap_or(0);
+        let failed_rules = snapshot
+            .validation
+            .as_ref()
+            .map(|v| v.results.iter().filter(|r| r.status == "fail").count())
+            .unwrap_or(0);
+        let checkpoint = SwarmCheckpoint {
+            id: new_id("checkpoint"),
+            mission_id: mission.id.clone(),
+            unit_id: Some(unit.id.clone()),
+            callsign: Some(unit.callsign.clone()),
+            ts: now,
+            label: format!("{} checkpoint", unit.callsign),
+            worktree_path: unit.worktree_path.clone(),
+            branch: unit.branch.clone(),
+            run_status: Some(unit.status.clone()),
+            gate: Some(unit.gate.clone()),
+            files: input.files.clone(),
+            symbols: snapshot.symbols.clone(),
+            risk: snapshot.risk.clone(),
+            validation: snapshot.validation.clone(),
+            changed_symbols: unit.changed_symbols.clone(),
+            conflicts: mission.conflicts.clone(),
+        };
+        let checkpoint_id = checkpoint.id.clone();
+        store.checkpoints.push(checkpoint);
+        let passed = total_rules.saturating_sub(failed_rules);
+        new_events.push(append_event(
+            &mut mission,
+            "checkpoint",
+            Some(unit.callsign.clone()),
+            Some(unit.id.clone()),
+            format!(
+                "{}: checkpoint captured · {} file(s) · {} symbol(s) · rules {}/{} passed",
+                unit.callsign,
+                input.files.len(),
+                snapshot.symbols.len(),
+                passed,
+                total_rules
+            ),
+            Some(unit.gate.clone()),
+            Some(serde_json::json!({
+                "checkpointId": checkpoint_id,
+                "files": input.files.len(),
+                "symbols": snapshot.symbols.len(),
+                "rulesPassed": passed,
+                "rulesFailed": failed_rules,
+            })),
+        ));
     }
-    Ok((mission.clone(), new_events))
+    update_alert_level(&mut mission);
+    store.missions[idx] = mission.clone();
+    normalize_store(store);
+    let final_mission = store
+        .missions
+        .iter()
+        .find(|m| m.id == mission_id)
+        .cloned()
+        .unwrap_or(mission);
+    Ok((final_mission, new_events))
 }
 
 /// Reassign a unit's Sector ownership prefixes (human Commander / HQ override).
@@ -1333,24 +1717,30 @@ mod tests {
         })
         .unwrap();
 
-        let mut files: BTreeMap<String, Vec<WorktreeChangedFile>> = BTreeMap::new();
+        let mut files: BTreeMap<String, SwarmReviewInput> = BTreeMap::new();
         files.insert(
             "run-a".into(),
-            vec![WorktreeChangedFile {
-                path: "src/core/a.ts".into(),
-                status: "modified".into(),
-                additions: 1,
-                deletions: 0,
-            }],
+            SwarmReviewInput {
+                files: vec![WorktreeChangedFile {
+                    path: "src/core/a.ts".into(),
+                    status: "modified".into(),
+                    additions: 1,
+                    deletions: 0,
+                }],
+                snapshot: None,
+            },
         );
         files.insert(
             "run-b".into(),
-            vec![WorktreeChangedFile {
-                path: "src/core/a.ts".into(),
-                status: "modified".into(),
-                additions: 1,
-                deletions: 0,
-            }],
+            SwarmReviewInput {
+                files: vec![WorktreeChangedFile {
+                    path: "src/core/a.ts".into(),
+                    status: "modified".into(),
+                    additions: 1,
+                    deletions: 0,
+                }],
+                snapshot: None,
+            },
         );
         let (updated, events) = with_store_mut(&db, |store| {
             refresh_mission_in_store(store, &mission.id, &files)
@@ -1367,25 +1757,34 @@ mod tests {
         assert_eq!(updated.alert_level, 2);
 
         // A unit touching outside its sector or deleting files raises RoE gates.
-        let mut outside: BTreeMap<String, Vec<WorktreeChangedFile>> = BTreeMap::new();
+        let mut outside: BTreeMap<String, SwarmReviewInput> = BTreeMap::new();
         outside.insert(
             "run-a".into(),
-            vec![
-                WorktreeChangedFile {
-                    path: "README.md".into(),
-                    status: "modified".into(),
-                    additions: 1,
-                    deletions: 0,
-                },
-                WorktreeChangedFile {
-                    path: "src/core/old.ts".into(),
-                    status: "deleted".into(),
-                    additions: 0,
-                    deletions: 5,
-                },
-            ],
+            SwarmReviewInput {
+                files: vec![
+                    WorktreeChangedFile {
+                        path: "README.md".into(),
+                        status: "modified".into(),
+                        additions: 1,
+                        deletions: 0,
+                    },
+                    WorktreeChangedFile {
+                        path: "src/core/old.ts".into(),
+                        status: "deleted".into(),
+                        additions: 0,
+                        deletions: 5,
+                    },
+                ],
+                snapshot: None,
+            },
         );
-        outside.insert("run-b".into(), vec![]);
+        outside.insert(
+            "run-b".into(),
+            SwarmReviewInput {
+                files: vec![],
+                snapshot: None,
+            },
+        );
         let (gated, gate_events) = with_store_mut(&db, |store| {
             refresh_mission_in_store(store, &mission.id, &outside)
         })
@@ -1467,5 +1866,204 @@ mod tests {
         assert_eq!(paused.status, "hold");
         assert_eq!(paused.alert_level, 1);
         assert_eq!(ev.gate.as_deref(), Some("red"));
+    }
+
+    #[test]
+    fn checkpoints_symbol_overlap_and_call_coupling_conflicts() {
+        use crate::rules::{ReviewValidation, RuleHit, RuleResult};
+        use wecode_core::{DiffLine, EdgeInfo, NodeRef, SymbolChange};
+
+        fn node(id: &str, name: &str, file: &str) -> NodeRef {
+            NodeRef {
+                id: id.into(),
+                kind: "function".into(),
+                name: name.into(),
+                qualified_name: name.into(),
+                file_path: file.into(),
+                start_line: 1,
+                end_line: 10,
+                signature: None,
+                is_exported: true,
+            }
+        }
+        fn symbol(id: &str, name: &str, file: &str) -> SymbolChange {
+            SymbolChange {
+                node: node(id, name, file),
+                change: "modified".into(),
+                additions: 2,
+                deletions: 1,
+                diff: vec![
+                    DiffLine { kind: "del".into(), text: "old".into(), old_line: Some(2), new_line: None },
+                    DiffLine { kind: "add".into(), text: "new".into(), old_line: None, new_line: Some(2) },
+                ],
+            }
+        }
+        fn file(path: &str) -> WorktreeChangedFile {
+            WorktreeChangedFile { path: path.into(), status: "modified".into(), additions: 2, deletions: 1 }
+        }
+        fn edge(source: &str, target: &str) -> EdgeInfo {
+            EdgeInfo {
+                source: source.into(),
+                target: target.into(),
+                kind: "calls".into(),
+                line: Some(3),
+                column: Some(1),
+                confidence: 0.9,
+                provenance: "tree-sitter".into(),
+            }
+        }
+        fn validation(file: &str) -> ReviewValidation {
+            ReviewValidation {
+                worktree_path: "/tmp/wt".into(),
+                base: "main".into(),
+                head: "abc1234".into(),
+                passed: false,
+                run_at: 1,
+                results: vec![RuleResult {
+                    id: "no-console".into(),
+                    title: "No console".into(),
+                    kind: "no_pattern".into(),
+                    status: "fail".into(),
+                    message: "found console".into(),
+                    hits: vec![RuleHit { file: file.into(), line: 2, text: "console.log(1)".into() }],
+                }],
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("project.db");
+        let mission = with_store_mut(&db, |store| {
+            let m = create_mission_in_store(store, Some("Replay"), "Checkpoints")?;
+            register_unit_in_store(store, &m.id, &run("run-a", "running", "Alpha"), "engineer", Some("ENG-ALPHA"), &["src/a".into()])?;
+            register_unit_in_store(store, &m.id, &run("run-b", "running", "Beta"), "engineer", Some("ENG-BETA"), &["src/b".into()])?;
+            Ok(m)
+        })
+        .unwrap();
+
+        let mut inputs: BTreeMap<String, SwarmReviewInput> = BTreeMap::new();
+        inputs.insert(
+            "run-a".into(),
+            SwarmReviewInput {
+                files: vec![file("src/a/alpha.ts")],
+                snapshot: Some(SwarmSnapshotData {
+                    symbols: vec![symbol("sym-a", "alpha", "src/a/alpha.ts")],
+                    risk: vec![ReviewRiskAssessment {
+                        symbol_id: "sym-a".into(),
+                        score: 90,
+                        tier: "high".into(),
+                        reasons: vec!["failed_rule".into()],
+                        fan_in: 1,
+                        fan_out: 1,
+                        failed_rules: vec!["No console".into()],
+                    }],
+                    validation: Some(validation("src/a/alpha.ts")),
+                    edges: vec![edge("sym-a", "sym-b")],
+                }),
+            },
+        );
+        inputs.insert(
+            "run-b".into(),
+            SwarmReviewInput {
+                files: vec![file("src/b/beta.ts")],
+                snapshot: Some(SwarmSnapshotData {
+                    symbols: vec![symbol("sym-b", "beta", "src/b/beta.ts")],
+                    risk: vec![],
+                    validation: Some(validation("src/b/beta.ts")),
+                    edges: vec![edge("sym-b", "sym-a")],
+                }),
+            },
+        );
+
+        let (updated, events) = with_store_mut(&db, |store| {
+            refresh_mission_in_store(store, &mission.id, &inputs)
+        })
+        .unwrap();
+        let conflict = updated
+            .conflicts
+            .iter()
+            .find(|c| c.kind == "call_coupled")
+            .expect("call-coupled conflict");
+        assert_eq!(conflict.severity, GATE_RED);
+        assert!(conflict.message.contains("mutually"));
+        assert!(conflict.symbols.iter().any(|s| s.contains("alpha")));
+        assert!(events.iter().any(|e| e.kind == "checkpoint"));
+
+        let store = load_store(&db);
+        assert_eq!(store.checkpoints.len(), 2);
+        let cp = store
+            .checkpoints
+            .iter()
+            .find(|c| c.callsign.as_deref() == Some("ENG-ALPHA"))
+            .unwrap();
+        assert_eq!(cp.files.len(), 1);
+        assert_eq!(cp.symbols.len(), 1);
+        assert_eq!(cp.symbols[0].diff.len(), 2);
+        assert_eq!(cp.symbols[0].diff[0].kind, "del");
+        assert_eq!(cp.risk[0].tier, "high");
+        assert_eq!(cp.risk[0].failed_rules, vec!["No console".to_string()]);
+        assert_eq!(cp.validation.as_ref().unwrap().results[0].status, "fail");
+        assert!(!cp.conflicts.is_empty());
+        let cp_event = updated
+            .events
+            .iter()
+            .find(|e| e.kind == "checkpoint")
+            .unwrap();
+        let meta = cp_event.meta.as_ref().unwrap();
+        assert_eq!(meta["checkpointId"].as_str(), Some(cp.id.as_str()));
+        assert_eq!(meta["rulesFailed"].as_u64(), Some(1));
+
+        // Identical inputs reuse the persisted snapshot (no duplicate event/checkpoint).
+        let (_, again) = with_store_mut(&db, |store| {
+            refresh_mission_in_store(store, &mission.id, &inputs)
+        })
+        .unwrap();
+        assert!(!again.iter().any(|e| e.kind == "checkpoint"));
+        assert_eq!(load_store(&db).checkpoints.len(), 2);
+
+        // Modifying a snapshot produces a new persisted checkpoint.
+        inputs.get_mut("run-a").unwrap().snapshot.as_mut().unwrap().validation = Some(validation("src/a/alpha.ts"));
+        inputs.get_mut("run-a").unwrap().files.push(file("src/a/extra.ts"));
+        let (_, changed_events) = with_store_mut(&db, |store| {
+            refresh_mission_in_store(store, &mission.id, &inputs)
+        })
+        .unwrap();
+        assert!(changed_events.iter().any(|e| e.kind == "checkpoint"));
+        assert_eq!(load_store(&db).checkpoints.len(), 3);
+
+        // Two units modifying the same symbol raise a red symbol_overlap conflict.
+        let overlap = with_store_mut(&db, |store| {
+            let m = create_mission_in_store(store, Some("Overlap"), "Symbols")?;
+            register_unit_in_store(store, &m.id, &run("run-c", "running", "Gamma"), "engineer", Some("ENG-GAMMA"), &["src/shared".into()])?;
+            register_unit_in_store(store, &m.id, &run("run-d", "running", "Delta"), "engineer", Some("ENG-DELTA"), &["src/shared".into()])?;
+            Ok(m)
+        })
+        .unwrap();
+        let same = symbol("sym-shared", "util", "src/shared/util.ts");
+        let mut shared_inputs: BTreeMap<String, SwarmReviewInput> = BTreeMap::new();
+        for run_id in ["run-c", "run-d"] {
+            shared_inputs.insert(
+                run_id.into(),
+                SwarmReviewInput {
+                    files: vec![file("src/shared/util.ts")],
+                    snapshot: Some(SwarmSnapshotData {
+                        symbols: vec![same.clone()],
+                        risk: vec![],
+                        validation: None,
+                        edges: vec![],
+                    }),
+                },
+            );
+        }
+        let (overlapped, _) = with_store_mut(&db, |store| {
+            refresh_mission_in_store(store, &overlap.id, &shared_inputs)
+        })
+        .unwrap();
+        let sym_conflict = overlapped
+            .conflicts
+            .iter()
+            .find(|c| c.kind == "symbol_overlap")
+            .expect("symbol overlap conflict");
+        assert_eq!(sym_conflict.severity, GATE_RED);
+        assert!(sym_conflict.symbols[0].contains("util"));
     }
 }

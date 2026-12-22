@@ -5,6 +5,7 @@ import type {
   ReviewOverviewPayload,
   ReviewRiskAssessment,
   ReviewRiskTier,
+  ReviewValidation,
   SymbolChange,
 } from "../types/wire";
 
@@ -28,6 +29,7 @@ export const RISK_REASON_LABELS: Record<string, string> = {
   leaf_helper: "Leaf helper",
   tests_only: "Tests only",
   docs_or_i18n: "Docs / i18n / styles",
+  failed_rule: "Failed review rule",
 };
 
 function isTestPath(path: string): boolean {
@@ -72,10 +74,10 @@ export function deriveRiskFallback(
   const allTests = (overview.files ?? []).length > 0 && overview.files.every((f) => isTestPath(f.path));
   const reasons: string[] = [];
   if (isDocsOrStyle(path, symbol)) {
-    return { symbolId: id, score: 5, tier: "low", reasons: ["docs_or_i18n"], fanIn, fanOut };
+    return { symbolId: id, score: 5, tier: "low", reasons: ["docs_or_i18n"], fanIn, fanOut, failedRules: [] };
   }
   if (isTestPath(path) || allTests) {
-    return { symbolId: id, score: 10, tier: "low", reasons: ["tests_only"], fanIn, fanOut };
+    return { symbolId: id, score: 10, tier: "low", reasons: ["tests_only"], fanIn, fanOut, failedRules: [] };
   }
   let score = 0;
   const boundary = /(auth|security|permission|capabilities|ipc|commands\.rs|worktree\.rs|tauri\.conf)/i.test(path);
@@ -109,7 +111,7 @@ export function deriveRiskFallback(
   }
   if (!symbol.node.isExported && fanIn === 0 && !boundary) {
     reasons.push("leaf_helper");
-    return { symbolId: id, score: Math.min(score, 10), tier: "low", reasons, fanIn, fanOut };
+    return { symbolId: id, score: Math.min(score, 10), tier: "low", reasons, fanIn, fanOut, failedRules: [] };
   }
   const tier: ReviewRiskTier =
     score >= 60 || boundary || fanIn >= 5 || (symbol.node.isExported && symbol.change !== "added")
@@ -117,7 +119,7 @@ export function deriveRiskFallback(
       : score >= 25 || fanIn > 0 || fanOut > 0 || symbol.node.isExported
         ? "medium"
         : "low";
-  return { symbolId: id, score: Math.min(score, 100), tier, reasons, fanIn, fanOut };
+  return { symbolId: id, score: Math.min(score, 100), tier, reasons, fanIn, fanOut, failedRules: [] };
 }
 
 export function riskBySymbol(
@@ -133,6 +135,69 @@ export function riskBySymbol(
     map.set(symbol.node.id, existing ?? deriveRiskFallback(symbol, overview));
   }
   return map;
+}
+
+function normalizedPath(p: string): string {
+  return p.replace(/\\/g, "/").toLowerCase();
+}
+
+/**
+ * Merge failed deterministic/agent rule results into risk assessments.
+ * Failures whose hits match a symbol's file/line — or global failures with no
+ * changed-symbol hits — escalate that symbol to High Risk and add the rule title.
+ */
+export function applyValidationToRisk(
+  overview: Pick<ReviewOverviewPayload, "symbols" | "edges" | "files" | "risk"> | null | undefined,
+  validation: ReviewValidation | null | undefined,
+): Map<string, ReviewRiskAssessment> {
+  const base = overview ? riskBySymbol(overview) : new Map<string, ReviewRiskAssessment>();
+  if (!overview || !validation) return base;
+  const failed = (validation.results ?? []).filter((r) => r && r.status === "fail");
+  if (failed.length === 0) return base;
+  const symbols = overview.symbols ?? [];
+  const out = new Map<string, ReviewRiskAssessment>();
+  for (const symbol of symbols) {
+    const existing = base.get(symbol.node.id) ?? deriveRiskFallback(symbol, overview);
+    const failedRules = new Set(existing.failedRules ?? []);
+    const symFile = normalizedPath(symbol.node.filePath);
+    for (const result of failed) {
+      const hits = result.hits ?? [];
+      if (hits.length === 0) {
+        failedRules.add(result.title?.trim() || result.id || "rule");
+        continue;
+      }
+      const hitFileMatches = hits.some((h) => normalizedPath(h.file) === symFile);
+      if (hitFileMatches) {
+        failedRules.add(result.title?.trim() || result.id || "rule");
+        continue;
+      }
+      // Rule failed only on files that have no changed symbols in the overview:
+      // treat it as a change-set level failure affecting every changed symbol.
+      const hitsAnyChangedFile = hits.some((h) => {
+        const hf = normalizedPath(h.file);
+        return symbols.some((s) => normalizedPath(s.node.filePath) === hf);
+      });
+      if (!hitsAnyChangedFile) {
+        failedRules.add(result.title?.trim() || result.id || "rule");
+      }
+    }
+    const failedList = Array.from(failedRules).sort();
+    if (failedList.length === 0) {
+      out.set(symbol.node.id, existing);
+      continue;
+    }
+    const reasons = existing.reasons.includes("failed_rule")
+      ? existing.reasons
+      : [...existing.reasons, "failed_rule"];
+    out.set(symbol.node.id, {
+      ...existing,
+      score: Math.min(100, Math.max(60, existing.score + 35)),
+      tier: "high",
+      reasons,
+      failedRules: failedList,
+    });
+  }
+  return out;
 }
 
 function tierRank(tier: string): number {
@@ -254,6 +319,9 @@ export function buildFixOrderPrompt(input: FixOrderInput): string {
 
 export function riskReasonsText(risk: ReviewRiskAssessment): string {
   const labels = (risk.reasons ?? []).map((r) => RISK_REASON_LABELS[r] ?? r.replace(/_/g, " "));
+  for (const rule of risk.failedRules ?? []) {
+    if (rule) labels.push(`Failed rule: ${rule}`);
+  }
   return labels.join(" · ");
 }
 
@@ -268,24 +336,35 @@ export function semanticReviewGroup(path: string): { id: string; label: string }
   const p = path.replace(/\\/g, "/").toLowerCase();
   if (isTestPath(path)) return { id: "tests", label: "Tests & fixtures" };
   if (/\.(md|mdx)$/.test(p) || p.includes("/i18n/") || p.includes("/locales/")) {
-    return { id: "docs", label: "Docs & i18n" };
+    return { id: "docs", label: "Copy & i18n" };
   }
   if (p.includes("/styles/") || /\.(css|scss)$/.test(p)) {
-    return { id: "styles", label: "Styles & theme" };
+    return { id: "styles", label: "Theme & styles" };
+  }
+  if (
+    p.endsWith("commands.rs") ||
+    p.includes("capabilities") ||
+    p.endsWith("ipc.ts") ||
+    p.endsWith("wire.ts") ||
+    p.includes("tauri.conf")
+  ) {
+    return { id: "ipc", label: "IPC Contract" };
   }
   if (p.startsWith("src-tauri/") || /\.(rs|toml)$/.test(p)) {
-    return { id: "backend", label: "Rust / IPC contract" };
+    return { id: "backend", label: "Rust Handler" };
   }
-  if (p.startsWith("src/lib/") || p.includes("ipc")) return { id: "domain", label: "Domain & IPC bridge" };
-  if (p.includes("/review/") || p.includes("review")) return { id: "review", label: "Review & triage UI" };
-  if (p.includes("agent") || p.includes("swarm") || p.includes("tactical")) {
-    return { id: "agents", label: "Agents & C2 swarm" };
+  if (p.includes("/learn/")) return { id: "learn", label: "Learn Experience" };
+  if (p.includes("tactical") || p.includes("swarm") || p.includes("/agents/")) {
+    return { id: "c2", label: "C2 Swarm UI" };
   }
-  if (p.includes("/learn/")) return { id: "learn", label: "Learn & labs" };
+  if (p.includes("/review/") || p.includes("review")) return { id: "review", label: "Review Workflow UI" };
   if (p.includes("/components/") || p.includes("/views/") || /\.(tsx|jsx)$/.test(p)) {
-    return { id: "ui", label: "UI components" };
+    return { id: "ui", label: "UI Component" };
   }
-  return { id: "core", label: "Core source" };
+  if (p.startsWith("src/lib/") || p.startsWith("src/hooks/")) {
+    return { id: "domain", label: "Domain Logic" };
+  }
+  return { id: "core", label: "Core Source" };
 }
 
 export function groupSymbolsByFlow(ranked: RankedSymbol[]): SemanticFlowGroup[] {

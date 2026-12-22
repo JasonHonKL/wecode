@@ -33,11 +33,11 @@ import {
 import { startRun, useAgentsList } from "../../lib/agentsStore";
 import { useActiveSwarmMission } from "../../lib/swarmStore";
 import {
+  applyValidationToRisk,
   buildFixOrderPrompt,
   buildTriageGroups,
   groupSymbolsByFlow,
   rankSymbolsByRisk,
-  riskBySymbol,
   reviewShortcutAction,
 } from "../../lib/reviewTriage";
 import {
@@ -73,7 +73,7 @@ import {
   useOpenPrs,
 } from "../../lib/pullRequests";
 import { normalizeGitHubBaseName, resolvePrBaseRef } from "../../lib/githubPr";
-import { layoutAllChanges, layoutFocusGraph, sortSymbolChanges } from "../../lib/reviewLayout";
+import { layoutAllChanges, layoutFocusGraph } from "../../lib/reviewLayout";
 import {
   cacheReviewOverview,
   cancelReviewBatch,
@@ -101,7 +101,6 @@ import type {
   PrReviewOutcome,
   ReviewCommit,
   ReviewOverviewPayload,
-  ReviewRiskAssessment,
   ReviewValidation,
   Settings,
   SymbolChange,
@@ -118,6 +117,7 @@ import { ReviewGraphFullscreen } from "../review/ReviewGraphFullscreen";
 import { ReviewNewWorktree } from "../review/ReviewNewWorktree";
 import { ReviewPrChip } from "../review/ReviewPrChip";
 import { ReviewPrPurpose } from "../review/ReviewPrPurpose";
+import { ReviewSemanticGroups } from "../review/ReviewSemanticGroups";
 import { ReviewSubmitDialog } from "../review/ReviewSubmitDialog";
 import { ReviewTriageQueue } from "../review/ReviewTriageQueue";
 import { useDismiss } from "../review/overlayHooks";
@@ -625,21 +625,27 @@ export function PrReviewView({
 
   /* ------------------------------ derived data ----------------------------- */
 
-  const rankedSymbols = useMemo(
-    () => (currentOverview ? rankSymbolsByRisk(currentOverview) : []),
-    [currentOverview],
+  const riskMap = useMemo(
+    () => applyValidationToRisk(currentOverview, checks),
+    [currentOverview, checks],
   );
+  const rankedSymbols = useMemo(() => {
+    if (!currentOverview) return [];
+    return rankSymbolsByRisk({
+      ...currentOverview,
+      risk: Array.from(riskMap.values()),
+    });
+  }, [currentOverview, riskMap]);
   const orderedSymbols = useMemo(
     () => rankedSymbols.map((item) => item.symbol),
     [rankedSymbols],
   );
-  const riskMap = useMemo(
-    () => (currentOverview ? riskBySymbol(currentOverview) : new Map<string, ReviewRiskAssessment>()),
-    [currentOverview],
-  );
   const triageGroups = useMemo(
-    () => (currentOverview ? buildTriageGroups(currentOverview) : []),
-    [currentOverview],
+    () =>
+      currentOverview
+        ? buildTriageGroups({ ...currentOverview, risk: Array.from(riskMap.values()) })
+        : [],
+    [currentOverview, riskMap],
   );
   const flowGroups = useMemo(() => groupSymbolsByFlow(rankedSymbols), [rankedSymbols]);
   const riskCounts = useMemo(() => {
@@ -1999,9 +2005,19 @@ export function PrReviewView({
                       {flowGroups.length > 0 ? (
                         <div className="review-sitrep-flows">
                           {flowGroups.slice(0, 4).map((g) => (
-                            <span key={g.id} className="review-flow-chip">
+                            <button
+                              key={g.id}
+                              type="button"
+                              className="review-flow-chip"
+                              onClick={() =>
+                                document
+                                  .getElementById(`review-flow-${g.id}`)
+                                  ?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" })
+                              }
+                              title={t("Jump to {flow}", { flow: t(g.label) })}
+                            >
                               {t(g.label)} <span>{g.symbols.length}</span>
-                            </span>
+                            </button>
                           ))}
                         </div>
                       ) : null}
@@ -2069,6 +2085,24 @@ export function PrReviewView({
                     }}
                     onToggleReviewed={toggleReviewed}
                     reviewIdFor={symbolReviewId}
+                  />
+                ) : null}
+
+                {flowGroups.length > 0 ? (
+                  <ReviewSemanticGroups
+                    groups={flowGroups}
+                    riskMap={riskMap}
+                    activeFocusId={activeFocusId}
+                    reviewed={reviewed}
+                    reviewIdFor={symbolReviewId}
+                    onSelect={(id) => {
+                      focusFromAll(id);
+                      setScrollRequest((prev) => ({
+                        kind: "detail",
+                        nonce: (prev?.nonce ?? 0) + 1,
+                      }));
+                    }}
+                    onToggleReviewed={toggleReviewed}
                   />
                 ) : null}
 

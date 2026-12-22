@@ -1580,6 +1580,9 @@ pub struct ReviewRiskAssessment {
     pub reasons: Vec<String>,
     pub fan_in: u32,
     pub fan_out: u32,
+    /// Titles / ids of failed deterministic or agent rules that apply to this symbol.
+    #[serde(default)]
+    pub failed_rules: Vec<String>,
 }
 
 /// Everything the Review view needs for one worktree: git-changed files, changed symbols from
@@ -2223,7 +2226,12 @@ pub fn review_overview(
     base_branch: Option<&str>,
 ) -> Result<ReviewOverviewPayload, String> {
     let data = load_review_data(project_root, data_dir, worktree_arg, base_branch)?;
-    let risk = assess_review_risk(&data.graph, &data.files);
+    // Fold deterministic pre-review rule failures into risk scoring (global failures
+    // without file hits still raise every changed symbol's risk).
+    let rules = crate::rules::load_rules(_base_db);
+    let validation =
+        run_deterministic_checks(project_root, worktree_arg, base_branch, &rules).ok();
+    let risk = assess_review_risk_with_validation(&data.graph, &data.files, validation.as_ref());
     Ok(ReviewOverviewPayload {
         base: data.base,
         files: data.files,
@@ -2291,6 +2299,58 @@ pub fn assess_review_risk(
     graph: &wecode_core::ReviewGraphPayload,
     files: &[WorktreeChangedFile],
 ) -> Vec<ReviewRiskAssessment> {
+    assess_review_risk_with_validation(graph, files, None)
+}
+
+fn failed_rule_applies_to_symbol(
+    result: &crate::rules::RuleResult,
+    graph: &wecode_core::ReviewGraphPayload,
+    symbol: &wecode_core::SymbolChange,
+) -> bool {
+    if result.status != "fail" {
+        return false;
+    }
+    if result.hits.is_empty() {
+        return true;
+    }
+    let sym_file = path_lower(&symbol.node.file_path);
+    let hit_file_matches = result
+        .hits
+        .iter()
+        .any(|h| path_lower(&h.file) == sym_file);
+    if hit_file_matches {
+        return true;
+    }
+    // A failed rule whose hits point only at files without changed symbols is a
+    // change-set level failure (e.g. a required file was not added).
+    let hits_any_symbol = result.hits.iter().any(|h| {
+        let hf = path_lower(&h.file);
+        graph
+            .symbols
+            .iter()
+            .any(|s| path_lower(&s.node.file_path) == hf)
+    });
+    !hits_any_symbol
+}
+
+fn failed_rule_label(result: &crate::rules::RuleResult) -> String {
+    let title = result.title.trim();
+    if title.is_empty() {
+        result.id.clone()
+    } else {
+        title.to_string()
+    }
+}
+
+/// Risk scoring variant that folds failed deterministic / agent rule results into each symbol.
+pub fn assess_review_risk_with_validation(
+    graph: &wecode_core::ReviewGraphPayload,
+    files: &[WorktreeChangedFile],
+    validation: Option<&crate::rules::ReviewValidation>,
+) -> Vec<ReviewRiskAssessment> {
+    let failed_results: Vec<&crate::rules::RuleResult> = validation
+        .map(|v| v.results.iter().filter(|r| r.status == "fail").collect())
+        .unwrap_or_default();
     let all_tests = !files.is_empty() && files.iter().all(|f| is_test_path(&f.path));
     let any_test_changed = files.iter().any(|f| is_test_path(&f.path));
     let mut out: Vec<ReviewRiskAssessment> = Vec::with_capacity(graph.symbols.len());
@@ -2312,9 +2372,16 @@ pub fn assess_review_risk(
         let boundary = is_security_boundary(file);
         let exported = symbol.node.is_exported;
         let mut reasons: Vec<String> = Vec::new();
+        let mut failed_rules: Vec<String> = failed_results
+            .iter()
+            .filter(|r| failed_rule_applies_to_symbol(r, graph, symbol))
+            .map(|r| failed_rule_label(r))
+            .collect();
+        failed_rules.sort();
+        failed_rules.dedup();
         let mut score: u32 = 0;
 
-        if docs {
+        if failed_rules.is_empty() && docs {
             reasons.push("docs_or_i18n".to_string());
             out.push(ReviewRiskAssessment {
                 symbol_id: symbol.node.id.clone(),
@@ -2323,10 +2390,11 @@ pub fn assess_review_risk(
                 reasons,
                 fan_in,
                 fan_out,
+                failed_rules,
             });
             continue;
         }
-        if test_only || all_tests {
+        if failed_rules.is_empty() && (test_only || all_tests) {
             reasons.push("tests_only".to_string());
             out.push(ReviewRiskAssessment {
                 symbol_id: symbol.node.id.clone(),
@@ -2335,10 +2403,15 @@ pub fn assess_review_risk(
                 reasons,
                 fan_in,
                 fan_out,
+                failed_rules,
             });
             continue;
         }
 
+        if !failed_rules.is_empty() {
+            score += 60;
+            reasons.push("failed_rule".to_string());
+        }
         if exported && matches!(symbol.change.as_str(), "modified" | "deleted") {
             score += 40;
             reasons.push("public_api_changed".to_string());
@@ -2371,11 +2444,19 @@ pub fn assess_review_risk(
             score += 10;
             reasons.push("missing_test_changes".to_string());
         }
-        if !exported && fan_in == 0 && !boundary {
+        if failed_rules.is_empty() && !exported && fan_in == 0 && !boundary {
             score = score.min(10);
             reasons.push("leaf_helper".to_string());
         }
-        let tier = if score >= 60 || boundary || fan_in >= 5 || (exported && symbol.change != "added") {
+        if !failed_rules.is_empty() && !reasons.contains(&"failed_rule".to_string()) {
+            reasons.push("failed_rule".to_string());
+        }
+        let tier = if !failed_rules.is_empty()
+            || score >= 60
+            || boundary
+            || fan_in >= 5
+            || (exported && symbol.change != "added")
+        {
             "high"
         } else if score >= 25 || fan_in > 0 || fan_out > 0 || exported {
             "medium"
@@ -2389,6 +2470,7 @@ pub fn assess_review_risk(
             reasons,
             fan_in,
             fan_out,
+            failed_rules,
         });
     }
     out
@@ -5860,5 +5942,107 @@ mod tests {
         let docs = by_id("doc");
         assert_eq!(docs.tier, "low");
         assert_eq!(docs.reasons, vec!["docs_or_i18n".to_string()]);
+    }
+
+    #[test]
+    fn failed_rules_escalate_risk_to_high_and_are_recorded() {
+        use crate::rules::{ReviewValidation, RuleHit, RuleResult};
+        use wecode_core::{NodeRef, ReviewGraphPayload, SymbolChange};
+        let node = NodeRef {
+            id: "sym-leaf".into(),
+            kind: "function".into(),
+            name: "helper".into(),
+            qualified_name: "helper".into(),
+            file_path: "src/lib/helper.ts".into(),
+            start_line: 10,
+            end_line: 20,
+            signature: None,
+            is_exported: false,
+        };
+        let graph = ReviewGraphPayload {
+            symbols: vec![SymbolChange {
+                node,
+                change: "modified".into(),
+                additions: 1,
+                deletions: 1,
+                diff: vec![],
+            }],
+            neighbors: vec![],
+            edges: vec![],
+        };
+        let files = vec![WorktreeChangedFile {
+            path: "src/lib/helper.ts".into(),
+            status: "modified".into(),
+            additions: 1,
+            deletions: 1,
+        }];
+        // Baseline leaf helper is low risk.
+        let baseline = assess_review_risk(&graph, &files);
+        assert_eq!(baseline[0].tier, "low");
+        assert!(baseline[0].failed_rules.is_empty());
+
+        let validation = ReviewValidation {
+            worktree_path: "/tmp/wt".into(),
+            base: "main".into(),
+            head: "abc1234".into(),
+            passed: false,
+            run_at: 1,
+            results: vec![
+                RuleResult {
+                    id: "no-debug".into(),
+                    title: "No leftover debug statements".into(),
+                    kind: "no_pattern".into(),
+                    status: "fail".into(),
+                    message: "found debugger".into(),
+                    hits: vec![RuleHit {
+                        file: "src/lib/helper.ts".into(),
+                        line: 12,
+                        text: "debugger".into(),
+                    }],
+                },
+                RuleResult {
+                    id: "agent-sec".into(),
+                    title: "Security review".into(),
+                    kind: "agent".into(),
+                    status: "fail".into(),
+                    message: "agent flagged auth bypass".into(),
+                    hits: vec![],
+                },
+                RuleResult {
+                    id: "ok".into(),
+                    title: "Passing rule".into(),
+                    kind: "no_pattern".into(),
+                    status: "pass".into(),
+                    message: String::new(),
+                    hits: vec![],
+                },
+            ],
+        };
+        let scored = assess_review_risk_with_validation(&graph, &files, Some(&validation));
+        let item = &scored[0];
+        assert_eq!(item.tier, "high");
+        assert!(item.reasons.contains(&"failed_rule".to_string()));
+        assert_eq!(
+            item.failed_rules,
+            vec![
+                "No leftover debug statements".to_string(),
+                "Security review".to_string()
+            ]
+        );
+        assert!(item.score >= 60);
+
+        // Global failure (no hits) also applies to every changed symbol.
+        let mut global = validation.clone();
+        global.results = vec![RuleResult {
+            id: "require-readme".into(),
+            title: "Require README".into(),
+            kind: "require_path".into(),
+            status: "fail".into(),
+            message: "missing".into(),
+            hits: vec![],
+        }];
+        let scored_global = assess_review_risk_with_validation(&graph, &files, Some(&global));
+        assert_eq!(scored_global[0].tier, "high");
+        assert_eq!(scored_global[0].failed_rules, vec!["Require README".to_string()]);
     }
 }

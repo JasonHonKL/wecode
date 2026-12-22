@@ -3,9 +3,11 @@ import type {
   EdgeInfo,
   ReviewOverviewPayload,
   ReviewRiskAssessment,
+  ReviewValidation,
   SymbolChange,
 } from "../../types/wire";
 import {
+  applyValidationToRisk,
   buildFixOrderPrompt,
   buildTriageGroups,
   deriveRiskFallback,
@@ -106,9 +108,106 @@ describe("risk-ranked review triage", () => {
     expect(groups[2].items).toHaveLength(3);
     const flows = groupSymbolsByFlow(rankSymbolsByRisk(overview));
     expect(flows.some((g) => g.label === "Tests & fixtures")).toBe(true);
-    expect(flows.some((g) => g.label === "Docs & i18n")).toBe(true);
-    expect(semanticReviewGroup("src-tauri/src/commands.rs").id).toBe("backend");
-    expect(semanticReviewGroup("src/components/views/TacticalMapView.tsx").id).toBe("agents");
+    expect(flows.some((g) => g.label === "Copy & i18n")).toBe(true);
+    expect(semanticReviewGroup("src-tauri/src/worktree.rs").id).toBe("backend");
+    expect(semanticReviewGroup("src/components/views/TacticalMapView.tsx").id).toBe("c2");
+  });
+
+  it("groups cross-file hunks into IPC Contract / Rust Handler / UI Component flows", () => {
+    const ipcOverview = {
+      symbols: [
+        sym("cmd", "submit_pr_review", "src-tauri/src/commands.rs", { exported: true }),
+        sym("ipc", "submitPrReview", "src/lib/ipc.ts", { exported: true }),
+        sym("wire", "PrReviewOutcome", "src/types/wire.ts", { exported: true }),
+        sym("handler", "review_overview", "src-tauri/src/worktree.rs"),
+        sym("ui", "SymbolView", "src/components/views/SymbolView.tsx", { exported: true }),
+      ],
+      edges: [],
+      files: [],
+    };
+    const grouped = groupSymbolsByFlow(rankSymbolsByRisk(ipcOverview));
+    const ipcGroup = grouped.find((g) => g.id === "ipc")!;
+    expect(ipcGroup.label).toBe("IPC Contract");
+    expect(ipcGroup.symbols.map((s) => s.symbol.node.id)).toEqual(
+      expect.arrayContaining(["cmd", "ipc", "wire"]),
+    );
+    expect(new Set(ipcGroup.symbols.map((s) => s.symbol.node.filePath)).size).toBe(3);
+    expect(grouped.find((g) => g.id === "backend")?.symbols.map((s) => s.symbol.node.id)).toContain(
+      "handler",
+    );
+    expect(grouped.find((g) => g.id === "ui")?.symbols.map((s) => s.symbol.node.id)).toContain("ui");
+  });
+
+  it("folds failed deterministic and agent validation results into risk as High", () => {
+    const symbols = [
+      sym("a", "checkout", "src/lib/checkout.ts", { exported: false }),
+      sym("b", "format", "src/lib/format.ts", { exported: false }),
+    ];
+    const overviewNoRisk = { symbols, edges: [], files: [] };
+    const validation: ReviewValidation = {
+      worktreePath: "/wt",
+      base: "main",
+      head: "abc1234",
+      passed: false,
+      runAt: 1,
+      results: [
+        {
+          id: "no-debug",
+          title: "No leftover debug statements",
+          kind: "no_pattern",
+          status: "fail",
+          message: "found console.log",
+          hits: [{ file: "src/lib/checkout.ts", line: 2, text: "console.log(1)" }],
+        },
+        {
+          id: "agent-sec",
+          title: "Security review",
+          kind: "agent",
+          status: "fail",
+          message: "risk found",
+          hits: [],
+        },
+        {
+          id: "ok",
+          title: "Passing rule",
+          kind: "no_pattern",
+          status: "pass",
+          message: "",
+          hits: [],
+        },
+      ],
+    } as ReviewValidation;
+    const merged = applyValidationToRisk(overviewNoRisk, validation);
+    const a = merged.get("a")!;
+    const b = merged.get("b")!;
+    expect(a.tier).toBe("high");
+    expect(a.score).toBeGreaterThanOrEqual(60);
+    expect(a.reasons).toContain("failed_rule");
+    expect(a.failedRules).toEqual(["No leftover debug statements", "Security review"]);
+    // `b` is in another file but the agent rule has no hits (global failure) => also high.
+    expect(b.tier).toBe("high");
+    expect(b.failedRules).toEqual(["Security review"]);
+    expect(b.score).toBeGreaterThanOrEqual(60);
+
+    // Backend-style risk that already includes the failure is deduped, not double-counted.
+    const already = [
+      {
+        ...a,
+        score: 60,
+        failedRules: ["No leftover debug statements", "Security review"],
+      },
+      b,
+    ];
+    const deduped = applyValidationToRisk({ ...overviewNoRisk, risk: already }, validation);
+    expect(deduped.get("a")?.failedRules).toEqual([
+      "No leftover debug statements",
+      "Security review",
+    ]);
+    expect(deduped.get("a")?.score).toBe(95);
+
+    // Passing validation leaves risk unchanged.
+    const passed = applyValidationToRisk(overviewNoRisk, { ...validation, passed: true, results: validation.results.map((r) => ({ ...r, status: "pass" as const })) });
+    expect(passed.get("a")?.tier).toBe("low");
   });
 
   it("derives a conservative fallback when backend risk is missing", () => {

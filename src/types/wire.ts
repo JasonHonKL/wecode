@@ -503,6 +503,8 @@ export interface ReviewRiskAssessment {
   reasons: string[];
   fanIn: number;
   fanOut: number;
+  /** Titles of failed deterministic / agent rules affecting this symbol. */
+  failedRules?: string[];
 }
 
 /** Everything the Review view needs for one worktree: files, changed symbols and their local graph. */
@@ -824,6 +826,7 @@ export interface SwarmUnit {
   runId?: string | null;
   sectorPaths: string[];
   changedFiles: string[];
+  changedSymbols?: string[];
   gate: SwarmGate | string;
   gateReason?: string | null;
   createdAt: number;
@@ -837,6 +840,8 @@ export interface SwarmConflict {
   severity: "amber" | "red" | string;
   unitIds: string[];
   paths: string[];
+  /** Human-readable symbol names involved (`symbol_overlap` / `call_coupled`). */
+  symbols?: string[];
   message: string;
   detectedAt: number;
 }
@@ -867,9 +872,30 @@ export interface SwarmMission {
   alertLevel: number;
 }
 
+export interface SwarmCheckpoint {
+  id: string;
+  missionId: string;
+  unitId?: string | null;
+  callsign?: string | null;
+  ts: number;
+  label: string;
+  worktreePath: string;
+  branch: string;
+  runStatus?: string | null;
+  gate?: string | null;
+  files: WorktreeChangedFile[];
+  symbols: SymbolChange[];
+  risk: ReviewRiskAssessment[];
+  validation?: ReviewValidation | null;
+  changedSymbols?: string[];
+  conflicts?: SwarmConflict[];
+}
+
 export interface SwarmStore {
   missions: SwarmMission[];
   activeMissionId: string | null;
+  /** Persisted replay snapshots (changed files, symbol diffs, validation results). */
+  checkpoints?: SwarmCheckpoint[];
 }
 
 export interface SwarmEventPayload {

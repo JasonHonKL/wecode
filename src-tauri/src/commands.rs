@@ -846,6 +846,20 @@ pub fn get_swarm_store(state: State<'_, AppState>) -> Result<crate::swarm::Swarm
 }
 
 #[tauri::command]
+pub fn get_swarm_checkpoint(
+    state: State<'_, AppState>,
+    mission_id: String,
+    checkpoint_id: String,
+) -> Result<Option<crate::swarm::SwarmCheckpoint>, String> {
+    let project = current_project(&state)?;
+    let store = crate::swarm::load_store(&project.db_path);
+    Ok(store
+        .checkpoints
+        .into_iter()
+        .find(|c| c.id == checkpoint_id && c.mission_id == mission_id))
+}
+
+#[tauri::command]
 pub fn create_swarm_mission(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -887,17 +901,19 @@ pub async fn refresh_swarm_mission(
     mission_id: String,
 ) -> Result<crate::swarm::SwarmEventPayload, String> {
     let project = current_project(&state)?;
+    let data_dir = state.data_dir.clone();
     let app_handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let existing = crate::swarm::load_store(&project.db_path)
+        let store = crate::swarm::load_store(&project.db_path);
+        let existing = store
             .missions
-            .into_iter()
+            .iter()
             .find(|m| m.id == mission_id)
+            .cloned()
             .ok_or_else(|| format!("Mission not found: {mission_id}"))?;
-        let mut files_by_run: std::collections::BTreeMap<
-            String,
-            Vec<crate::worktree::WorktreeChangedFile>,
-        > = std::collections::BTreeMap::new();
+        let rules = crate::rules::load_rules(&project.db_path);
+        let mut inputs: std::collections::BTreeMap<String, crate::swarm::SwarmReviewInput> =
+            std::collections::BTreeMap::new();
         for unit in &existing.units {
             let Some(run_id) = unit.run_id.as_deref() else {
                 continue;
@@ -905,16 +921,55 @@ pub async fn refresh_swarm_mission(
             if unit.worktree_path.trim().is_empty() {
                 continue;
             }
-            if let Ok(diff) =
+            let Ok(diff) =
                 crate::worktree::get_review_diff(&project.root, &unit.worktree_path, None)
-            {
-                files_by_run.insert(run_id.to_string(), diff.files);
+            else {
+                continue;
+            };
+            // Capture full replay snapshots (symbol diffs + risk + validation) when
+            // first seen or whenever files/run status/gate changed.
+            let last = store.checkpoints.iter().rev().find(|c| {
+                c.mission_id == mission_id && c.unit_id.as_deref() == Some(unit.id.as_str())
+            });
+            let need_snapshot = match last {
+                None => true,
+                Some(cp) => {
+                    cp.files != diff.files
+                        || cp.run_status.as_deref() != Some(unit.status.as_str())
+                        || cp.gate.as_deref() != Some(unit.gate.as_str())
+                }
+            };
+            let mut input = crate::swarm::SwarmReviewInput {
+                files: diff.files.clone(),
+                snapshot: None,
+            };
+            if need_snapshot {
+                if let Ok(overview) = crate::worktree::review_overview(
+                    &project.root,
+                    &project.db_path,
+                    &data_dir,
+                    &unit.worktree_path,
+                    None,
+                ) {
+                    let validation = crate::worktree::run_deterministic_checks(
+                        &project.root,
+                        &unit.worktree_path,
+                        None,
+                        &rules,
+                    )
+                    .ok();
+                    input = crate::swarm::SwarmReviewInput::from_overview(overview, validation);
+                }
             }
+            inputs.insert(run_id.to_string(), input);
         }
         let (mission, new_events) = crate::swarm::with_store_mut(&project.db_path, |store| {
-            crate::swarm::refresh_mission_in_store(store, &mission_id, &files_by_run)
+            crate::swarm::refresh_mission_in_store(store, &mission_id, &inputs)
         })?;
-        let event = new_events.last().cloned();
+        let event = new_events
+            .last()
+            .cloned()
+            .or_else(|| mission.events.last().cloned());
         let payload = crate::swarm::payload_for_mission(&mission, event);
         let _ = app_handle.emit("swarm:event", &payload);
         Ok(payload)

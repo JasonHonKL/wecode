@@ -54,7 +54,9 @@ import {
   conflictSummary,
   currentMissionPhase,
   filterMissionEvents,
+  formatSymbolKey,
   missionPhaseStates,
+  summarizeCheckpoint,
   SWARM_EVENT_KIND_LABELS,
   SWARM_GATE_LABELS,
   SWARM_ROLE_LABELS,
@@ -64,6 +66,7 @@ import {
 import {
   allStopSwarmAction,
   createSwarmMissionAction,
+  loadSwarmCheckpointAction,
   refreshSwarm,
   refreshSwarmMissionAction,
   selectSwarmMission,
@@ -81,6 +84,10 @@ import type {
   AgentId,
   AgentInfo,
   MapPayload,
+  ReviewRiskAssessment,
+  ReviewValidation,
+  SwarmCheckpoint,
+  SwarmEvent,
   SwarmMission,
   SwarmRole,
   SwarmUnit,
@@ -343,6 +350,9 @@ export function TacticalMapView({
   const [radioSelectedOnly, setRadioSelectedOnly] = useState(false);
   const [phaseFilter, setPhaseFilter] = useState<MissionPhaseId | null>(null);
   const [replayEventId, setReplayEventId] = useState<string | null>(null);
+  const [replayCheckpoint, setReplayCheckpoint] = useState<SwarmCheckpoint | null>(null);
+  const [replayLoading, setReplayLoading] = useState(false);
+  const [replayError, setReplayError] = useState<string | null>(null);
   const [sectorSaving, setSectorSaving] = useState(false);
 
   const installedAgents = useMemo(
@@ -522,11 +532,11 @@ export function TacticalMapView({
       case "recon":
         return { brief: [], recon: ["deploy", "intel", "status"], execute: [], verify: [], signoff: [] };
       case "execute":
-        return { brief: [], recon: [], execute: ["deploy", "status", "conflict", "gate"], verify: [], signoff: [] };
+        return { brief: [], recon: [], execute: ["deploy", "status", "conflict", "gate", "checkpoint"], verify: [], signoff: [] };
       case "verify":
-        return { brief: [], recon: [], execute: [], verify: ["verification", "status", "gate"], signoff: [] };
+        return { brief: [], recon: [], execute: [], verify: ["verification", "status", "gate", "checkpoint"], signoff: [] };
       case "signoff":
-        return { brief: [], recon: [], execute: [], verify: [], signoff: ["signoff", "gate", "stop", "complete", "mission"] };
+        return { brief: [], recon: [], execute: [], verify: [], signoff: ["signoff", "gate", "stop", "complete", "mission", "checkpoint"] };
     }
   }, [phaseFilter]);
 
@@ -543,7 +553,21 @@ export function TacticalMapView({
 
   const kindOptions = useMemo(() => {
     const present = new Set<string>((mission?.events ?? []).map((e) => e.kind));
-    return ["all", ...["mission", "deploy", "status", "conflict", "gate", "verification", "signoff", "stop", "complete"].filter((k) => present.has(k))];
+    return [
+      "all",
+      ...[
+        "mission",
+        "deploy",
+        "status",
+        "conflict",
+        "gate",
+        "verification",
+        "signoff",
+        "stop",
+        "complete",
+        "checkpoint",
+      ].filter((k) => present.has(k)),
+    ];
   }, [mission?.events]);
 
   const handleCreateMission = useCallback(async (objective: string, title: string) => {
@@ -605,6 +629,37 @@ export function TacticalMapView({
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const closeReplay = () => {
+    setReplayEventId(null);
+    setReplayCheckpoint(null);
+    setReplayLoading(false);
+    setReplayError(null);
+  };
+
+  const handleRadioEventClick = (ev: SwarmEvent) => {
+    setReplayEventId(ev.id);
+    if (ev.unitId) setSelectedUnitId(ev.unitId);
+    const meta = ev.meta ?? null;
+    const checkpointId =
+      meta && typeof meta.checkpointId === "string" ? meta.checkpointId : null;
+    if (!checkpointId || !mission) {
+      setReplayCheckpoint(null);
+      setReplayLoading(false);
+      setReplayError(null);
+      return;
+    }
+    setReplayCheckpoint(null);
+    setReplayError(null);
+    setReplayLoading(true);
+    void loadSwarmCheckpointAction(mission.id, checkpointId)
+      .then((cp) => {
+        setReplayCheckpoint(cp);
+        if (!cp) setReplayError(tr("Checkpoint snapshot not found"));
+      })
+      .catch((e) => setReplayError(errMsg(e)))
+      .finally(() => setReplayLoading(false));
   };
 
   const handleDeploy = async (e: FormEvent) => {
@@ -1069,7 +1124,11 @@ export function TacticalMapView({
           </section>
 
           <aside className="tactical-side">
-            <section className="tactical-inspector" aria-label={tr("Unit inspector")}>
+            <section
+              className="tactical-inspector"
+              aria-label={tr("Unit inspector")}
+              hidden={Boolean(replayLoading || replayError || replayCheckpoint)}
+            >
               <div className="tactical-side-head">
                 <span className="section-label">{tr("Unit inspector")}</span>
                 {selectedUnit ? (
@@ -1178,6 +1237,20 @@ export function TacticalMapView({
               )}
             </section>
 
+            {replayLoading || replayError || replayCheckpoint ? (
+              <section
+                className="tactical-inspector tactical-replay-panel"
+                aria-label={tr("Checkpoint replay")}
+              >
+                <CheckpointReplayInspector
+                  checkpoint={replayCheckpoint}
+                  loading={replayLoading}
+                  error={replayError}
+                  onClose={closeReplay}
+                />
+              </section>
+            ) : null}
+
             <section className="tactical-radio" aria-label={tr("Radio / event log")}>
               <div className="tactical-side-head">
                 <span className="section-label">{tr("Radio / event log")}</span>
@@ -1222,7 +1295,11 @@ export function TacticalMapView({
                       ),
                     })}
                   </span>
-                  <button type="button" className="link-btn" onClick={() => setReplayEventId(null)}>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={closeReplay}
+                  >
                     {tr("Back to live")}
                   </button>
                 </div>
@@ -1241,10 +1318,7 @@ export function TacticalMapView({
                         <button
                           type="button"
                           className="tactical-radio-main"
-                          onClick={() => {
-                            setReplayEventId(ev.id);
-                            if (ev.unitId) setSelectedUnitId(ev.unitId);
-                          }}
+                          onClick={() => handleRadioEventClick(ev)}
                           title={`${clockTime(ev.ts)} · ${ev.kind} · ${ev.message}`}
                         >
                           <span className="tactical-radio-time">{clockTime(ev.ts)}</span>
@@ -1478,6 +1552,257 @@ function UnitInspector({
           {orderSending ? tr("Transmitting…") : tr("Send order")}
         </button>
       </form>
+    </div>
+  );
+}
+
+/* --------------------------- Checkpoint replay UI --------------------------- */
+
+function CheckpointReplayInspector({
+  checkpoint,
+  loading,
+  error,
+  onClose,
+}: {
+  checkpoint: SwarmCheckpoint | null;
+  loading: boolean;
+  error: string | null;
+  onClose: () => void;
+}) {
+  const { t: tr } = useI18n();
+  const riskMap = useMemo(() => {
+    const map = new Map<string, ReviewRiskAssessment>();
+    for (const item of checkpoint?.risk ?? []) map.set(item.symbolId, item);
+    return map;
+  }, [checkpoint?.risk]);
+  const summary = useMemo(() => summarizeCheckpoint(checkpoint), [checkpoint]);
+  const validation: ReviewValidation | null = checkpoint?.validation ?? null;
+  return (
+    <div className="tactical-replay">
+      <div className="tactical-side-head">
+        <span className="section-label">{tr("Checkpoint replay")}</span>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={onClose}
+          title={tr("Back to live")}
+        >
+          <X size={12} aria-hidden="true" /> {tr("Back to live")}
+        </button>
+      </div>
+      {loading ? (
+        <div className="tactical-muted" role="status">
+          <LoaderCircle size={12} className="spin" aria-hidden="true" />{" "}
+          {tr("Loading persisted checkpoint…")}
+        </div>
+      ) : error ? (
+        <div className="agents-form-error" role="alert">
+          <AlertTriangle size={12} aria-hidden="true" /> <span>{error}</span>
+        </div>
+      ) : checkpoint ? (
+        <>
+          <div className="tactical-replay-head">
+            <div>
+              <div className="tactical-unit-callsign-lg">{checkpoint.callsign || tr("Unit")}</div>
+              <div className="tactical-unit-sub">
+                <Clock size={10} aria-hidden="true" />{" "}
+                {new Date(checkpoint.ts).toLocaleString()} · {checkpoint.runStatus || "—"} ·{" "}
+                {checkpoint.branch || tr("no branch")}
+              </div>
+            </div>
+            <span className={`tactical-gate-badge is-${checkpoint.gate || "green"}`}>
+              <ShieldCheck size={11} aria-hidden="true" />{" "}
+              {tr((checkpoint.gate || "green").toUpperCase())}
+            </span>
+          </div>
+          <div className="tactical-replay-summary">
+            <span>
+              <FileCode size={10} aria-hidden="true" /> {summary.files} {tr("files")}
+            </span>
+            <span>
+              <GitBranch size={10} aria-hidden="true" /> {summary.symbols} {tr("symbols")}
+            </span>
+            <span>
+              {tr("rules")} {summary.rulesPassed}/{summary.rulesTotal}
+            </span>
+            {summary.highRisk > 0 ? (
+              <span className="review-risk-pill is-high">
+                {tr("High")} {summary.highRisk}
+              </span>
+            ) : null}
+            {summary.conflicts > 0 ? (
+              <span className="tactical-conflict-pill is-red">
+                <AlertTriangle size={10} aria-hidden="true" /> {summary.conflicts}
+              </span>
+            ) : null}
+          </div>
+          <div className="tactical-replay-worktree" title={checkpoint.worktreePath}>
+            <GitBranch size={10} aria-hidden="true" />{" "}
+            <code>{shortenPath(checkpoint.worktreePath || "—", 42)}</code>
+          </div>
+
+          {checkpoint.conflicts && checkpoint.conflicts.length > 0 ? (
+            <div className="tactical-replay-section">
+              <div className="tactical-replay-section-title">{tr("Conflicts at checkpoint")}</div>
+              <ul className="tactical-conflicts">
+                {checkpoint.conflicts.map((c) => (
+                  <li key={c.id} className={`tactical-conflict is-${c.severity}`}>
+                    <AlertTriangle size={11} aria-hidden="true" />
+                    <span>{c.message}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <div className="tactical-replay-section">
+            <div className="tactical-replay-section-title">
+              {tr("Validation / test output")}
+              {validation ? (
+                <span className={`review-risk-pill ${validation.passed ? "is-low" : "is-high"}`}>
+                  {validation.passed ? tr("Passed") : tr("Failed")}
+                </span>
+              ) : null}
+            </div>
+            {!validation ? (
+              <p className="tactical-muted">{tr("No validation results captured.")}</p>
+            ) : validation.results.length === 0 ? (
+              <p className="tactical-muted">{tr("No enabled rules ran.")}</p>
+            ) : (
+              <ul className="tactical-replay-validation-list">
+                {validation.results.map((result) => (
+                  <li
+                    key={result.id}
+                    className={`tactical-replay-validation is-${result.status}`}
+                  >
+                    <div className="tactical-replay-validation-head">
+                      {result.status === "pass" ? (
+                        <Check size={11} aria-hidden="true" />
+                      ) : result.status === "fail" ? (
+                        <AlertTriangle size={11} aria-hidden="true" />
+                      ) : (
+                        <Clock size={11} aria-hidden="true" />
+                      )}
+                      <strong>{result.title || result.id}</strong>
+                      <span className="tactical-replay-validation-kind">{result.kind}</span>
+                      <span className="tactical-replay-validation-status">
+                        {tr(result.status.toUpperCase())}
+                      </span>
+                    </div>
+                    {result.message ? (
+                      <div className="tactical-replay-validation-msg">{result.message}</div>
+                    ) : null}
+                    {result.hits && result.hits.length > 0 ? (
+                      <ul className="tactical-replay-hits">
+                        {result.hits.slice(0, 8).map((hit, i) => (
+                          <li key={i}>
+                            <code>
+                              {hit.file}:{hit.line}
+                            </code>{" "}
+                            {hit.text}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="tactical-replay-section">
+            <div className="tactical-replay-section-title">
+              {tr("Changed files")} <span>{checkpoint.files.length}</span>
+            </div>
+            {checkpoint.files.length === 0 ? (
+              <p className="tactical-muted">{tr("No changed files in this snapshot.")}</p>
+            ) : (
+              <ul className="tactical-replay-files">
+                {checkpoint.files.map((f) => (
+                  <li key={f.path}>
+                    <span className={`tactical-replay-file-status is-${f.status}`}>
+                      {f.status}
+                    </span>
+                    <code>{f.path}</code>
+                    <span className="review-add">+{f.additions}</span>
+                    <span className="review-del">−{f.deletions}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="tactical-replay-section">
+            <div className="tactical-replay-section-title">
+              {tr("Changed symbols & diffs")} <span>{checkpoint.symbols.length}</span>
+            </div>
+            {checkpoint.symbols.length === 0 ? (
+              <p className="tactical-muted">{tr("No changed symbols captured.")}</p>
+            ) : (
+              checkpoint.symbols.map((sym, idx) => {
+                const risk = riskMap.get(sym.node.id);
+                const firstOpen = idx === 0 || risk?.tier === "high";
+                return (
+                  <details
+                    key={sym.node.id}
+                    className="tactical-replay-symbol"
+                    open={firstOpen}
+                  >
+                    <summary className="tactical-replay-symbol-head">
+                      {risk ? (
+                        <span className={`review-risk-pill is-${risk.tier}`}>
+                          {tr(risk.tier.toUpperCase())} {risk.score}
+                        </span>
+                      ) : null}
+                      <strong>{sym.node.name}</strong>
+                      <span className="tactical-replay-symbol-meta">
+                        {sym.change} · {shortenPath(sym.node.filePath, 30)}:{sym.node.startLine}
+                      </span>
+                      <span className="review-add">+{sym.additions}</span>
+                      <span className="review-del">−{sym.deletions}</span>
+                    </summary>
+                    {risk?.failedRules && risk.failedRules.length > 0 ? (
+                      <div className="tactical-replay-failed-rules">
+                        {tr("Failed rules")}: {risk.failedRules.join(", ")}
+                      </div>
+                    ) : null}
+                    {sym.diff.length === 0 ? (
+                      <div className="tactical-muted">{tr("No line-level diff captured.")}</div>
+                    ) : (
+                      <div className="tactical-replay-diff">
+                        {sym.diff.map((line, i) => (
+                          <div
+                            key={i}
+                            className={`tactical-replay-diffline is-${line.kind}`}
+                          >
+                            <span className="tactical-replay-lineno">
+                              {line.newLine ?? line.oldLine ?? ""}
+                            </span>
+                            <span className="tactical-replay-sign">
+                              {line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}
+                            </span>
+                            <span className="tactical-replay-code">{line.text}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </details>
+                );
+              })
+            )}
+          </div>
+          {checkpoint.changedSymbols && checkpoint.changedSymbols.length > 0 ? (
+            <details className="tactical-replay-changed-symbols">
+              <summary>{tr("Owned symbol keys")}</summary>
+              <ul>
+                {checkpoint.changedSymbols.map((k) => (
+                  <li key={k}><code>{formatSymbolKey(k)}</code></li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </>
+      ) : null}
     </div>
   );
 }

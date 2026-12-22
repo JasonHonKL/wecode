@@ -294,6 +294,7 @@ pub fn run() {
             commands::predict_prompt_paths,
             commands::list_open_prs,
             commands::get_swarm_store,
+            commands::get_swarm_checkpoint,
             commands::create_swarm_mission,
             commands::set_swarm_mission_status,
             commands::refresh_swarm_mission,

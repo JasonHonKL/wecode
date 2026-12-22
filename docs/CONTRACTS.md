@@ -180,19 +180,26 @@ Events: every run emits `status` then zero+ `chunk` (`delta` text) then `done` (
 
 ### Swarm C2 & risk triage additions
 
-- Review overview (`get_review_overview`) now includes `risk: ReviewRiskAssessment[]` computed deterministically in
-  `worktree::assess_review_risk` from graph fan-in/fan-out, exported API changes, security/IPC boundaries and test/docs files.
+- Review overview (`get_review_overview`) includes `risk: ReviewRiskAssessment[]` computed deterministically in
+  `worktree::assess_review_risk_with_validation` from graph fan-in/fan-out, exported API changes, security/IPC boundaries,
+  test/docs/leaf helpers, and failed deterministic/agent rule results (`failedRules` escalates affected symbols to High Risk).
 - `swarm.rs` owns C2 mission state persisted at `<project_db>.swarm.json` alongside `.agents.json`:
-  `SwarmMission { units, conflicts, events, alertLevel }`, `SwarmUnit { role, callsign, sectorPaths, changedFiles, gate, phase }`,
-  RoE gates `green | amber | red`, conflict detection (file/sector overlap), mission phase timeline and ALL STOP.
+  `SwarmMission { units, conflicts, events, alertLevel }`, `SwarmUnit { role, callsign, sectorPaths, changedFiles, changedSymbols, gate, phase }`,
+  RoE gates `green | amber | red`, conflict detection (file/sector/symbol overlap + cross-unit call-coupled/mutual calls),
+  mission phase timeline and ALL STOP. Persisted replay checkpoints (`SwarmCheckpoint`) capture changed files, symbol diffs,
+  risk assessments, deterministic validation results and conflicts; `get_swarm_checkpoint(missionId, checkpointId)` serves them
+  to the Tactical Ops replay inspector.
 - `start_agent_run` accepts optional `missionId`, `role`, `callsign`, `sectorPaths`; spawned workers register as swarm units and
   agent lifecycle events update unit phase/gates + emit `swarm:event` (`SwarmEventPayload { mission, event }`).
-- Commands: `get_swarm_store`, `create_swarm_mission(objective, title?)`, `set_swarm_mission_status(missionId, status)`,
-  `refresh_swarm_mission(missionId)`, `set_swarm_unit_sector(missionId, unitId, sectorPaths)`,
-  `all_stop_swarm(missionId)`. Events: `swarm:event`.
-- Review UI: Executive Sitrep (intent / what changed / verification proof), 3-tier risk triage queue, keyboard shortcuts
-  `J/K/V/C/R/A`, and "Send fix to agent" which dispatches a targeted fix order into the same worktree, then refreshes review
-  data when the fix worker settles. Agents tab gains Operations / Tactical Ops (TOC) modes.
+- Commands: `get_swarm_store`, `get_swarm_checkpoint(missionId, checkpointId)`, `create_swarm_mission(objective, title?)`,
+  `set_swarm_mission_status(missionId, status)`, `refresh_swarm_mission(missionId)` (patrol: updates files/symbols/gates/conflicts
+  and captures replay checkpoints), `set_swarm_unit_sector(missionId, unitId, sectorPaths)`, `all_stop_swarm(missionId)`.
+  Events: `swarm:event`.
+- Review UI: Executive Sitrep (intent / what changed / verification proof), 3-tier risk triage queue, semantic cross-file
+  feature/flow grouping (`IPC Contract`, `Rust Handler`, `UI Component`, ...), keyboard shortcuts `J/K/V/C/R/A`, and
+  "Send fix to agent" which dispatches a targeted fix order into the same worktree, then refreshes review data when the
+  fix worker settles. Agents tab gains Operations / Tactical Ops (TOC) modes with HUD, sector map, unit tokens,
+  comms vectors, conflict alerts, radio feed, Direct Order box, sector reassignment, ALL STOP and checkpoint replay inspector.
 
 Command names and payloads are pinned in `src/lib/ipc.ts` (e.g. `invoke("search_nodes", { query, limit })`).
 Events: `index:progress` (`IndexProgress`), `index:synced` (`{ root, summary }`), `swarm:event` (`SwarmEventPayload`), `explain:event` (`ExplainEvent`), `ask:event` (`AskEvent`).

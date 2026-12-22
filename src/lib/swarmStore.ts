@@ -6,13 +6,14 @@ import {
   allStopSwarm,
   createSwarmMission,
   getSwarmStore,
+  getSwarmCheckpoint,
   onSwarmEvent,
   refreshSwarmMission,
   setSwarmMissionStatus,
   setSwarmUnitSector,
 } from "./ipc";
 import { activeMission, mergeSwarmPayload } from "./swarm";
-import type { SwarmMission, SwarmStore } from "../types/wire";
+import type { SwarmCheckpoint, SwarmMission, SwarmStore } from "../types/wire";
 
 export interface SwarmSnapshot {
   store: SwarmStore;
@@ -144,7 +145,28 @@ export async function setSwarmMissionStatusAction(
 export async function refreshSwarmMissionAction(missionId: string): Promise<SwarmMission> {
   const payload = await refreshSwarmMission(missionId);
   applyPayloadToSnapshot(payload);
+  // Keep persisted checkpoint list fresh without blocking the mission update.
+  void refreshSwarm().catch(() => {});
   return payload.mission;
+}
+
+export async function loadSwarmCheckpointAction(
+  missionId: string,
+  checkpointId: string,
+): Promise<SwarmCheckpoint | null> {
+  const fromStore = (snapshot.store.checkpoints ?? []).find((c) => c.id === checkpointId) ?? null;
+  if (fromStore) return fromStore;
+  const checkpoint = await getSwarmCheckpoint(missionId, checkpointId);
+  if (checkpoint) {
+    const existing = snapshot.store.checkpoints ?? [];
+    if (!existing.some((c) => c.id === checkpoint.id)) {
+      setSnapshot({
+        ...snapshot,
+        store: { ...snapshot.store, checkpoints: [...existing, checkpoint] },
+      });
+    }
+  }
+  return checkpoint;
 }
 
 export async function setSwarmUnitSectorAction(

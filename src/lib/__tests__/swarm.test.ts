@@ -7,10 +7,12 @@ import {
   conflictSummary,
   currentMissionPhase,
   filterMissionEvents,
+  formatSymbolKey,
   mergeMission,
   mergeSwarmPayload,
   missionPhaseStates,
   recommendCallsign,
+  summarizeCheckpoint,
   unitTouchesSector,
 } from "../swarm";
 
@@ -133,5 +135,39 @@ describe("swarm C2 pure helpers", () => {
     expect(recommendCallsign(mission(existing), "planner")).toBe("OVERLORD");
     expect(alertLevelLabel(1)).toContain("DEFCON 1");
     expect(alertLevelLabel(5)).toContain("NOMINAL");
+  });
+
+  it("summarizes checkpoint snapshots and formats symbol keys", () => {
+    const summary = summarizeCheckpoint({
+      files: [{ path: "src/a.ts", status: "modified", additions: 2, deletions: 1 }],
+      symbols: [
+        { diff: [{}, {}], additions: 2, deletions: 1 },
+        { diff: [{}], additions: 1, deletions: 0 },
+      ],
+      risk: [
+        { symbolId: "a", score: 90, tier: "high", reasons: [], fanIn: 1, fanOut: 0, failedRules: ["No console"] },
+        { symbolId: "b", score: 10, tier: "low", reasons: [], fanIn: 0, fanOut: 0 },
+      ],
+      validation: {
+        results: [
+          { status: "fail" },
+          { status: "pass" },
+          { status: "pass" },
+        ],
+      },
+      conflicts: [{ id: "c1" }],
+    });
+    expect(summary).toEqual({
+      files: 1,
+      symbols: 2,
+      diffLines: 3,
+      rulesPassed: 2,
+      rulesFailed: 1,
+      rulesTotal: 3,
+      highRisk: 1,
+      conflicts: 1,
+    });
+    expect(summarizeCheckpoint(null).files).toBe(0);
+    expect(formatSymbolKey("src/a.ts::alpha")).toBe("alpha (src/a.ts)");
   });
 });

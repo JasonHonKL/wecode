@@ -1,6 +1,7 @@
 // Pure helpers for the Military C2 Agent Swarm UI and mission timeline.
 
 import type {
+  ReviewRiskAssessment,
   SwarmConflict,
   SwarmEvent,
   SwarmEventPayload,
@@ -37,6 +38,7 @@ export const SWARM_EVENT_KIND_LABELS: Record<string, string> = {
   signoff: "Sign-off",
   stop: "ALL STOP",
   complete: "Complete",
+  checkpoint: "Checkpoint",
 };
 
 export const ALERT_LEVEL_LABELS: Record<number, string> = {
@@ -267,4 +269,54 @@ export function unitTouchesSector(unit: SwarmUnit, sectorPath: string): boolean 
 
 export function runMatchesUnit(unit: SwarmUnit, runId: string | null | undefined): boolean {
   return Boolean(runId && unit.runId === runId);
+}
+
+export interface CheckpointSummary {
+  files: number;
+  symbols: number;
+  diffLines: number;
+  rulesPassed: number;
+  rulesFailed: number;
+  rulesTotal: number;
+  highRisk: number;
+  conflicts: number;
+}
+
+/** Pure summary counts for a persisted checkpoint snapshot (used by replay inspector/tests). */
+export function summarizeCheckpoint(checkpoint: {
+  files?: unknown[];
+  symbols?: Array<{ diff?: unknown[]; additions?: number; deletions?: number }>;
+  risk?: Array<Partial<ReviewRiskAssessment> & { tier?: string }>;
+  validation?: { results?: Array<{ status?: string }> } | null;
+  conflicts?: unknown[];
+} | null | undefined): CheckpointSummary {
+  if (!checkpoint) {
+    return { files: 0, symbols: 0, diffLines: 0, rulesPassed: 0, rulesFailed: 0, rulesTotal: 0, highRisk: 0, conflicts: 0 };
+  }
+  const files = checkpoint.files?.length ?? 0;
+  const symbols = checkpoint.symbols?.length ?? 0;
+  const diffLines = (checkpoint.symbols ?? []).reduce((sum, s) => sum + (s.diff?.length ?? 0), 0);
+  const results = checkpoint.validation?.results ?? [];
+  const rulesFailed = results.filter((r) => r.status === "fail").length;
+  const rulesPassed = results.filter((r) => r.status === "pass").length;
+  const highRisk = (checkpoint.risk ?? []).filter((r) => r.tier === "high").length;
+  return {
+    files,
+    symbols,
+    diffLines,
+    rulesPassed,
+    rulesFailed,
+    rulesTotal: results.length,
+    highRisk,
+    conflicts: checkpoint.conflicts?.length ?? 0,
+  };
+}
+
+/** Convert a stored `file::qualifiedName` symbol key into a readable label. */
+export function formatSymbolKey(key: string): string {
+  const idx = key.lastIndexOf("::");
+  if (idx <= 0) return key;
+  const file = key.slice(0, idx);
+  const qname = key.slice(idx + 2);
+  return `${qname} (${file})`;
 }
