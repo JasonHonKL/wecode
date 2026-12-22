@@ -49,6 +49,18 @@ steps, caveats, citation labels) in Simplified Chinese (简体中文). Keep ever
 exact JSON schema and enum values (such as confidence: \"high\" | \"medium\" | \"low\") in \
 English as specified, and keep code identifiers, file paths and signatures verbatim.";
 
+/// Shared speed/focus guidance appended to Brief prompts. `context_kind` is the context
+/// section the prompt provides ("graph" or "diff").
+fn speed_and_focus_instruction(context_kind: &str) -> String {
+    format!(
+        "## Speed & focus\n\
+         - The provided {context_kind} context is already extracted from the indexed project. Use it first and answer from it whenever it is sufficient.\n\
+         - Do not run builds, tests, package managers, git commands, or broad repository searches; only open a specific source file when an essential detail is missing or ambiguous.\n\
+         - Never modify, create, or delete files.\n\
+         - Keep the answer compact: purpose 2-4 sentences; concise strings; at most ~8 steps, ~3 caveats, ~8 citations; output the JSON as soon as you have enough information, with no commentary or narration outside it."
+    )
+}
+
 /// Prompt asking the agent for a single JSON Brief describing the target, with graph context.
 pub fn build_brief_prompt(root: &Path, target_summary: &str, graph_context: &str) -> String {
     format!(
@@ -59,7 +71,7 @@ You may read any files under this project root to verify details. Do not modify,
 
 {target_summary}
 
-Use the graph context below as a starting point; read the relevant source files whenever the context is incomplete or you need to be sure.
+{speed_and_focus}
 
 ## What to explain
 - purpose: what this target is for and why it exists, in plain language (2-4 sentences).
@@ -89,6 +101,7 @@ Reply with ONLY a single JSON object — no markdown fences, no commentary befor
 "#,
         root = root.display(),
         target_summary = target_summary.trim(),
+        speed_and_focus = speed_and_focus_instruction("graph"),
         graph_context = graph_context.trim(),
     )
 }
@@ -133,6 +146,8 @@ You may read any files under this project root to verify details. Do not modify,
 
 Explain this code change for a human reviewer.
 
+{speed_and_focus}
+
 ## What to explain
 - purpose: what changed and why it matters (2-4 sentences).
 - inputs: REQUIRED — list the semantic meaning of every parameter, configuration value or data coming into the changed symbol: name, meaning (what it represents, units, invariants, allowed values) and source (e.g. "param: string", "config field", "from caller X"). If the function takes no parameters, explain what it reads instead; use an empty array only if there is truly no input.
@@ -160,6 +175,7 @@ Reply with ONLY a single JSON object — no markdown fences, no commentary befor
 {context_text}
 "#,
         root = root.display(),
+        speed_and_focus = speed_and_focus_instruction("diff"),
         context_text = context_text.trim(),
     );
     if normalize_language(language) != "zh" {
@@ -192,6 +208,8 @@ You may read any files under this project root to verify details. Do not modify,
 
 Explain this pull request / change set for a human reviewer.
 
+{speed_and_focus}
+
 ## What to explain
 - purpose: the overall purpose — what this PR does and why (2-4 plain sentences at a level a reviewer can hold in their head).
 - inputs: high-level inputs if useful; otherwise [].
@@ -219,6 +237,7 @@ Reply with ONLY a single JSON object — no markdown fences, no commentary befor
 {context_text}
 "#,
         root = root.display(),
+        speed_and_focus = speed_and_focus_instruction("diff"),
         context_text = context_text.trim(),
     );
     if normalize_language(language) != "zh" {
@@ -986,6 +1005,92 @@ mod tests {
             "relative to the project root",
         ] {
             assert!(p.contains(needle), "prompt missing {needle:?}:\n{p}");
+        }
+    }
+
+    #[test]
+    fn prompts_include_speed_and_focus_guidance_once_before_output_format() {
+        let root = Path::new("/tmp/proj");
+        let cases = [
+            (
+                "brief",
+                build_brief_prompt(root, "Summary", "CTX"),
+                "graph",
+                false,
+            ),
+            (
+                "brief zh",
+                build_brief_prompt_localized(root, "Summary", "CTX", Some("zh")),
+                "graph",
+                true,
+            ),
+            (
+                "change",
+                build_change_prompt_localized(root, "CTX", None),
+                "diff",
+                false,
+            ),
+            (
+                "change zh",
+                build_change_prompt_localized(root, "CTX", Some("zh-CN")),
+                "diff",
+                true,
+            ),
+            (
+                "change set",
+                build_change_set_prompt_localized(root, "CTX", None),
+                "diff",
+                false,
+            ),
+            (
+                "change set zh",
+                build_change_set_prompt_localized(root, "CTX", Some("zh")),
+                "diff",
+                true,
+            ),
+        ];
+        for (label, prompt, context_kind, is_zh) in cases {
+            assert_eq!(
+                prompt.matches("## Speed & focus").count(),
+                1,
+                "{label} prompt should contain the Speed & focus block once:\n{prompt}"
+            );
+            for needle in [
+                format!(
+                    "The provided {context_kind} context is already extracted from the indexed project. Use it first and answer from it whenever it is sufficient."
+                ),
+                "Do not run builds, tests, package managers, git commands, or broad repository searches; only open a specific source file when an essential detail is missing or ambiguous."
+                    .to_string(),
+                "Never modify, create, or delete files.".to_string(),
+                "Keep the answer compact: purpose 2-4 sentences; concise strings".to_string(),
+                "at most ~8 steps, ~3 caveats, ~8 citations".to_string(),
+                "output the JSON as soon as you have enough information, with no commentary or narration outside it"
+                    .to_string(),
+            ] {
+                assert!(
+                    prompt.contains(&needle),
+                    "{label} prompt missing {needle:?}:\n{prompt}"
+                );
+            }
+            let speed_at = prompt.find("## Speed & focus").unwrap();
+            let format_at = prompt.find("## Output format (strict)").unwrap();
+            assert!(
+                speed_at < format_at,
+                "{label}: Speed & focus must precede output format"
+            );
+            assert!(prompt.contains("Reply with ONLY a single JSON object"));
+            if is_zh {
+                let lang_at = prompt.find("Simplified Chinese").unwrap();
+                assert!(
+                    lang_at < format_at,
+                    "{label}: language instruction must precede output format"
+                );
+            } else {
+                assert!(
+                    !prompt.contains("Simplified Chinese"),
+                    "{label}: unexpected zh instruction"
+                );
+            }
         }
     }
 

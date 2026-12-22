@@ -9,13 +9,9 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { AlertCircle, Check, ChevronDown, LoaderCircle } from "lucide-react";
-import { listAgentModels } from "../../lib/ipc";
-import { errMsg } from "../../lib/format";
+import { loadAgentModels, useAgentModels } from "../../lib/agentModels";
 import { useI18n } from "../../i18n";
 import type { AgentId, Settings } from "../../types/wire";
-
-/** Successful model suggestion lists, cached per agent for the session. */
-const modelCache = new Map<AgentId, string[]>();
 
 type ComboOption =
   | { kind: "default" }
@@ -32,12 +28,12 @@ interface ModelComboboxProps {
 
 export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings }: ModelComboboxProps) {
   const { t } = useI18n();
+  const modelsState = useAgentModels(agent);
+  const suggestions = modelsState.models;
+  const loading = modelsState.status === "idle" || modelsState.status === "loading";
+  const loadError = modelsState.status === "error" ? modelsState.error : null;
   const [text, setText] = useState(storedValue);
   const [open, setOpen] = useState(false);
-  const [suggestions, setSuggestions] = useState<string[]>(() => modelCache.get(agent) ?? []);
-  const [loading, setLoading] = useState(() => !modelCache.has(agent));
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [reloadTick, setReloadTick] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -50,41 +46,6 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
   const textRef = useRef(text);
   textRef.current = text;
   const listId = useId();
-
-  // Load suggestions for the selected agent (cache successes for the session).
-  useEffect(() => {
-    const cached = modelCache.get(agent);
-    if (cached) {
-      setSuggestions(cached);
-      setLoading(false);
-      setLoadError(null);
-      return;
-    }
-    let alive = true;
-    setLoading(true);
-    setLoadError(null);
-    listAgentModels(agent)
-      .then((list) => {
-        if (!alive) return;
-        const clean = Array.isArray(list)
-          ? Array.from(
-              new Set(list.filter((m): m is string => typeof m === "string" && m.trim().length > 0)),
-            )
-          : [];
-        modelCache.set(agent, clean);
-        setSuggestions(clean);
-        setLoading(false);
-      })
-      .catch((e) => {
-        if (!alive) return;
-        setSuggestions([]);
-        setLoading(false);
-        setLoadError(errMsg(e));
-      });
-    return () => {
-      alive = false;
-    };
-  }, [agent, reloadTick]);
 
   // Keep the input in sync with the persisted value (including optimistic saves / reverts).
   useEffect(() => {
@@ -401,7 +362,7 @@ export function ModelCombobox({ agent, agentName, storedValue, onUpdateSettings 
           <button
             type="button"
             className="settings-link"
-            onClick={() => setReloadTick((tick) => tick + 1)}
+            onClick={() => void loadAgentModels(agent, { force: true })}
           >
             {t("Retry")}
           </button>

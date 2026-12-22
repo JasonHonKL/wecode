@@ -21,6 +21,8 @@ import { getAnnotation } from "../lib/ipc";
 import { agentDisplayName, errMsg, formatRelativeTime, formatTimestamp } from "../lib/format";
 import { normalizeBrief } from "../lib/brief";
 import { getModelForAgent, getUiLanguage, useAppSettings } from "../lib/appSettings";
+import { explainRetryHint, explainWaitHint, friendlyExplainStatus } from "../lib/explainStatus";
+import { streamingPurposeText } from "../lib/streamPreview";
 import { useI18n } from "../i18n";
 import {
   briefRunKey,
@@ -30,8 +32,16 @@ import {
   startBriefRun,
   subscribeBriefRun,
 } from "../lib/briefRuns";
-import type { AgentId, AgentInfo, AnnotationRecord, Citation, TargetKind } from "../types/wire";
-import { AgentSelect, agentNameMap } from "./AgentSelect";
+import type {
+  AgentId,
+  AgentInfo,
+  AnnotationRecord,
+  Citation,
+  Settings,
+  TargetKind,
+} from "../types/wire";
+import { agentNameMap } from "./AgentSelect";
+import { AgentModelPicker } from "./AgentModelPicker";
 import { CitationList } from "./Citations";
 import { SelectionQuotePopover } from "./SelectionQuotePopover";
 
@@ -43,7 +53,8 @@ interface BriefPanelProps {
   agentsLoading: boolean;
   agentsError: string | null;
   selectedAgent: AgentId | null;
-  onChooseAgent: (id: AgentId) => void;
+  onChooseAgent: (id: AgentId) => void | Promise<unknown>;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
   onRefreshAgents: () => void;
   onNavigateCitation: (citation: Citation) => void;
   /** Quote selected brief text and open Ask with it. */
@@ -124,6 +135,7 @@ export function BriefPanel({
   agentsError,
   selectedAgent,
   onChooseAgent,
+  onUpdateSettings,
   onRefreshAgents,
   onNavigateCitation,
   onAskAboutQuote,
@@ -186,6 +198,7 @@ export function BriefPanel({
   const runStartedAt = runState?.startedAt ?? 0;
 
   const elapsed = runRunning ? Math.max(0, Math.floor((now - runStartedAt) / 1000)) : 0;
+  const streamPurpose = streamingPurposeText(runStream);
 
   useEffect(() => {
     if (!runRunning) return;
@@ -234,25 +247,16 @@ export function BriefPanel({
     <section className="brief-panel" aria-label={t("Explain")}>
       <div className="brief-controls">
         <div className="brief-controls-left">
-          <AgentSelect
+          <AgentModelPicker
             agents={agents}
             agentsLoading={agentsLoading}
             selectedAgent={selectedAgent}
             onChooseAgent={onChooseAgent}
+            model={configuredModel ?? ""}
+            onSaveModel={(agent, value) => onUpdateSettings({ models: { [agent]: value } })}
+            variant="compact"
             disabled={runRunning}
           />
-          {selectedAgent ? (
-            <span
-              className="brief-model"
-              title={
-                configuredModel
-                  ? t("Model for {agent}: {model}", { agent: agentLabel ?? "", model: configuredModel })
-                  : t("Using the agent's default model")
-              }
-            >
-              {configuredModel ?? t("Default model")}
-            </span>
-          ) : null}
         </div>
         {effectiveRecord ? (
           <button
@@ -352,13 +356,30 @@ export function BriefPanel({
         <div className="run-panel" role="status" aria-live="polite">
           <div className="run-head">
             <LoaderCircle size={14} className="spin run-spin" aria-hidden="true" />
-            <span className="run-status">{runState?.status || t("Working…")}</span>
+            <span className="run-status">
+              {friendlyExplainStatus(
+                runState?.status,
+                t("Reading the code and drafting the explanation…"),
+              )}
+            </span>
             <span className="run-elapsed" title={t("Elapsed time")}>
               {elapsed}s
             </span>
             <button type="button" className="btn btn-quiet btn-sm run-cancel" onClick={cancelRun}>
               <Square size={10} /> {t("Cancel")}
             </button>
+          </div>
+          <p className="run-wait-hint">{explainWaitHint(elapsed)}</p>
+          <div className="run-live">
+            {streamPurpose ? (
+              <p className="run-live-purpose">{streamPurpose}</p>
+            ) : (
+              <div className="run-draft-skel" aria-hidden="true">
+                <span className="skel skel-line" style={{ width: "86%", height: 8 }} />
+                <span className="skel skel-line" style={{ width: "72%", height: 8 }} />
+                <span className="skel skel-line" style={{ width: "48%", height: 8 }} />
+              </div>
+            )}
           </div>
           {runStream ? (
             <details className="run-raw-details">
@@ -391,6 +412,7 @@ export function BriefPanel({
               {t("Dismiss")}
             </button>
           </div>
+          <p className="run-wait-hint">{explainRetryHint()}</p>
         </div>
       ) : null}
 

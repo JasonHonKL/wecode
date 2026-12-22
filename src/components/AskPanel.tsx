@@ -20,6 +20,7 @@ import {
   truncate,
 } from "../lib/format";
 import { getModelForAgent, getUiLanguage, useAppSettings } from "../lib/appSettings";
+import { explainRetryHint, explainWaitHint, friendlyExplainStatus } from "../lib/explainStatus";
 import { useI18n } from "../i18n";
 import {
   UNKNOWN_ANCHOR_FALLBACK,
@@ -44,11 +45,13 @@ import type {
   AgentId,
   AgentInfo,
   Citation,
+  Settings,
   TargetKind,
   ThreadInfo,
   ThreadMessage,
 } from "../types/wire";
 import { agentNameMap } from "./AgentSelect";
+import { AgentModelPicker } from "./AgentModelPicker";
 import { CitationList } from "./Citations";
 import { Markdown } from "./Markdown";
 
@@ -57,7 +60,10 @@ interface AskPanelProps {
   targetId: string;
   targetName: string;
   agents: AgentInfo[];
+  agentsLoading?: boolean;
   selectedAgent: AgentId | null;
+  onChooseAgent: (id: AgentId) => void | Promise<unknown>;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
   onNavigateCitation: (citation: Citation) => void;
   /** True when the Ask tab is visible (used to scroll the thread to the latest message). */
   active?: boolean;
@@ -152,7 +158,10 @@ export function AskPanel({
   targetId,
   targetName,
   agents,
+  agentsLoading = false,
   selectedAgent,
+  onChooseAgent,
+  onUpdateSettings,
   onNavigateCitation,
   active = true,
   onConversationActiveChange,
@@ -712,7 +721,6 @@ export function AskPanel({
 
   const threadAgentLabel = nameFor(activeThread?.agent ?? selectedAgent);
   const busy = Boolean(streaming?.running);
-  const askModel = selectedAgent ? getModelForAgent(selectedAgent) : null;
   const showThreadBar = visibleThreads.length > 0 || activeThreadId !== null;
   const headName = conversationActive ? anchorDisplayName || currentDisplayName : currentDisplayName;
 
@@ -739,18 +747,16 @@ export function AskPanel({
           {conversationActive ? t("Chat about") : t("Follow-ups on")}{" "}
           <strong title={shownHeadName}>{shownHeadName}</strong>
         </span>
-        {selectedAgent ? (
-          <span
-            className="ask-head-model"
-            title={
-              askModel
-                ? t("Model: {model}", { model: askModel })
-                : t("Using the agent's default model")
-            }
-          >
-            {askModel ?? t("Default model")}
-          </span>
-        ) : null}
+        <AgentModelPicker
+          agents={agents}
+          agentsLoading={agentsLoading}
+          selectedAgent={selectedAgent}
+          onChooseAgent={onChooseAgent}
+          model={selectedAgent ? (getModelForAgent(selectedAgent) ?? "") : ""}
+          onSaveModel={(agent, value) => onUpdateSettings({ models: { [agent]: value } })}
+          variant="compact"
+          disabled={busy}
+        />
       </div>
 
       {threadsError ? (
@@ -976,7 +982,8 @@ export function AskPanel({
               <span className="msg-author">{nameFor(streaming.agentId)}</span>
               {streaming.running ? (
                 <span className="stream-meta">
-                  <LoaderCircle size={11} className="spin" /> {streaming.status} · {elapsed}s
+                  <LoaderCircle size={11} className="spin" />{" "}
+                  {friendlyExplainStatus(streaming.status, t("Thinking…"))} · {elapsed}s
                 </span>
               ) : null}
               {streaming.cancelled ? (
@@ -991,24 +998,30 @@ export function AskPanel({
                 <Markdown text={streaming.content} streaming={streaming.running} />
               </div>
             ) : streaming.running ? (
-              <div className="thinking" aria-hidden="true">
-                <span />
-                <span />
-                <span />
+              <div className="ask-thinking-wrap">
+                <div className="thinking" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+                <p className="run-wait-hint">{explainWaitHint(elapsed)}</p>
               </div>
             ) : null}
             {streaming.error ? (
               <div className="stream-error" role="alert">
-                <AlertTriangle size={13} />
-                <span className="stream-error-text">{streaming.error}</span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => send(streaming.question, { retry: true })}
-                  disabled={!selectedAgent}
-                >
-                  <RefreshCw size={12} /> {t("Retry")}
-                </button>
+                <div className="stream-error-main">
+                  <AlertTriangle size={13} />
+                  <span className="stream-error-text">{streaming.error}</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => send(streaming.question, { retry: true })}
+                    disabled={!selectedAgent}
+                  >
+                    <RefreshCw size={12} /> {t("Retry")}
+                  </button>
+                </div>
+                <p className="run-wait-hint">{explainRetryHint()}</p>
               </div>
             ) : null}
             {streaming.cancelled ? (

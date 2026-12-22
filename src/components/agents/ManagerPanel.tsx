@@ -33,9 +33,8 @@ import {
 import { agentDisplayName, errMsg } from "../../lib/format";
 import { prefersReducedMotion } from "../../lib/prReview";
 import type { AgentId, AgentInfo, AgentRun, ManagerTask, Settings } from "../../types/wire";
-import { AgentSelect } from "../AgentSelect";
+import { AgentModelPicker } from "../AgentModelPicker";
 import { Markdown } from "../Markdown";
-import { ModelCombobox } from "../settings/ModelCombobox";
 
 interface ManagerPanelProps {
   projectRoot: string;
@@ -525,8 +524,6 @@ export const ManagerPanel = memo(function ManagerPanel({
     [agents, t],
   );
 
-  const agentLabel = (id: string | null | undefined): string => agentNameFor(id);
-
   const submitMessage = useCallback(
     (raw: string) => {
       const message = raw.trim();
@@ -680,24 +677,16 @@ export const ManagerPanel = memo(function ManagerPanel({
           <span className="section-label">{managerLabel}</span>
         </div>
         <div className="agents-manager-agent">
-          <AgentSelect
+          <AgentModelPicker
             agents={agents}
             agentsLoading={agentsLoading}
             selectedAgent={selectedAgent}
             onChooseAgent={onChooseAgent}
+            model={storedModel}
+            onSaveModel={(agent, value) => onUpdateSettings({ models: { [agent]: value } })}
+            variant="compact"
             disabled={busy}
           />
-          {selectedAgent ? (
-            <div className="agents-manager-model-picker">
-              <ModelCombobox
-                key={selectedAgent}
-                agent={selectedAgent}
-                agentName={agentLabel(selectedAgent)}
-                storedValue={storedModel}
-                onUpdateSettings={onUpdateSettings}
-              />
-            </div>
-          ) : null}
         </div>
       </header>
 

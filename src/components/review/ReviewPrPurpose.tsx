@@ -11,6 +11,8 @@ import {
 import { useAgentEvents } from "../../hooks/useAgentEvents";
 import { normalizeBrief } from "../../lib/brief";
 import { citationLocation } from "../../lib/citations";
+import { explainRetryHint, explainWaitHint, friendlyExplainStatus } from "../../lib/explainStatus";
+import { streamingPurposeText } from "../../lib/streamPreview";
 import {
   agentDisplayName,
   errMsg,
@@ -31,8 +33,10 @@ import type {
   AgentInfo,
   AnnotationRecord,
   Citation,
+  Settings,
   WorktreeChangedFile,
 } from "../../types/wire";
+import { AgentModelPicker } from "../AgentModelPicker";
 import { CitationList } from "../Citations";
 
 interface ReviewPrPurposeProps {
@@ -47,8 +51,11 @@ interface ReviewPrPurposeProps {
   /** Increments whenever the overview reloads so cached annotations re-check freshness. */
   refreshToken: number;
   agents: AgentInfo[];
+  agentsLoading?: boolean;
   agentsError: string | null;
   selectedAgent: AgentId | null;
+  onChooseAgent: (id: AgentId) => void | Promise<unknown>;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
   model: string | null;
   onOpenPreview: (filePath: string, line?: number | null, endLine?: number | null) => void;
   /** Reports the fresh AI purpose summary (or null) so Create PR can prefill the description. */
@@ -89,8 +96,11 @@ export function ReviewPrPurpose({
   files,
   refreshToken,
   agents,
+  agentsLoading = false,
   agentsError,
   selectedAgent,
+  onChooseAgent,
+  onUpdateSettings,
   model,
   onOpenPreview,
   onPurposeText,
@@ -157,6 +167,7 @@ export function ReviewPrPurpose({
   );
 
   const elapsed = run ? Math.max(0, Math.floor((now - run.startedAt) / 1000)) : 0;
+  const streamPurpose = streamingPurposeText(raw);
 
   useEffect(() => {
     if (!run || !run.running) return;
@@ -331,6 +342,16 @@ export function ReviewPrPurpose({
           <span className="section-label">{t("PR purpose")}</span>
         </div>
         <div className="review-block-tools">
+          <AgentModelPicker
+            agents={agents}
+            agentsLoading={agentsLoading}
+            selectedAgent={selectedAgent}
+            onChooseAgent={onChooseAgent}
+            model={model ?? ""}
+            onSaveModel={(agent, value) => onUpdateSettings({ models: { [agent]: value } })}
+            variant="compact"
+            disabled={running}
+          />
           {freshRecord && brief ? (
             <span
               className={`review-confidence is-${brief.confidence}`}
@@ -398,13 +419,14 @@ export function ReviewPrPurpose({
                 {t("Dismiss")}
               </button>
             </div>
+            <p className="run-wait-hint">{explainRetryHint()}</p>
           </div>
         ) : (
           <div className="review-explain-run" role="status" aria-live="polite">
             <div className="review-run-row">
               <LoaderCircle size={14} className="spin" aria-hidden="true" />
               <span className="review-run-status">
-                {run.status || t("Reading the change set…")}
+                {friendlyExplainStatus(run.status, t("Reading the change set…"))}
               </span>
               <span className="review-run-elapsed" title={t("Elapsed time")}>
                 {elapsed}s
@@ -416,6 +438,17 @@ export function ReviewPrPurpose({
               >
                 <Square size={10} aria-hidden="true" /> {t("Cancel")}
               </button>
+            </div>
+            <p className="run-wait-hint">{explainWaitHint(elapsed)}</p>
+            <div className="run-live">
+              {streamPurpose ? (
+                <p className="run-live-purpose">{streamPurpose}</p>
+              ) : (
+                <div className="run-draft-skel" aria-hidden="true">
+                  <span className="skel skel-line" style={{ width: "84%", height: 8 }} />
+                  <span className="skel skel-line" style={{ width: "66%", height: 8 }} />
+                </div>
+              )}
             </div>
             {raw ? (
               <details className="review-raw-details">
@@ -615,22 +648,12 @@ export function ReviewPrPurpose({
               <Sparkles size={14} aria-hidden="true" />
               {t("Explain this PR")}
             </button>
-            {selectedAgent ? (
-              <span className="review-agent-note">
-                {t("Uses")} <strong>{agentLabel}</strong>
-                {model ? (
-                  <>
-                    {" "}
-                    · <span className="review-agent-model">{model}</span>
-                  </>
-                ) : null}
-              </span>
-            ) : (
+            {!selectedAgent ? (
               <span className="review-agent-note is-warn">
                 <AlertTriangle size={12} aria-hidden="true" />{" "}
                 {t("No coding-agent CLI found — install Claude Code, Codex, or opencode to explain this PR.")}
               </span>
-            )}
+            ) : null}
           </div>
           {agentsError ? (
             <div className="review-explain-note">

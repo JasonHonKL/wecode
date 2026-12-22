@@ -15,6 +15,7 @@ import "./styles/agents.css";
 import "./styles/learn.css";
 import "./styles/harness.css";
 import "./styles/error-boundary.css";
+import "./styles/agentPicker.css";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 

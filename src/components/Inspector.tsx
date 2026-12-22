@@ -36,6 +36,7 @@ import type {
   FileTreeNode,
   MapPayload,
   NodeDetail,
+  Settings,
   TargetKind,
 } from "../types/wire";
 import type { Selection } from "../types/ui";
@@ -51,7 +52,8 @@ interface AgentProps {
   agentsLoading: boolean;
   agentsError: string | null;
   selectedAgent: AgentId | null;
-  onChooseAgent: (id: AgentId) => void;
+  onChooseAgent: (id: AgentId) => void | Promise<unknown>;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
   onRefreshAgents: () => void;
 }
 
@@ -386,6 +388,7 @@ export function Inspector({
   agentsError,
   selectedAgent,
   onChooseAgent,
+  onUpdateSettings,
   onRefreshAgents,
   canBack,
   canForward,
@@ -514,10 +517,10 @@ export function Inspector({
               type="button"
               className="btn btn-quiet btn-sm"
               onClick={onOpenPullRequests}
-              title="Open the GitHub pull requests panel"
+              title={t("Open the GitHub pull requests panel")}
             >
               <GitPullRequest size={12} />
-              <span>Pull requests</span>
+              <span>{t("Pull requests")}</span>
             </button>
           ) : null}
           {hidePanel ? (
@@ -607,6 +610,7 @@ export function Inspector({
                 agentsError={agentsError}
                 selectedAgent={selectedAgent}
                 onChooseAgent={onChooseAgent}
+                onUpdateSettings={onUpdateSettings}
                 onRefreshAgents={onRefreshAgents}
                 onNavigateCitation={onNavigateCitation}
                 onAskAboutQuote={handleAskAboutQuote}
@@ -627,7 +631,10 @@ export function Inspector({
               targetId={targetId}
               targetName={askTargetName}
               agents={agents}
+              agentsLoading={agentsLoading}
               selectedAgent={selectedAgent}
+              onChooseAgent={onChooseAgent}
+              onUpdateSettings={onUpdateSettings}
               onNavigateCitation={onNavigateCitation}
               active={tab === "ask"}
               onConversationActiveChange={setAskConversationActive}

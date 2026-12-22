@@ -1,7 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   BookOpenText,
-  Bot,
   Check,
   ChevronDown,
   Code2,
@@ -30,12 +29,12 @@ import {
 } from "lucide-react";
 import { getModelForAgent, useAppSettings } from "../lib/appSettings";
 import { toggleHarness, useHarness } from "../lib/harnessStore";
-import { agentDisplayName } from "../lib/format";
 import { usePopover } from "../hooks/usePopover";
 import { useOpenPrs } from "../lib/pullRequests";
-import type { AgentId, AgentInfo } from "../types/wire";
+import type { AgentId, AgentInfo, Settings as SettingsData } from "../types/wire";
 import type { ViewId } from "../types/ui";
 import { useI18n } from "../i18n";
+import { AgentModelPicker } from "./AgentModelPicker";
 
 /** The four primary destinations that stay one click away. */
 const PRIMARY_TABS: { id: ViewId; label: string; Icon: typeof Waypoints }[] = [
@@ -63,6 +62,8 @@ interface TopBarProps {
   agents: AgentInfo[];
   agentsLoading: boolean;
   selectedAgent: AgentId | null;
+  onChooseAgent: (id: AgentId) => void | Promise<unknown>;
+  onUpdateSettings: (patch: Partial<SettingsData>) => Promise<string | null>;
   onOpenSettings: () => void;
   focusMode: boolean;
   onToggleFocus: () => void;
@@ -91,6 +92,8 @@ export function TopBar({
   agents,
   agentsLoading,
   selectedAgent,
+  onChooseAgent,
+  onUpdateSettings,
   onOpenSettings,
   focusMode,
   onToggleFocus,
@@ -122,18 +125,7 @@ export function TopBar({
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
   const shortcut = isMac ? "⌘K" : "Ctrl K";
-  const selectedInfo = agents.find((a) => a.id === selectedAgent && a.installed) ?? null;
-  const detecting = agentsLoading && agents.length === 0;
-  const agentName = selectedInfo ? selectedInfo.name || agentDisplayName(selectedInfo.id) : "";
-  const model = selectedInfo ? getModelForAgent(selectedInfo.id) : null;
-
-  const agentChipTitle = selectedInfo
-    ? model
-      ? t("Coding agent: {agent} · {model} — open Settings", { agent: agentName, model })
-      : t("Coding agent: {agent} · CLI default — open Settings", { agent: agentName })
-    : detecting
-      ? t("Detecting coding agents…")
-      : t("No coding agent detected — open Settings");
+  const model = selectedAgent ? (getModelForAgent(selectedAgent) ?? "") : "";
 
   const showSidebar = !sidebarCollapsed;
   const activeMoreView = MORE_VIEWS.find((item) => item.id === view) ?? null;
@@ -474,28 +466,16 @@ export function TopBar({
       </button>
 
       <div className="topbar-right">
-        <button
-          type="button"
-          className="settings-agent-chip"
-          onClick={onOpenSettings}
-          title={agentChipTitle}
-          aria-label={agentChipTitle}
-        >
-          <Bot size={15} className="settings-agent-chip-icon" aria-hidden="true" />
-          {detecting ? (
-            <span className="settings-agent-chip-label">{t("Detecting…")}</span>
-          ) : selectedInfo ? (
-            <span className="settings-agent-chip-name">{agentName}</span>
-          ) : (
-            <span className="settings-agent-chip-label">{t("No agent")}</span>
-          )}
-          <span
-            className={`status-dot ${
-              selectedInfo ? "is-ok" : detecting ? "is-pending" : "is-warn"
-            }`}
-            aria-hidden="true"
-          />
-        </button>
+        <AgentModelPicker
+          agents={agents}
+          agentsLoading={agentsLoading}
+          selectedAgent={selectedAgent}
+          onChooseAgent={onChooseAgent}
+          model={model}
+          onSaveModel={(agent, value) => onUpdateSettings({ models: { [agent]: value } })}
+          variant="chip"
+          onOpenSettings={onOpenSettings}
+        />
 
         {hasSelection && !focusMode ? (
           <button

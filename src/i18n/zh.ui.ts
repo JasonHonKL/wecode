@@ -22,6 +22,7 @@ export const zhUi: Record<string, string> = {
   "More · {view}": "更多 · {view}",
   Tools: "工具",
   "Pull requests": "拉取请求",
+  "Open the GitHub pull requests panel": "打开 GitHub 拉取请求面板",
   "Pull requests ({n})": "拉取请求（{n}）",
   "Docs & web": "文档与网页",
   "Focus mode": "专注模式",

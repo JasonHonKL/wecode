@@ -11,6 +11,8 @@ import {
 import { useAgentEvents } from "../../hooks/useAgentEvents";
 import { normalizeBrief } from "../../lib/brief";
 import { citationLocation } from "../../lib/citations";
+import { explainRetryHint, explainWaitHint, friendlyExplainStatus } from "../../lib/explainStatus";
+import { streamingPurposeText } from "../../lib/streamPreview";
 import {
   agentDisplayName,
   errMsg,
@@ -28,7 +30,9 @@ import type {
   BriefInput,
   Citation,
   NodeRef,
+  Settings,
 } from "../../types/wire";
+import { AgentModelPicker } from "../AgentModelPicker";
 import { CitationList } from "../Citations";
 
 interface ChangePurposeProps {
@@ -40,6 +44,8 @@ interface ChangePurposeProps {
   agentsLoading: boolean;
   agentsError: string | null;
   selectedAgent: AgentId | null;
+  onChooseAgent: (id: AgentId) => void | Promise<unknown>;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
   model: string | null;
   onOpenPreview: (filePath: string, line?: number | null, endLine?: number | null) => void;
   /** Fresh annotation pushed from the batch "Explain all changes" run for this symbol. */
@@ -120,6 +126,8 @@ export function ChangePurpose({
   agentsLoading,
   agentsError,
   selectedAgent,
+  onChooseAgent,
+  onUpdateSettings,
   model,
   onOpenPreview,
   liveRecord = null,
@@ -203,6 +211,7 @@ export function ChangePurpose({
   );
 
   const elapsed = run ? Math.max(0, Math.floor((now - run.startedAt) / 1000)) : 0;
+  const streamPurpose = streamingPurposeText(raw);
 
   useEffect(() => {
     if (!run || !run.running) return;
@@ -339,6 +348,16 @@ export function ChangePurpose({
       <div className="review-block-head">
         <div className="section-label">{t("Purpose")}</div>
         <div className="review-block-tools">
+          <AgentModelPicker
+            agents={agents}
+            agentsLoading={agentsLoading}
+            selectedAgent={selectedAgent}
+            onChooseAgent={onChooseAgent}
+            model={model ?? ""}
+            onSaveModel={(agent, value) => onUpdateSettings({ models: { [agent]: value } })}
+            variant="compact"
+            disabled={running}
+          />
           {record && brief ? (
             <span
               className={`review-confidence is-${brief.confidence}`}
@@ -404,12 +423,15 @@ export function ChangePurpose({
                 {t("Dismiss")}
               </button>
             </div>
+            <p className="run-wait-hint">{explainRetryHint()}</p>
           </div>
         ) : (
           <div className="review-explain-run" role="status" aria-live="polite">
             <div className="review-run-row">
               <LoaderCircle size={14} className="spin" aria-hidden="true" />
-              <span className="review-run-status">{run.status || t("Reading the diff…")}</span>
+              <span className="review-run-status">
+                {friendlyExplainStatus(run.status, t("Reading the diff…"))}
+              </span>
               <span className="review-run-elapsed" title={t("Elapsed time")}>
                 {elapsed}s
               </span>
@@ -420,6 +442,17 @@ export function ChangePurpose({
               >
                 <Square size={10} aria-hidden="true" /> {t("Cancel")}
               </button>
+            </div>
+            <p className="run-wait-hint">{explainWaitHint(elapsed)}</p>
+            <div className="run-live">
+              {streamPurpose ? (
+                <p className="run-live-purpose">{streamPurpose}</p>
+              ) : (
+                <div className="run-draft-skel" aria-hidden="true">
+                  <span className="skel skel-line" style={{ width: "84%", height: 8 }} />
+                  <span className="skel skel-line" style={{ width: "66%", height: 8 }} />
+                </div>
+              )}
             </div>
             {raw ? (
               <details className="review-raw-details">
@@ -592,26 +625,18 @@ export function ChangePurpose({
               )}
               {t("Explain this change")}
             </button>
-            {selectedAgent ? (
-              <span className="review-agent-note">
-                {t("Uses")} <strong>{agentLabel}</strong>
-                {model ? (
-                  <>
-                    {" "}
-                    · <span className="review-agent-model">{model}</span>
-                  </>
-                ) : null}
-              </span>
-            ) : agentsLoading ? (
-              <span className="review-agent-note">
-                <LoaderCircle size={11} className="spin" /> {t("Looking for coding agents…")}
-              </span>
-            ) : (
-              <span className="review-agent-note is-warn">
-                <AlertTriangle size={12} aria-hidden="true" />{" "}
-                {t("No coding-agent CLI found — install Claude Code, Codex, or opencode to explain changes.")}
-              </span>
-            )}
+            {!selectedAgent ? (
+              agentsLoading ? (
+                <span className="review-agent-note">
+                  <LoaderCircle size={11} className="spin" /> {t("Looking for coding agents…")}
+                </span>
+              ) : (
+                <span className="review-agent-note is-warn">
+                  <AlertTriangle size={12} aria-hidden="true" />{" "}
+                  {t("No coding-agent CLI found — install Claude Code, Codex, or opencode to explain changes.")}
+                </span>
+              )
+            ) : null}
           </div>
           {agentsError ? (
             <div className="review-explain-note">

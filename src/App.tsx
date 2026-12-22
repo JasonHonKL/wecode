@@ -10,6 +10,7 @@ import { fetchNodeDetail, resolveFileNodeId } from "./lib/nodes";
 import { normalizeFolderPath, normalizeTree } from "./lib/tree";
 import { loadLastView, saveLastView } from "./lib/lastLocation";
 import { refreshOpenPrs, resetOpenPrs } from "./lib/pullRequests";
+import { preloadAgentModels } from "./lib/agentModels";
 import { useI18n } from "./i18n";
 import type { AgentId, Citation, NodeRef } from "./types/wire";
 import type { ToastItem, ToastKind, ViewId } from "./types/ui";
@@ -323,6 +324,13 @@ function AppRoot() {
   useEffect(() => {
     if (activeView !== "flow") setFlowLaunch(null);
   }, [activeView]);
+
+  // Warm model suggestions for installed agents so pickers open instantly.
+  useEffect(() => {
+    preloadAgentModels(
+      agents.filter((a) => a && a.installed).map((a) => a.id),
+    );
+  }, [agents]);
 
   const openSettings = useCallback(() => setSettingsOpen(true), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
@@ -647,6 +655,8 @@ function AppRoot() {
           agentsLoading={agentsLoading}
           agentsError={agentsError}
           selectedAgent={selectedAgent}
+          onChooseAgent={(id) => void handleChooseAgent(id)}
+          onUpdateSettings={updateSettings}
           onOpenSymbol={openSymbolFromReview}
           onOpenInGraph={openInGraphFromReview}
           onOpenRules={() => setActiveView("rules")}
@@ -698,6 +708,8 @@ function AppRoot() {
           agents={agents}
           agentsLoading={agentsLoading}
           selectedAgent={selectedAgent}
+          onChooseAgent={(id) => void handleChooseAgent(id)}
+          onUpdateSettings={updateSettings}
           onOpenSettings={openSettings}
           focusMode={focusMode}
           onToggleFocus={toggleFocus}
@@ -808,6 +820,7 @@ function AppRoot() {
               agentsError={agentsError}
               selectedAgent={selectedAgent}
               onChooseAgent={(id) => void handleChooseAgent(id)}
+              onUpdateSettings={updateSettings}
               onRefreshAgents={() => void refreshAgents()}
               canBack={canBack}
               canForward={canForward}

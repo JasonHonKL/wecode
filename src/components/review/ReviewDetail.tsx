@@ -8,6 +8,7 @@ import type {
   AgentId,
   AgentInfo,
   AnnotationRecord,
+  Settings,
   SymbolChange,
 } from "../../types/wire";
 import { KindGlyph } from "../KindGlyph";
@@ -37,6 +38,8 @@ interface ReviewDetailProps {
   agentsLoading: boolean;
   agentsError: string | null;
   selectedAgent: AgentId | null;
+  onChooseAgent: (id: AgentId) => void | Promise<unknown>;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
   model: string | null;
   refreshTick: number;
   flash: boolean;
@@ -62,6 +65,8 @@ export function ReviewDetail({
   agentsLoading,
   agentsError,
   selectedAgent,
+  onChooseAgent,
+  onUpdateSettings,
   model,
   refreshTick,
   flash,
@@ -230,6 +235,8 @@ export function ReviewDetail({
         agentsLoading={agentsLoading}
         agentsError={agentsError}
         selectedAgent={selectedAgent}
+        onChooseAgent={onChooseAgent}
+        onUpdateSettings={onUpdateSettings}
         model={model}
         onOpenPreview={onOpenPreview}
         liveRecord={liveRecord}

@@ -1,0 +1,579 @@
+/* Shared AgentModelPicker: compact/chip triggers + body-portal popover.
+   Uses only theme tokens (light + dark) and calm, minimal surfaces. */
+
+@keyframes agent-model-pop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ==========================================================================
+   Triggers
+   ========================================================================== */
+
+.agent-model-trigger {
+  cursor: pointer;
+}
+
+.agent-model-trigger:disabled {
+  cursor: not-allowed;
+}
+
+.agent-model-trigger-chevron {
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+/* Compact pill — fits inside the Inspector / review cards without wrapping. */
+.agent-model-trigger--compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--control-h-sm);
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  color: var(--ink-2);
+  font-size: var(--ui-size-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    border-color var(--speed) var(--ease),
+    background var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.agent-model-trigger--compact:hover:not(:disabled) {
+  border-color: var(--hairline-strong);
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.agent-model-trigger--compact[aria-expanded="true"] {
+  border-color: var(--accent-line);
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.agent-model-trigger--compact:disabled {
+  opacity: 0.6;
+}
+
+.agent-model-trigger-icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.agent-model-trigger--compact[aria-expanded="true"] .agent-model-trigger-icon,
+.agent-model-trigger--compact:hover:not(:disabled) .agent-model-trigger-icon {
+  color: var(--accent);
+}
+
+.agent-model-trigger-agent {
+  flex-shrink: 0;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.agent-model-trigger-sep {
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+.agent-model-trigger-model {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--ui-size-xs);
+}
+
+.agent-model-trigger-state {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+/* Chip variant inherits .settings-agent-chip; only add the chevron spacing. */
+.agent-model-trigger--chip {
+  gap: 5px;
+}
+
+.agent-model-trigger--chip:disabled {
+  opacity: 0.6;
+}
+
+.agent-model-trigger--chip:disabled:hover {
+  border-color: var(--rule-soft);
+  background: var(--paper-inset);
+  color: var(--ink-2);
+}
+
+.agent-model-trigger--chip:disabled:hover .settings-agent-chip-icon {
+  color: var(--muted);
+}
+
+.agent-model-trigger--chip .agent-model-trigger-chevron {
+  margin-left: -1px;
+}
+
+/* ==========================================================================
+   Portal popover
+   ========================================================================== */
+
+.agent-model-pop {
+  position: fixed;
+  /* Existing overlays reach z-index 2400 (review modals); stay above them. */
+  z-index: 2500;
+  display: flex;
+  flex-direction: column;
+  width: 332px;
+  max-width: calc(100vw - 16px);
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg, 6px);
+  background: var(--paper-2);
+  color: var(--ink);
+  box-shadow: var(--shadow-pop, var(--shadow-float));
+  font-family: var(--font-sans);
+  font-size: var(--ui-size-sm);
+  animation: agent-model-pop-in 120ms var(--ease);
+}
+
+.agent-model-pop-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 10px 10px 8px;
+  overflow: hidden;
+}
+
+.agent-model-section {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 5px;
+  min-height: 0;
+}
+
+.agent-model-section--models {
+  flex: 1 1 auto;
+  gap: 6px;
+  min-height: 0;
+}
+
+.agent-model-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.agent-model-section-label {
+  color: var(--muted);
+  font-size: var(--ui-size-xs);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+html[lang="zh-CN"] .agent-model-section-label {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.agent-model-section-agent {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font-size: var(--ui-size-xs);
+}
+
+/* ---------- Agents ---------- */
+
+.agent-model-agents {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-model-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-sans);
+  font-size: var(--ui-size-sm);
+  font-weight: 500;
+  text-align: left;
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.agent-model-agent:hover:not(:disabled) {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.agent-model-agent[aria-checked="true"] {
+  border-color: var(--accent-line);
+  background: var(--accent-dim);
+  color: var(--ink);
+}
+
+.agent-model-agent:disabled {
+  opacity: 0.55;
+}
+
+.agent-model-agent-icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.agent-model-agent[aria-checked="true"] .agent-model-agent-icon {
+  color: var(--accent);
+}
+
+.agent-model-agent-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-model-agent-check {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+/* ---------- Search ---------- */
+
+.agent-model-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.agent-model-search-icon {
+  position: absolute;
+  left: 9px;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+.agent-model-search {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 30px 0 28px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--paper-inset);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--ui-size-sm);
+  transition:
+    border-color var(--speed) var(--ease),
+    box-shadow var(--speed) var(--ease);
+}
+
+.agent-model-search::placeholder {
+  color: var(--faint);
+}
+
+.agent-model-search:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px var(--accent-dim);
+  outline: none;
+}
+
+.agent-model-search-spin {
+  position: absolute;
+  right: 9px;
+  display: inline-flex;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* ---------- Model list ---------- */
+
+.agent-model-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  max-height: 264px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.agent-model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--ui-size-sm);
+  line-height: 1.4;
+  text-align: left;
+  transition:
+    background 80ms var(--ease),
+    border-color 80ms var(--ease),
+    color 80ms var(--ease);
+}
+
+.agent-model-option:hover:not(:disabled) {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.agent-model-option.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-dim);
+  color: var(--ink);
+}
+
+.agent-model-option:disabled {
+  opacity: 0.55;
+}
+
+.agent-model-default,
+.agent-model-custom {
+  font-family: var(--font-sans);
+}
+
+.agent-model-default .agent-model-option-label {
+  color: var(--ink-2);
+}
+
+.agent-model-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-model-option-provider {
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.agent-model-option-model {
+  color: var(--ink-2);
+  font-weight: 550;
+}
+
+.agent-model-option:hover:not(:disabled) .agent-model-option-model,
+.agent-model-option.is-active .agent-model-option-model {
+  color: var(--ink);
+}
+
+.agent-model-option.is-active .agent-model-option-provider {
+  color: var(--muted);
+}
+
+.agent-model-option-dim {
+  color: var(--faint);
+}
+
+.agent-model-custom-label {
+  color: var(--accent-strong);
+}
+
+.agent-model-check {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+/* ---------- Status notes ---------- */
+
+.agent-model-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: var(--ui-size-sm);
+}
+
+.agent-model-state--empty {
+  align-items: flex-start;
+  min-height: 0;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  color: var(--faint);
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.agent-model-load-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  flex-shrink: 0;
+  margin: 2px 0;
+  padding: 8px;
+  border: 1px solid var(--amber-line);
+  border-radius: var(--radius);
+  background: var(--amber-dim);
+  color: var(--ink-2);
+  font-size: var(--ui-size-xs);
+  line-height: 1.45;
+}
+
+.agent-model-retry {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--amber-line);
+  border-radius: var(--radius);
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: var(--ui-size-xs);
+  font-weight: 600;
+  transition:
+    background var(--speed) var(--ease),
+    border-color var(--speed) var(--ease);
+}
+
+.agent-model-retry:hover:not(:disabled) {
+  border-color: var(--amber);
+  background: var(--paper-3);
+}
+
+.agent-model-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--red-line);
+  border-radius: var(--radius);
+  background: var(--red-dim);
+  color: var(--red);
+  font-size: var(--ui-size-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.agent-model-error svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+/* ---------- Footer ---------- */
+
+.agent-model-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--rule-soft);
+  background: var(--paper-2);
+}
+
+.agent-model-settings-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--ui-size-xs);
+  font-weight: 550;
+  transition:
+    background var(--speed) var(--ease),
+    color var(--speed) var(--ease);
+}
+
+.agent-model-settings-link:hover {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.agent-model-pop button:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+
+.agent-model-list .agent-model-option:focus-visible {
+  outline-offset: -2px;
+}
+
+/* ---------- Small viewports ---------- */
+
+@media (max-width: 480px) {
+  .agent-model-pop {
+    max-width: calc(100vw - 16px);
+  }
+}
+
+/* Contextual width limits so the compact picker never crowds neighboring controls. */
+.ask-head > .agent-model-trigger--compact {
+  max-width: 68%;
+}
+
+.review-block-tools > .agent-model-trigger--compact,
+.review-pr-head .review-block-tools > .agent-model-trigger--compact {
+  max-width: 300px;
+}
+
+@media (max-width: 1140px) {
+  .review-block-tools > .agent-model-trigger--compact,
+  .review-pr-head .review-block-tools > .agent-model-trigger--compact {
+    max-width: 230px;
+  }
+}
+
+.agents-manager-agent > .agent-model-trigger--compact {
+  max-width: 240px;
+}

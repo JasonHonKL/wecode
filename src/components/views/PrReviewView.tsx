@@ -89,6 +89,7 @@ import type {
   PrReviewOutcome,
   ReviewCommit,
   ReviewOverviewPayload,
+  Settings,
   WorktreeInfo,
 } from "../../types/wire";
 import { FlowViewport, MIN_ALL_FIT_SCALE } from "../flow/FlowViewport";
@@ -116,6 +117,8 @@ interface PrReviewViewProps {
   agentsLoading: boolean;
   agentsError: string | null;
   selectedAgent: AgentId | null;
+  onChooseAgent: (id: AgentId) => void | Promise<unknown>;
+  onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
   /** Opens a symbol in Symbol view (inspector offers Explain / Ask there). */
   onOpenSymbol: (id: string) => void;
   /** Opens a symbol in the full program graph (Graph view). */
@@ -172,6 +175,8 @@ export function PrReviewView({
   agentsLoading,
   agentsError,
   selectedAgent,
+  onChooseAgent,
+  onUpdateSettings,
   onOpenSymbol,
   onOpenInGraph,
   onOpenRules,
@@ -1646,7 +1651,10 @@ export function PrReviewView({
                   refreshToken={overviewRev}
                   agents={agents}
                   agentsError={agentsError}
+                  agentsLoading={agentsLoading}
                   selectedAgent={selectedAgent}
+                  onChooseAgent={onChooseAgent}
+                  onUpdateSettings={onUpdateSettings}
                   model={model}
                   onOpenPreview={openPreview}
                   onPurposeText={setPurposeText}
@@ -1816,6 +1824,8 @@ export function PrReviewView({
                         agentsLoading={agentsLoading}
                         agentsError={agentsError}
                         selectedAgent={selectedAgent}
+                        onChooseAgent={onChooseAgent}
+                        onUpdateSettings={onUpdateSettings}
                         model={model}
                         refreshTick={refreshTick}
                         flash={detailFlash > 0}
