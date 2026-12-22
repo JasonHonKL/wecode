@@ -56,6 +56,10 @@ pub struct ResolveStats {
 ///
 /// C/C++: `#include "x.h"` resolved against the including file's directory,
 /// the project root, then a deterministic suffix match.
+///
+/// Rust: `crate::`, `self::`, `super::` and relative module paths probing
+/// `<path>.rs` / `<path>/mod.rs`, with a fallback that strips trailing item
+/// segments when a `use` imports an item from a module file.
 #[derive(Debug, Clone, Default)]
 pub struct ImportResolver {
     files: HashSet<String>,
@@ -101,6 +105,7 @@ impl ImportResolver {
             "python" => self.resolve_python(specifier),
             "go" => self.resolve_go(specifier),
             "cpp" => self.resolve_cpp(specifier, from_file),
+            "rust" => self.resolve_rust(specifier, from_file),
             _ => self.resolve(specifier, from_file),
         }
     }
@@ -233,6 +238,168 @@ impl ImportResolver {
         } else {
             None
         }
+    }
+
+    /// Rust module path resolution: `crate::a::b`, `self::x`, `super::y` or
+    /// unprefixed module paths. Supports both `<mod>.rs` and `<mod>/mod.rs`
+    /// module layouts, resolves from the enclosing crate root (`lib.rs` /
+    /// `main.rs` when present), and falls back to the parent module file when
+    /// the specifier ends in an imported item name (`crate::util::do_thing`).
+    fn resolve_rust(&self, specifier: &str, from_file: &str) -> Option<String> {
+        let spec = specifier
+            .trim()
+            .trim_end_matches('*')
+            .trim_end_matches(':')
+            .trim();
+        if spec.is_empty() {
+            return None;
+        }
+        let segs: Vec<&str> = spec
+            .split("::")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if segs.is_empty() {
+            return None;
+        }
+
+        let (root_dir, fixed_root) = self.rust_crate_root(from_file);
+        let mut bases: Vec<String> = Vec::new();
+        let mut rest: Vec<&str> = Vec::new();
+        let mut local = false;
+        match segs[0] {
+            "crate" => {
+                local = true;
+                bases.push(root_dir);
+                rest.extend_from_slice(&segs[1..]);
+            }
+            "self" => {
+                local = true;
+                bases.push(self.rust_module_dir(from_file));
+                if !fixed_root {
+                    let parent = parent_dir(from_file).to_string();
+                    if !bases.contains(&parent) {
+                        bases.push(parent);
+                    }
+                }
+                rest.extend_from_slice(&segs[1..]);
+            }
+            "super" => {
+                local = true;
+                let mut base = self.rust_module_dir(from_file);
+                let mut idx = 0;
+                while idx < segs.len() && segs[idx] == "super" {
+                    base = parent_dir(&base).to_string();
+                    idx += 1;
+                }
+                bases.push(base);
+                rest.extend_from_slice(&segs[idx..]);
+            }
+            _ => {
+                bases.push(root_dir);
+                let module_dir = self.rust_module_dir(from_file);
+                if !bases.contains(&module_dir) {
+                    bases.push(module_dir);
+                }
+                let parent = parent_dir(from_file).to_string();
+                if !bases.contains(&parent) {
+                    bases.push(parent);
+                }
+                rest.extend_from_slice(&segs);
+            }
+        }
+
+        for base in &bases {
+            for drop in 0..=rest.len() {
+                if drop == rest.len() {
+                    // Only explicit local paths may fall back to the crate/module
+                    // root file; external crate paths like `serde::Serialize` must
+                    // never resolve to `lib.rs`.
+                    if !local {
+                        break;
+                    }
+                    if let Some(found) = self.probe_rust_root(base) {
+                        return Some(found);
+                    }
+                    break;
+                }
+                let end = rest.len() - drop;
+                let joined = rest[..end].join("/");
+                if let Some(found) = self.probe_rust_module(base, &joined) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+
+    /// Directory that holds child modules of the module defined by `file`.
+    fn rust_module_dir(&self, file: &str) -> String {
+        let dir = parent_dir(file);
+        let name = file.rsplit('/').next().unwrap_or(file);
+        if matches!(name, "lib.rs" | "main.rs" | "mod.rs") {
+            dir.to_string()
+        } else if let Some(stem) = name.strip_suffix(".rs") {
+            if dir.is_empty() {
+                stem.to_string()
+            } else {
+                format!("{dir}/{stem}")
+            }
+        } else {
+            dir.to_string()
+        }
+    }
+
+    /// Crate root directory for `from_file` (nearest ancestor with `lib.rs` or
+    /// `main.rs`), plus whether such a fixed root was found. When none exists
+    /// the file's own directory is used as a best effort.
+    fn rust_crate_root(&self, from_file: &str) -> (String, bool) {
+        let start = parent_dir(from_file).to_string();
+        let mut dir = start.clone();
+        loop {
+            if self.rust_has_root_file(&dir) {
+                return (dir, true);
+            }
+            if dir.is_empty() {
+                break;
+            }
+            dir = parent_dir(&dir).to_string();
+        }
+        (start, false)
+    }
+
+    fn rust_has_root_file(&self, dir: &str) -> bool {
+        ["lib.rs", "main.rs"]
+            .iter()
+            .any(|name| self.files.contains(&join_rel(dir, name)))
+    }
+
+    fn probe_rust_root(&self, base: &str) -> Option<String> {
+        if let Some(name) = ["lib.rs", "main.rs", "mod.rs"]
+            .iter()
+            .map(|name| join_rel(base, name))
+            .find(|candidate| self.files.contains(candidate))
+        {
+            return Some(name);
+        }
+        // `super::item` resolves to the parent module's own file, e.g. base
+        // `src/greet` corresponds to `src/greet.rs`.
+        if !base.is_empty() {
+            let sibling = format!("{base}.rs");
+            if self.files.contains(&sibling) {
+                return Some(sibling);
+            }
+        }
+        None
+    }
+
+    fn probe_rust_module(&self, base: &str, path: &str) -> Option<String> {
+        let file = format!("{path}.rs");
+        let mod_file = format!("{path}/mod.rs");
+        [file, mod_file]
+            .into_iter()
+            .map(|rel| join_rel(base, &rel))
+            .find(|candidate| self.files.contains(candidate))
     }
 }
 
@@ -1008,8 +1175,9 @@ impl ResolveCtx {
         let receiver = r.receiver.as_deref().unwrap_or("");
         let simple = is_simple_ident(receiver);
 
-        // 1. `this.foo()` inside a class: the enclosing class's method wins.
-        if receiver == "this" {
+        // 1. `this.foo()` (JS/TS) or `self.foo()` / `Self::foo()` (Rust) inside a
+        // class/impl: the enclosing class's method wins.
+        if receiver == "this" || receiver == "self" || receiver == "Self" {
             if let Some(cls) = &r.enclosing_class {
                 let qname = format!("{cls}.{name}");
                 if let Some(syms) = self.top_by_file_qname.get(&(file.to_string(), qname)) {

@@ -2828,14 +2828,15 @@ fn diff_graphs_reports_symbol_changes_and_neighborhood() {
 }
 
 // ---------------------------------------------------------------------------
-// Multi-language indexing: Python, Go, C/C++
+// Multi-language indexing: Python, Go, C/C++ and Rust
 // ---------------------------------------------------------------------------
 
 #[test]
-fn walker_detects_python_go_and_cpp_extensions() {
+fn walker_detects_python_go_cpp_and_rust_extensions() {
     assert_eq!(walker::candidate_language("a.py"), Some("python"));
     assert_eq!(walker::candidate_language("a.pyi"), Some("python"));
     assert_eq!(walker::candidate_language("a.go"), Some("go"));
+    assert_eq!(walker::candidate_language("a.rs"), Some("rust"));
     assert_eq!(walker::candidate_language("a.cpp"), Some("cpp"));
     assert_eq!(walker::candidate_language("a.cc"), Some("cpp"));
     assert_eq!(walker::candidate_language("a.cxx"), Some("cpp"));
@@ -2849,14 +2850,16 @@ fn walker_detects_python_go_and_cpp_extensions() {
     let project = tempfile::tempdir().unwrap();
     write_file(project.path(), "app.py", "x = 1\n");
     write_file(project.path(), "app.go", "package main\n");
+    write_file(project.path(), "app.rs", "fn main() {}\n");
     write_file(project.path(), "app.cpp", "int main() { return 0; }\n");
     write_file(project.path(), "app.md", "not indexed\n");
     let walk = walker::walk_project(project.path(), &IndexOptions::default()).unwrap();
     let langs: Vec<(&str, &str)> = walk.files.iter().map(|f| (f.path.as_str(), f.language.as_str())).collect();
     assert!(langs.contains(&("app.py", "python")));
     assert!(langs.contains(&("app.go", "go")));
+    assert!(langs.contains(&("app.rs", "rust")));
     assert!(langs.contains(&("app.cpp", "cpp")));
-    assert_eq!(walk.files.len(), 3);
+    assert_eq!(walk.files.len(), 4);
 }
 
 const PY_INIT: &str = "\n";
@@ -3270,6 +3273,277 @@ fn cpp_indexing_symbols_docs_and_resolution() {
         .collect();
     assert!(box_members.contains(&"Box.value".to_string()), "{box_members:?}");
     assert!(node_id_in_file(db, "identity", "function", "include/widget.h").len() > 0);
+}
+
+const RUST_LIB_RS: &str = r#"//! Demo crate root.
+
+pub mod greet;
+pub mod util;
+
+pub use crate::util::do_thing;
+"#;
+
+const RUST_UTIL_RS: &str = r#"//! Utility helpers.
+
+/// Doubles a number.
+pub fn do_thing(n: i32) -> i32 {
+    n * 2
+}
+
+/// A helper trait.
+pub trait Base {
+    fn run(&self) -> i32;
+}
+
+/// A drawable trait.
+pub trait Drawable: Base {
+    fn draw(&self);
+}
+
+/// A shape.
+#[derive(Debug)]
+pub struct Shape {
+    /// width field
+    pub width: usize,
+    height: usize,
+}
+
+impl Shape {
+    /// Build a shape.
+    pub fn new(width: usize, height: usize) -> Self {
+        Self { width, height }
+    }
+
+    /// Compute area.
+    pub fn area(&self) -> usize {
+        self.width * self.height
+    }
+
+    /// Build a square through the associated constructor.
+    pub fn square(size: usize) -> Self {
+        Self::new(size, size)
+    }
+}
+
+impl Base for Shape {
+    fn run(&self) -> i32 {
+        self.area() as i32
+    }
+}
+
+pub enum Color {
+    Red,
+    Rgb(u8, u8, u8),
+}
+
+pub type Size = usize;
+pub const MAX_SIZE: usize = 100;
+static mut COUNTER: i32 = 0;
+"#;
+
+const RUST_GREET_RS: &str = r#"//! Greeting module.
+
+pub mod helpers;
+
+use crate::do_thing;
+use crate::util::{do_thing as double, Shape};
+use crate::util::Shape as S;
+
+/// Greets using imported items.
+pub async fn greet() -> i32 {
+    let shape = Shape::new(1, 2);
+    let other = S::new(3, 4);
+    let w = Shape { width: 1, height: 2 };
+    shape.area();
+    do_thing(1);
+    double(2);
+    greet_inner();
+    helpers::shout();
+    other.area();
+    0
+}
+
+pub(crate) fn greet_inner() -> i32 {
+    let _ = w_placeholder();
+    crate::util::do_thing(2)
+}
+
+fn w_placeholder() -> i32 {
+    0
+}
+"#;
+
+const RUST_HELPERS_RS: &str = r#"use super::greet_inner;
+use super::super::util::Size;
+use crate::util;
+
+/// Shouts a greeting.
+pub fn shout() -> i32 {
+    let s: Size = 3;
+    util::do_thing(1);
+    greet_inner()
+}
+"#;
+
+#[test]
+fn rust_indexing_symbols_docs_and_resolution() {
+    let project = tempfile::tempdir().unwrap();
+    write_file(project.path(), "src/lib.rs", RUST_LIB_RS);
+    write_file(project.path(), "src/util.rs", RUST_UTIL_RS);
+    write_file(project.path(), "src/greet.rs", RUST_GREET_RS);
+    write_file(project.path(), "src/greet/helpers.rs", RUST_HELPERS_RS);
+    let dbdir = tempfile::tempdir().unwrap();
+    let db = dbdir.path().join("graph.db");
+    let summary = index_project(project.path(), &db, &|_| {}).unwrap();
+    assert_eq!(summary.files_indexed, 4);
+
+    let db = db.as_path();
+    let root = project.path();
+    let vis_of = |file: &str, qname: &str| -> Option<String> {
+        conn(db)
+            .query_row(
+                "SELECT visibility FROM nodes WHERE qualified_name = ?1 AND file_path = ?2",
+                params![qname, file],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let lib_file = node_id_in_file(db, "src/lib.rs", "file", "src/lib.rs");
+    let lib_node = get_node(db, root, &lib_file).unwrap();
+    assert_eq!(lib_node.node.docstring.as_deref(), Some("Demo crate root."));
+    assert_eq!(lib_node.node.language, "rust");
+
+    // Struct with docs, pub visibility and fields as properties.
+    let shape_id = node_id_in_file(db, "Shape", "class", "src/util.rs");
+    let shape = get_node(db, root, &shape_id).unwrap();
+    assert_eq!(shape.node.docstring.as_deref(), Some("A shape."));
+    assert!(shape.node.is_exported);
+    assert_eq!(vis_of("src/util.rs", "Shape").as_deref(), Some("pub"));
+    let contained: Vec<String> = shape
+        .outgoing
+        .iter()
+        .filter(|r| r.edge.kind == "contains")
+        .map(|r| format!("{}:{}", r.node.kind, r.node.qualified_name))
+        .collect();
+    assert!(contained.contains(&"property:Shape.width".to_string()), "{contained:?}");
+    assert!(contained.contains(&"property:Shape.height".to_string()));
+    assert!(contained.contains(&"method:Shape.new".to_string()));
+    assert!(contained.contains(&"method:Shape.area".to_string()));
+    assert!(contained.contains(&"method:Shape.square".to_string()));
+    assert!(contained.contains(&"method:Shape.run".to_string()));
+
+    let width_id = node_id_in_file(db, "Shape.width", "property", "src/util.rs");
+    let width = get_node(db, root, &width_id).unwrap();
+    assert_eq!(width.node.docstring.as_deref(), Some("width field"));
+    assert_eq!(vis_of("src/util.rs", "Shape.width").as_deref(), Some("pub"));
+    let height_id = node_id_in_file(db, "Shape.height", "property", "src/util.rs");
+    let _height = get_node(db, root, &height_id).unwrap();
+    assert_eq!(vis_of("src/util.rs", "Shape.height").as_deref(), Some("private"));
+
+    let new_id = node_id_in_file(db, "Shape.new", "method", "src/util.rs");
+    let new_node = get_node(db, root, &new_id).unwrap();
+    assert_eq!(new_node.node.docstring.as_deref(), Some("Build a shape."));
+    assert!(new_node.node.signature.as_deref().unwrap_or_default().contains("pub fn new(width: usize, height: usize) -> Self"));
+
+    // Trait/interface, supertrait extends, and impl Trait for Type implements.
+    let base_id = node_id_in_file(db, "Base", "interface", "src/util.rs");
+    assert!(edge_conf(db, &base_id, &base_id, "extends").is_none());
+    let drawable_id = node_id_in_file(db, "Drawable", "interface", "src/util.rs");
+    assert!(
+        edge_conf(db, &drawable_id, &base_id, "extends").is_some(),
+        "Drawable: Base should resolve to Base interface"
+    );
+    assert!(
+        edge_conf(db, &shape_id, &base_id, "implements").is_some(),
+        "impl Base for Shape should link Shape to Base"
+    );
+
+    // self.area() inside impl resolves to Shape.area; Self::new() resolves via
+    // the enclosing impl type.
+    let run_id = node_id_in_file(db, "Shape.run", "method", "src/util.rs");
+    let area_id = node_id_in_file(db, "Shape.area", "method", "src/util.rs");
+    assert!(edge_conf(db, &run_id, &area_id, "calls").is_some());
+    let square_id = node_id_in_file(db, "Shape.square", "method", "src/util.rs");
+    assert!(
+        edge_conf(db, &square_id, &new_id, "calls").is_some(),
+        "Self::new() should resolve to Shape.new"
+    );
+
+    // Other symbols and docs.
+    let do_thing_id = node_id_in_file(db, "do_thing", "function", "src/util.rs");
+    let do_thing = get_node(db, root, &do_thing_id).unwrap();
+    assert_eq!(do_thing.node.docstring.as_deref(), Some("Doubles a number."));
+    assert!(node_id_in_file(db, "Color", "enum", "src/util.rs").len() > 0);
+    assert!(node_id_in_file(db, "Color.Red", "constant", "src/util.rs").len() > 0);
+    assert!(node_id_in_file(db, "Size", "type_alias", "src/util.rs").len() > 0);
+    let max_id = node_id_in_file(db, "MAX_SIZE", "constant", "src/util.rs");
+    let max_node = get_node(db, root, &max_id).unwrap();
+    assert!(max_node.node.is_exported);
+    let counter_id = node_id_in_file(db, "COUNTER", "variable", "src/util.rs");
+    let counter = get_node(db, root, &counter_id).unwrap();
+    assert!(!counter.node.is_exported);
+    assert_eq!(counter.node.signature.as_deref(), Some("static mut COUNTER: i32 = 0"));
+
+    // `pub mod util;` imports edge from lib.rs to util.rs.
+    let util_file = node_id_in_file(db, "src/util.rs", "file", "src/util.rs");
+    assert!(edge_conf(db, &lib_file, &util_file, "imports").is_some());
+
+    // Greet: async flag, docs, re-exported call, alias call, method resolution, instantiates.
+    let greet_id = node_id_in_file(db, "greet", "function", "src/greet.rs");
+    let greet_node = get_node(db, root, &greet_id).unwrap();
+    assert!(greet_node.node.is_async);
+    assert_eq!(greet_node.node.docstring.as_deref(), Some("Greets using imported items."));
+    assert!(greet_node.node.signature.as_deref().unwrap_or_default().contains("pub async fn greet"));
+    assert!(
+        edge_conf(db, &greet_id, &new_id, "calls").is_some(),
+        "Shape::new() and S::new() should resolve to Shape.new"
+    );
+    assert!(
+        edge_conf(db, &greet_id, &do_thing_id, "calls").is_some(),
+        "do_thing() through pub use re-export should resolve"
+    );
+    assert!(
+        edge_conf(db, &greet_id, &area_id, "calls").is_some(),
+        "shape.area() should resolve to the imported class method"
+    );
+    assert!(
+        edge_conf(db, &greet_id, &shape_id, "instantiates").is_some(),
+        "Shape {{ ... }} literal should instantiate Shape"
+    );
+    let inner_id = node_id_in_file(db, "greet_inner", "function", "src/greet.rs");
+    assert!(edge_conf(db, &greet_id, &inner_id, "calls").is_some());
+    let shout_id = node_id_in_file(db, "shout", "function", "src/greet/helpers.rs");
+    assert!(
+        edge_conf(db, &greet_id, &shout_id, "calls").is_some(),
+        "helpers::shout() through `pub mod helpers;` should resolve"
+    );
+    assert!(
+        edge_conf(db, &inner_id, &do_thing_id, "calls").is_some(),
+        "crate::util::do_thing() should resolve through the local module path"
+    );
+    let inner_node = get_node(db, root, &inner_id).unwrap();
+    assert!(inner_node.node.is_exported);
+    assert_eq!(vis_of("src/greet.rs", "greet_inner").as_deref(), Some("pub(crate)"));
+
+    // helpers.rs: super::greet_inner, util module use and Size via super::super.
+    let shout = get_node(db, root, &shout_id).unwrap();
+    assert_eq!(shout.node.docstring.as_deref(), Some("Shouts a greeting."));
+    assert!(
+        edge_conf(db, &shout_id, &inner_id, "calls").is_some(),
+        "super::greet_inner() should resolve to greet.rs"
+    );
+    assert!(
+        edge_conf(db, &shout_id, &do_thing_id, "calls").is_some(),
+        "util::do_thing() through `use crate::util;` should resolve"
+    );
+    let size_id = node_id_in_file(db, "Size", "type_alias", "src/util.rs");
+    assert!(
+        edge_conf(db, &shout_id, &size_id, "references").is_some(),
+        "Size type reference should resolve via super::super::util"
+    );
+    let helpers_file = node_id_in_file(db, "src/greet/helpers.rs", "file", "src/greet/helpers.rs");
+    let greet_file = node_id_in_file(db, "src/greet.rs", "file", "src/greet.rs");
+    assert!(edge_conf(db, &greet_file, &helpers_file, "imports").is_some());
 }
 
 #[test]

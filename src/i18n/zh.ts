@@ -842,7 +842,7 @@ export const zh: Record<string, string> = {
   "Try another folder depth, or reindex the project if files were added recently.": "尝试其他文件夹深度，或如果最近添加了文件，请重新索引项目。",
   "Turn off animations and transitions": "关闭动画和过渡效果",
   "Type a symbol name to search…": "输入符号名称进行搜索…",
-  "TypeScript & JavaScript projects · indexed locally into a graph on your machine": "TypeScript 与 JavaScript 项目 · 在本地索引为你机器上的一张关系图",
+  "TypeScript, JavaScript, Python, Go, C/C++ & Rust projects · indexed locally into a graph on your machine": "TypeScript、JavaScript、Python、Go、C/C++ 与 Rust 项目 · 在本地索引为你机器上的一张关系图",
   "unknown": "未知",
   "unknown error": "未知错误",
   "Unknown error": "未知错误",

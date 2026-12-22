@@ -1,11 +1,12 @@
 //! Source extraction: tree-sitter based symbol and reference extraction.
 //!
 //! Supports TypeScript, TSX, JavaScript, JSX ([`ts`]), Python ([`python`]),
-//! Go ([`go`]) and C/C++ ([`cpp`]).
+//! Go ([`go`]), C/C++ ([`cpp`]) and Rust ([`rust`]).
 
 pub mod cpp;
 pub mod go;
 pub mod python;
+pub mod rust;
 pub mod ts;
 
 use anyhow::{bail, Result};
@@ -152,6 +153,7 @@ pub fn extract_file(file_path: &str, language: &str, source: &str) -> Result<Ext
         "python" => python::extract_file(file_path, source),
         "go" => go::extract_file(file_path, source),
         "cpp" => cpp::extract_file(file_path, source),
+        "rust" => rust::extract_file(file_path, source),
         other => bail!("unsupported language for extraction: {other}"),
     }
 }

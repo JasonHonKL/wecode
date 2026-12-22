@@ -216,7 +216,7 @@ export function Landing({
               {busy ? t("Opening…") : t("Open project folder")}
             </button>
             <div className="landing-hint">
-              {t("TypeScript & JavaScript projects · indexed locally into a graph on your machine")}
+              {t("TypeScript, JavaScript, Python, Go, C/C++ & Rust projects · indexed locally into a graph on your machine")}
             </div>
           </div>
         )}
