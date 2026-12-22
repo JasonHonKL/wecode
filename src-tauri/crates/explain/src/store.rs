@@ -16,6 +16,10 @@ use crate::model::{
 use crate::util::{new_id, now_ms};
 
 const BUSY_TIMEOUT_MS: u64 = 5_000;
+/// Shared SQLite database schema generation (`PRAGMA user_version`). Kept in
+/// sync with `wecode-core::store::DB_USER_VERSION` because both crates share
+/// one database file.
+pub const DB_USER_VERSION: i64 = 2;
 
 /// Open the shared SQLite file, configure WAL/busy timeout and ensure explain tables exist.
 pub fn open_db(db_path: &Path) -> Result<Connection> {
@@ -81,6 +85,12 @@ pub fn ensure_tables(conn: &Connection) -> Result<()> {
         "#,
     )
     .context("creating explain tables")?;
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap_or(0);
+    if version < DB_USER_VERSION {
+        conn.execute_batch(&format!("PRAGMA user_version = {DB_USER_VERSION};"))?;
+    }
     Ok(())
 }
 
@@ -417,6 +427,43 @@ mod tests {
                 .unwrap();
             assert_eq!(n, 1, "missing table {table}");
         }
+        let version: i64 = conn2
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, DB_USER_VERSION);
+    }
+
+    #[test]
+    fn reopening_legacy_db_migrates_version_and_keeps_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("legacy.db");
+        {
+            let conn = open_db(&db).unwrap();
+            insert_annotation(
+                &conn,
+                "node",
+                "n1",
+                "brief",
+                "hash1",
+                &sample_brief("kept"),
+                "claude",
+                None,
+            )
+            .unwrap();
+        }
+        // Simulate a pre-versioning database created by an older build.
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute_batch("PRAGMA user_version = 0;").unwrap();
+        }
+        let conn = open_db(&db).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, DB_USER_VERSION);
+        let latest = latest_annotation(&conn, "node", "n1").unwrap().unwrap();
+        let rec = latest.into_record(false);
+        assert_eq!(rec.payload.purpose, "kept");
     }
 
     #[test]

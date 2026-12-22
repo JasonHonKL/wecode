@@ -82,6 +82,30 @@ Node IDs: deterministic hash (e.g. sha1 hex, 16 chars) of `file_path + "::" + qu
 imports, call, class extends/implements), index into temp DB, assert nodes/edges/queries/map/
 impact/path/search/file tree/FTS, plus a test on this repo's own `src/` (at least smoke).
 
+### Incremental sync additions
+
+```rust
+pub fn index_project_incremental(
+    root: &Path,
+    db_path: &Path,
+    on_progress: &(dyn Fn(IndexProgress) + Send + Sync),
+) -> anyhow::Result<IndexSummary>;
+pub fn index_project_incremental_with_options(
+    root: &Path,
+    db_path: &Path,
+    options: &IndexOptions,
+    on_progress: &(dyn Fn(IndexProgress) + Send + Sync),
+) -> anyhow::Result<IndexSummary>;
+```
+
+- `index_project` remains a deterministic full rebuild. `index_project_incremental` reuses
+  unchanged files (stat check + content hash), parses changed/added files in parallel with rayon,
+  removes deleted files, and rebuilds resolution edges from the internal `extracted_refs` snapshot.
+- Databases opened with an older schema/extractor fall back to a full rebuild. `PRAGMA user_version`
+  tracks the shared SQLite schema generation across `wecode-core` and `wecode-explain`.
+- Tauri watcher: a debounced `notify` watcher runs incremental sync after workspace edits and emits
+  `index:synced` (`{ root, summary }`). Manual indexing and watcher syncs share one sync lock.
+
 ### Entry-point & flow additions (round 2)
 
 ```rust
@@ -155,7 +179,8 @@ Events: every run emits `status` then zero+ `chunk` (`delta` text) then `done` (
 ## Tauri commands (`src-tauri/src/`, owner: integrator)
 
 Command names and payloads are pinned in `src/lib/ipc.ts` (e.g. `invoke("search_nodes", { query, limit })`).
-Events: `index:progress` (`IndexProgress`), `explain:event` (`ExplainEvent`), `ask:event` (`AskEvent`).
+Events: `index:progress` (`IndexProgress`), `index:synced` (`{ root, summary }`), `explain:event` (`ExplainEvent`), `ask:event` (`AskEvent`).
+`open_in_editor(filePath, line?, column?)` launches a detected editor CLI (`WECODE_EDITOR` or `code`/`cursor`/`windsurf`/`zed`/`subl`/`idea`) without shell interpolation and confines paths to the active project root.
 DB path: `<app_data_dir>/projects/<hash-of-root>.db`; settings JSON `<app_data_dir>/settings.json`.
 
 ## Frontend (`src/`, owner: frontend agent)

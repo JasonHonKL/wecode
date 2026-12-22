@@ -9,6 +9,7 @@ import {
   getStats,
   indexProject,
   onIndexProgress,
+  onIndexSynced,
   openProject,
   pickProjectFolder,
   setSettings,
@@ -212,6 +213,32 @@ export function useProject(): ProjectController {
       if (unlisten) unlisten();
     };
   }, []);
+
+  // Background workspace watcher finished a debounced incremental sync:
+  // refresh caches + graph data without interrupting the user.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    onIndexSynced((event) => {
+      if (disposed || !event?.summary) return;
+      if ((projectRef.current?.root ?? null) !== event.root) return;
+      clearCaches();
+      setProject((current) => (current ? { ...current, indexed: true } : current));
+      setRefreshTick((v) => v + 1);
+      void loadData();
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {
+        // Browser preview / unavailable event bridge: watcher events are optional.
+      });
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [loadData]);
 
   const openFolder = useCallback(async (): Promise<OpenFolderResult> => {
     let path: string | null = null;

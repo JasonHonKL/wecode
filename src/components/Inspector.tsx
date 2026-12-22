@@ -42,6 +42,7 @@ import type { Selection } from "../types/ui";
 import { AskPanel } from "./AskPanel";
 import { BriefPanel } from "./BriefPanel";
 import { KindGlyph } from "./KindGlyph";
+import { OpenInEditorButton } from "./OpenInEditorButton";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { PathText } from "./PathText";
 
@@ -206,6 +207,11 @@ function NodeHeader({
           </div>
         </div>
         <div className="insp-actions">
+          <OpenInEditorButton
+            filePath={node.filePath}
+            line={node.kind === "file" ? null : node.startLine}
+            column={node.kind === "file" ? null : node.startColumn}
+          />
           <button
             type="button"
             className="icon-btn icon-btn--sm insp-action-btn"

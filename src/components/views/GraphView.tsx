@@ -301,6 +301,7 @@ function GraphCanvas({ focusId, onRefocus, onOpenSymbol, onShowOverview }: Graph
         nodeDragThreshold={4}
         nodesConnectable={false}
         elementsSelectable={false}
+        onlyRenderVisibleElements
         panOnScroll={false}
         zoomOnScroll
         zoomOnPinch

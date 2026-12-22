@@ -1,8 +1,10 @@
 pub mod agents;
 mod commands;
 pub mod harness;
+pub mod ide;
 pub mod learn;
 pub mod rules;
+pub mod watcher;
 pub mod worktree;
 
 use std::path::{Path, PathBuf};
@@ -225,6 +227,15 @@ pub fn run() {
                 .unwrap_or_else(|_| std::env::temp_dir().join("wecode"));
             let _ = std::fs::create_dir_all(&data_dir);
             let project = restore_last_project(&data_dir);
+            if let Some(ref proj) = project {
+                if wecode_core::has_index(&proj.db_path) {
+                    let _ = watcher::watch(
+                        app.handle().clone(),
+                        &proj.root,
+                        &proj.db_path,
+                    );
+                }
+            }
             app.manage(AppState {
                 project: Mutex::new(project),
                 data_dir,
@@ -239,6 +250,7 @@ pub fn run() {
             commands::search_nodes,
             commands::get_node,
             commands::get_source,
+            commands::open_in_editor,
             commands::get_impact,
             commands::get_call_flow,
             commands::get_learn_graph,

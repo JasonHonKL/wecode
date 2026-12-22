@@ -14,10 +14,14 @@ import "./styles/rules.css";
 import "./styles/agents.css";
 import "./styles/learn.css";
 import "./styles/harness.css";
+import "./styles/error-boundary.css";
 import App from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    <ErrorBoundary label="WeCode">
+      <App />
+    </ErrorBoundary>
   </React.StrictMode>,
 );

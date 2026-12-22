@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
@@ -28,5 +28,9 @@ export default defineConfig(() => ({
       // Tell Vite to ignore the Rust backend and other agent worktrees.
       ignored: ["**/src-tauri/**", "**/.worktrees/**"],
     },
+  },
+  test: {
+    // Keep tests from running duplicate copies inside sibling git worktrees.
+    exclude: ["**/node_modules/**", "**/dist/**", "**/.worktrees/**"],
   },
 }));

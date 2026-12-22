@@ -61,23 +61,53 @@ pub struct ResolveStats {
 /// `<path>.rs` / `<path>/mod.rs`, with a fallback that strips trailing item
 /// segments when a `use` imports an item from a module file.
 #[derive(Debug, Clone, Default)]
-pub struct ImportResolver {
-    files: HashSet<String>,
+struct TsConfig {
     base_dir: String,
     has_base_url: bool,
     paths: Vec<(String, Vec<String>)>,
-    go_module: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ImportResolver {
+    files: HashSet<String>,
+    default_config: TsConfig,
+    /// Nearest nested `tsconfig.json` / `jsconfig.json` per workspace directory.
+    nested_configs: HashMap<String, TsConfig>,
+    /// `(directory, module path)` pairs sorted from deepest directory first.
+    go_modules: Vec<(String, String)>,
 }
 
 impl ImportResolver {
     pub fn new(files: HashSet<String>, root: &Path) -> Self {
-        let (base_dir, has_base_url, paths) = load_tsconfig(root);
+        let default_config = load_tsconfig(root, "").unwrap_or_default();
+        let mut dirs: BTreeSet<String> = BTreeSet::new();
+        for file in &files {
+            let mut dir = parent_dir(file).to_string();
+            while !dir.is_empty() {
+                dirs.insert(dir.clone());
+                dir = parent_dir(&dir).to_string();
+            }
+        }
+        let mut nested_configs: HashMap<String, TsConfig> = HashMap::new();
+        let mut go_modules: Vec<(String, String)> = Vec::new();
+        if let Some(module) = load_go_module_at(root, "") {
+            go_modules.push((String::new(), module));
+        }
+        for dir in dirs {
+            if let Some(config) = load_tsconfig(root, &dir) {
+                nested_configs.insert(dir.clone(), config);
+            }
+            if let Some(module) = load_go_module_at(root, &dir) {
+                go_modules.push((dir, module));
+            }
+        }
+        // Deepest (nested) module directory wins for files inside it.
+        go_modules.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
         Self {
             files,
-            base_dir,
-            has_base_url,
-            paths,
-            go_module: load_go_module(root),
+            default_config,
+            nested_configs,
+            go_modules,
         }
     }
 
@@ -92,10 +122,13 @@ impl ImportResolver {
         paths.sort_by(|a, b| pattern_order(&a.0, &b.0));
         Self {
             files,
-            base_dir: base_dir.to_string(),
-            has_base_url,
-            paths,
-            go_module: None,
+            default_config: TsConfig {
+                base_dir: base_dir.to_string(),
+                has_base_url,
+                paths,
+            },
+            nested_configs: HashMap::new(),
+            go_modules: Vec::new(),
         }
     }
 
@@ -103,15 +136,33 @@ impl ImportResolver {
     pub fn resolve_for_language(&self, specifier: &str, from_file: &str, language: &str) -> Option<String> {
         match language {
             "python" => self.resolve_python(specifier),
-            "go" => self.resolve_go(specifier),
+            "go" => self.resolve_go(specifier, from_file),
             "cpp" => self.resolve_cpp(specifier, from_file),
             "rust" => self.resolve_rust(specifier, from_file),
+            "typescript" | "tsx" | "javascript" | "jsx" => {
+                self.resolve_for_tsconfig(specifier, from_file, self.config_for_file(from_file))
+            }
             _ => self.resolve(specifier, from_file),
         }
     }
 
+    fn config_for_file(&self, from_file: &str) -> &TsConfig {
+        let mut dir = parent_dir(from_file).to_string();
+        while !dir.is_empty() {
+            if let Some(config) = self.nested_configs.get(&dir) {
+                return config;
+            }
+            dir = parent_dir(&dir).to_string();
+        }
+        &self.default_config
+    }
+
     /// Resolve `specifier` as imported from `from_file` (relative posix path).
     pub fn resolve(&self, specifier: &str, from_file: &str) -> Option<String> {
+        self.resolve_for_tsconfig(specifier, from_file, self.config_for_file(from_file))
+    }
+
+    fn resolve_for_tsconfig(&self, specifier: &str, from_file: &str, config: &TsConfig) -> Option<String> {
         let spec = specifier.trim();
         if spec.is_empty() {
             return None;
@@ -129,11 +180,11 @@ impl ImportResolver {
             return self.probe(rest);
         }
         // tsconfig `paths` mapping.
-        for (pattern, targets) in &self.paths {
+        for (pattern, targets) in &config.paths {
             if let Some(capture) = match_pattern(pattern, spec) {
                 for target in targets {
                     let substituted = target.replace('*', &capture);
-                    let joined = join_rel(&self.base_dir, &substituted);
+                    let joined = join_rel(&config.base_dir, &substituted);
                     if let Some(found) = self.probe(&joined) {
                         return Some(found);
                     }
@@ -141,8 +192,8 @@ impl ImportResolver {
             }
         }
         // tsconfig `baseUrl`.
-        if self.has_base_url {
-            let joined = join_rel(&self.base_dir, spec);
+        if config.has_base_url {
+            let joined = join_rel(&config.base_dir, spec);
             if let Some(found) = self.probe(&joined) {
                 return Some(found);
             }
@@ -179,26 +230,46 @@ impl ImportResolver {
         candidates.into_iter().find(|c| self.files.contains(c))
     }
 
-    /// Go import path: project-local imports (module path from `go.mod`)
-    /// resolve to the package directory's first non-test file, sorted.
-    /// shortcut: external and stdlib imports stay unresolved, one file covers the package.
-    fn resolve_go(&self, specifier: &str) -> Option<String> {
+    /// Go import path: project-local imports (module path from the nearest
+    /// `go.mod`) resolve to the package directory's first non-test file, sorted.
+    /// External and stdlib imports stay unresolved; one file covers the package.
+    fn resolve_go(&self, specifier: &str, from_file: &str) -> Option<String> {
         let spec = specifier.trim();
         if spec.is_empty() {
             return None;
         }
-        let module = self.go_module.as_deref()?;
-        let dir = if spec == module {
+        let (module_dir, module) = self.go_modules.iter().find(|(dir, _)| {
+            dir.is_empty() || from_file == dir || from_file.starts_with(&format!("{dir}/"))
+        })?;
+        let rel_dir = if spec == module {
             ""
         } else {
             spec.strip_prefix(&format!("{module}/"))?
         };
-        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+        let prefix = if rel_dir.is_empty() {
+            module_dir.clone()
+        } else {
+            join_rel(module_dir, rel_dir)
+        };
         let in_dir = |f: &&String| {
             let f = f.as_str();
-            f.ends_with(".go") && f.starts_with(&prefix) && !f[prefix.len()..].contains('/')
+            if !f.ends_with(".go") {
+                return false;
+            }
+            if prefix.is_empty() {
+                !f.contains('/')
+            } else {
+                match f.strip_prefix(&format!("{prefix}/")) {
+                    Some(rest) => !rest.contains('/'),
+                    None => false,
+                }
+            }
         };
-        let mut candidates: Vec<&String> = self.files.iter().filter(|f| in_dir(f) && !f.ends_with("_test.go")).collect();
+        let mut candidates: Vec<&String> = self
+            .files
+            .iter()
+            .filter(|f| in_dir(f) && !f.ends_with("_test.go"))
+            .collect();
         if candidates.is_empty() {
             candidates = self.files.iter().filter(in_dir).collect();
         }
@@ -472,9 +543,15 @@ fn expand_candidates(norm: &str) -> Vec<String> {
     out
 }
 
-/// Best-effort `module` path from the project's `go.mod`.
-fn load_go_module(root: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(root.join("go.mod")).ok()?;
+/// Best-effort `module` path from `go.mod` inside a workspace directory.
+fn load_go_module_at(root: &Path, dir: &str) -> Option<String> {
+    let path = join_rel(dir, "go.mod");
+    let full = if path.is_empty() {
+        root.join("go.mod")
+    } else {
+        root.join(&path)
+    };
+    let text = std::fs::read_to_string(full).ok()?;
     for line in text.lines() {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix("module") {
@@ -529,11 +606,17 @@ fn match_pattern(pattern: &str, spec: &str) -> Option<String> {
     }
 }
 
-/// Load `compilerOptions.baseUrl` / `compilerOptions.paths` from tsconfig.json
-/// or jsconfig.json at `root`. JSON comments and trailing commas are tolerated.
-fn load_tsconfig(root: &Path) -> (String, bool, Vec<(String, Vec<String>)>) {
+/// Load `compilerOptions.baseUrl` / `compilerOptions.paths` from a `tsconfig.json`
+/// or `jsconfig.json` inside `dir` (project-relative; empty = project root).
+/// JSON comments and trailing commas are tolerated.
+fn load_tsconfig(root: &Path, dir: &str) -> Option<TsConfig> {
     for name in ["tsconfig.json", "jsconfig.json"] {
-        let path = root.join(name);
+        let path = join_rel(dir, name);
+        let path = if path.is_empty() {
+            root.join(name)
+        } else {
+            root.join(&path)
+        };
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -542,13 +625,18 @@ fn load_tsconfig(root: &Path) -> (String, bool, Vec<(String, Vec<String>)>) {
             continue;
         };
         let Some(co) = value.get("compilerOptions") else {
-            return (String::new(), false, Vec::new());
+            return Some(TsConfig {
+                base_dir: dir.to_string(),
+                has_base_url: false,
+                paths: Vec::new(),
+            });
         };
         let base_raw = co.get("baseUrl").and_then(|v| v.as_str());
         let has_base_url = base_raw.is_some();
-        let base_dir = base_raw
-            .and_then(normalize_rel_path)
-            .unwrap_or_default();
+        let base_dir = match base_raw.and_then(normalize_rel_path) {
+            Some(base) => join_rel(dir, &base),
+            None => dir.to_string(),
+        };
         let mut paths: Vec<(String, Vec<String>)> = Vec::new();
         if let Some(obj) = co.get("paths").and_then(|v| v.as_object()) {
             for (pattern, targets) in obj {
@@ -566,9 +654,13 @@ fn load_tsconfig(root: &Path) -> (String, bool, Vec<(String, Vec<String>)>) {
             }
         }
         paths.sort_by(|a, b| pattern_order(&a.0, &b.0));
-        return (base_dir, has_base_url, paths);
+        return Some(TsConfig {
+            base_dir,
+            has_base_url,
+            paths,
+        });
     }
-    (String::new(), false, Vec::new())
+    None
 }
 
 /// Strip `//` / `/* */` comments and trailing commas from JSON-ish config text.

@@ -11,6 +11,12 @@ use crate::model::{NodeInfo, NodeRef};
 
 /// Version of the on-disk graph schema.
 pub const SCHEMA_VERSION: &str = "1";
+/// Shared SQLite database schema generation (`PRAGMA user_version`).
+///
+/// `wecode-core` and `wecode-explain` share one database file, so both crates
+/// use the same generation number. Generation 2 added the internal
+/// `extracted_refs` table used for incremental re-resolution.
+pub const DB_USER_VERSION: i64 = 2;
 /// Version tag of the extractor, stored in `meta.extractor_version`.
 pub const EXTRACTOR_VERSION: &str = concat!("wecode-core-", env!("CARGO_PKG_VERSION"));
 
@@ -46,9 +52,39 @@ pub fn open(db_path: &Path) -> Result<Connection> {
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = OFF;
-         PRAGMA temp_store = MEMORY;",
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -20000;",
     );
     Ok(conn)
+}
+
+/// Read the shared SQLite schema generation.
+pub fn user_version(conn: &Connection) -> i64 {
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap_or(0)
+}
+
+/// Return true when an ordinary table exists in the database.
+pub fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        params![name],
+        |r| r.get(0),
+    )?;
+    Ok(count > 0)
+}
+
+/// Idempotently upgrade an existing database to [`DB_USER_VERSION`].
+///
+/// Every step is `CREATE ... IF NOT EXISTS` so existing graph rows and tables
+/// owned by `wecode-explain` (annotations, threads, messages) are preserved.
+/// Returns the generation observed before migration.
+pub fn migrate_schema(conn: &Connection) -> Result<i64> {
+    let previous = user_version(conn);
+    if previous < DB_USER_VERSION || !table_exists(conn, "extracted_refs")? {
+        init_schema(conn)?;
+    }
+    Ok(previous)
 }
 
 /// Create all graph tables, indexes, FTS table and triggers if they do not exist.
@@ -167,6 +203,22 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             PRIMARY KEY (file_path, exported_name, local_name)
         );
 
+        -- Persistent snapshot of every extracted reference (including ones
+        -- already resolved into edges) so incremental re-indexing can rebuild
+        -- resolution edges without re-parsing unchanged files.
+        CREATE TABLE IF NOT EXISTS extracted_refs (
+            id INTEGER PRIMARY KEY,
+            from_node_id TEXT NOT NULL,
+            reference_name TEXT NOT NULL,
+            reference_kind TEXT NOT NULL,
+            line INTEGER NOT NULL,
+            col INTEGER NOT NULL,
+            file_path TEXT NOT NULL,
+            is_member INTEGER NOT NULL DEFAULT 0,
+            receiver TEXT,
+            enclosing_class TEXT
+        );
+
         CREATE INDEX IF NOT EXISTS idx_nodes_file_path ON nodes(file_path);
         CREATE INDEX IF NOT EXISTS idx_nodes_name ON nodes(name);
         CREATE INDEX IF NOT EXISTS idx_nodes_qualified_name ON nodes(qualified_name);
@@ -176,6 +228,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_unresolved_status_kind ON unresolved_refs(status, reference_kind);
         CREATE INDEX IF NOT EXISTS idx_unresolved_from ON unresolved_refs(from_node_id);
         CREATE INDEX IF NOT EXISTS idx_import_bindings_file ON import_bindings(file_path);
+        CREATE INDEX IF NOT EXISTS idx_extracted_refs_file ON extracted_refs(file_path);
         "#,
     )
     .context("failed to initialize graph schema")?;
@@ -187,6 +240,9 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         "INSERT OR IGNORE INTO meta(key, value) VALUES ('extractor_version', ?1)",
         params![EXTRACTOR_VERSION],
     )?;
+    if user_version(conn) < DB_USER_VERSION {
+        conn.execute_batch(&format!("PRAGMA user_version = {DB_USER_VERSION};"))?;
+    }
     Ok(())
 }
 
@@ -200,6 +256,7 @@ pub fn reset_schema(conn: &Connection) -> Result<()> {
         DROP TRIGGER IF EXISTS nodes_ad;
         DROP TRIGGER IF EXISTS nodes_au;
         DROP TABLE IF EXISTS nodes_fts;
+        DROP TABLE IF EXISTS extracted_refs;
         DROP TABLE IF EXISTS ref_meta;
         DROP TABLE IF EXISTS import_bindings;
         DROP TABLE IF EXISTS export_aliases;
@@ -245,10 +302,124 @@ pub fn insert_file(
     indexed_at: i64,
     node_count: i64,
 ) -> Result<()> {
-    conn.execute(
+    let mut stmt = conn.prepare_cached(
         "INSERT INTO files(path, content_hash, language, size, modified_at, indexed_at, node_count)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![path, content_hash, language, size, modified_at, indexed_at, node_count],
+    )?;
+    stmt.execute(params![
+        path,
+        content_hash,
+        language,
+        size,
+        modified_at,
+        indexed_at,
+        node_count
+    ])?;
+    Ok(())
+}
+
+/// Update file metadata when only the modification time / size changed but the
+/// content hash is identical, without touching extracted symbols.
+pub fn update_file_stat(
+    conn: &Connection,
+    path: &str,
+    size: i64,
+    modified_at: i64,
+) -> Result<()> {
+    let mut stmt =
+        conn.prepare_cached("UPDATE files SET size = ?2, modified_at = ?3 WHERE path = ?1")?;
+    stmt.execute(params![path, size, modified_at])?;
+    Ok(())
+}
+
+/// Stored metadata for one indexed file (used by incremental re-indexing).
+#[derive(Debug, Clone)]
+pub struct FileRow {
+    pub path: String,
+    pub content_hash: String,
+    pub language: String,
+    pub size: i64,
+    pub modified_at: i64,
+    pub node_count: i64,
+}
+
+/// Load all rows from `files`, keyed by path.
+pub fn load_files(conn: &Connection) -> Result<std::collections::HashMap<String, FileRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT path, content_hash, language, size, modified_at, node_count FROM files",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(FileRow {
+            path: row.get(0)?,
+            content_hash: row.get(1)?,
+            language: row.get(2)?,
+            size: row.get(3)?,
+            modified_at: row.get(4)?,
+            node_count: row.get(5)?,
+        })
+    })?;
+    let mut out = std::collections::HashMap::new();
+    for row in rows {
+        let row = row?;
+        out.insert(row.path.clone(), row);
+    }
+    Ok(out)
+}
+
+/// Remove every graph/extraction row owned by `file_path`.
+///
+/// Edges touching nodes in the file are removed as well; resolution edges are
+/// rebuilt globally by the incremental pipeline afterwards.
+pub fn delete_file_data(conn: &Connection, file_path: &str) -> Result<()> {
+    conn.prepare_cached(
+        "DELETE FROM ref_meta WHERE ref_id IN
+            (SELECT id FROM unresolved_refs WHERE file_path = ?1)",
+    )?
+    .execute(params![file_path])?;
+    conn.prepare_cached("DELETE FROM unresolved_refs WHERE file_path = ?1")?
+        .execute(params![file_path])?;
+    conn.prepare_cached(
+        "DELETE FROM edges WHERE source IN (SELECT id FROM nodes WHERE file_path = ?1)
+            OR target IN (SELECT id FROM nodes WHERE file_path = ?1)",
+    )?
+    .execute(params![file_path])?;
+    conn.prepare_cached("DELETE FROM nodes WHERE file_path = ?1")?
+        .execute(params![file_path])?;
+    conn.prepare_cached("DELETE FROM extracted_refs WHERE file_path = ?1")?
+        .execute(params![file_path])?;
+    conn.prepare_cached("DELETE FROM import_bindings WHERE file_path = ?1")?
+        .execute(params![file_path])?;
+    conn.prepare_cached("DELETE FROM export_aliases WHERE file_path = ?1")?
+        .execute(params![file_path])?;
+    conn.prepare_cached("DELETE FROM files WHERE path = ?1")?
+        .execute(params![file_path])?;
+    Ok(())
+}
+
+/// Delete all edges produced by the resolution pass so they can be rebuilt
+/// from [`extracted_refs`]. Structural `contains` / `exports` edges are kept.
+pub fn delete_resolution_edges(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "DELETE FROM edges WHERE kind IN
+            ('imports', 'calls', 'instantiates', 'extends', 'implements', 'references');",
+    )?;
+    Ok(())
+}
+
+/// Rebuild `unresolved_refs` + `ref_meta` from the complete extracted reference
+/// snapshot. The resolver consumes pending rows and leaves only failures, so
+/// this preserves the public/query behavior while enabling incremental sync.
+pub fn restore_refs_from_extracted(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "DELETE FROM ref_meta;
+         DELETE FROM unresolved_refs;
+         INSERT INTO unresolved_refs
+            (id, from_node_id, reference_name, reference_kind, line, col, file_path, status)
+         SELECT id, from_node_id, reference_name, reference_kind, line, col, file_path, 'pending'
+         FROM extracted_refs ORDER BY id;
+         INSERT INTO ref_meta(ref_id, is_member, receiver, enclosing_class)
+         SELECT id, is_member, receiver, enclosing_class FROM extracted_refs
+         WHERE is_member != 0 OR receiver IS NOT NULL OR enclosing_class IS NOT NULL;",
     )?;
     Ok(())
 }
@@ -261,31 +432,31 @@ pub fn insert_node(
     node: &ExtractedNode,
     updated_at: i64,
 ) -> Result<()> {
-    conn.execute(
+    let mut stmt = conn.prepare_cached(
         "INSERT INTO nodes(
             id, kind, name, qualified_name, file_path, language,
             start_line, end_line, start_col, end_col, signature, docstring,
             visibility, is_exported, is_async, updated_at
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-        params![
-            node.id,
-            node.kind,
-            node.name,
-            node.qualified_name,
-            file_path,
-            language,
-            node.start_line as i64,
-            node.end_line as i64,
-            node.start_col as i64,
-            node.end_col as i64,
-            node.signature,
-            node.docstring,
-            node.visibility,
-            if node.is_exported { 1i64 } else { 0i64 },
-            if node.is_async { 1i64 } else { 0i64 },
-            updated_at,
-        ],
     )?;
+    stmt.execute(params![
+        node.id,
+        node.kind,
+        node.name,
+        node.qualified_name,
+        file_path,
+        language,
+        node.start_line as i64,
+        node.end_line as i64,
+        node.start_col as i64,
+        node.end_col as i64,
+        node.signature,
+        node.docstring,
+        node.visibility,
+        if node.is_exported { 1i64 } else { 0i64 },
+        if node.is_async { 1i64 } else { 0i64 },
+        updated_at,
+    ])?;
     Ok(())
 }
 
@@ -303,20 +474,20 @@ pub fn insert_edge(
     provenance: &str,
     metadata: Option<&str>,
 ) -> Result<bool> {
-    let changed = conn.execute(
+    let mut stmt = conn.prepare_cached(
         "INSERT OR IGNORE INTO edges(source, target, kind, line, col, confidence, provenance, metadata)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            source,
-            target,
-            kind,
-            line.map(|v| v as i64),
-            col.map(|v| v as i64),
-            confidence,
-            provenance,
-            metadata
-        ],
     )?;
+    let changed = stmt.execute(params![
+        source,
+        target,
+        kind,
+        line.map(|v| v as i64),
+        col.map(|v| v as i64),
+        confidence,
+        provenance,
+        metadata
+    ])?;
     Ok(changed > 0)
 }
 
@@ -335,53 +506,78 @@ pub fn insert_extracted_edge(conn: &Connection, edge: &ExtractedEdge) -> Result<
     )
 }
 
-/// Insert an unresolved reference and its optional metadata row.
+/// Insert an unresolved reference, its optional metadata row and the persistent
+/// snapshot row used for incremental re-resolution.
 pub fn insert_ref(conn: &Connection, file_path: &str, r: &ExtractedRef) -> Result<i64> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO unresolved_refs(from_node_id, reference_name, reference_kind, line, col, file_path, status)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending')",
-        params![
-            r.from_node_id,
-            r.reference_name,
-            r.reference_kind,
-            r.line as i64,
-            r.col as i64,
-            file_path
-        ],
-    )?;
+    )?
+    .execute(params![
+        r.from_node_id,
+        r.reference_name,
+        r.reference_kind,
+        r.line as i64,
+        r.col as i64,
+        file_path
+    ])?;
     let id = conn.last_insert_rowid();
     if r.is_member || r.receiver.is_some() || r.enclosing_class.is_some() {
-        conn.execute(
+        conn.prepare_cached(
             "INSERT OR REPLACE INTO ref_meta(ref_id, is_member, receiver, enclosing_class)
              VALUES (?1, ?2, ?3, ?4)",
-            params![
-                id,
-                if r.is_member { 1i64 } else { 0i64 },
-                r.receiver,
-                r.enclosing_class
-            ],
-        )?;
+        )?
+        .execute(params![
+            id,
+            if r.is_member { 1i64 } else { 0i64 },
+            r.receiver,
+            r.enclosing_class
+        ])?;
     }
+    conn.prepare_cached(
+        "INSERT OR REPLACE INTO extracted_refs
+            (id, from_node_id, reference_name, reference_kind, line, col, file_path,
+             is_member, receiver, enclosing_class)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )?
+    .execute(params![
+        id,
+        r.from_node_id,
+        r.reference_name,
+        r.reference_kind,
+        r.line as i64,
+        r.col as i64,
+        file_path,
+        if r.is_member { 1i64 } else { 0i64 },
+        r.receiver,
+        r.enclosing_class
+    ])?;
     Ok(id)
 }
 
 /// Insert an import binding for later symbol resolution.
 pub fn insert_binding(conn: &Connection, file_path: &str, b: &ExtractedBinding) -> Result<()> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO import_bindings(file_path, module_specifier, local_name, imported_name, kind)
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![file_path, b.module_specifier, b.local_name, b.imported_name, b.kind],
-    )?;
+    )?
+    .execute(params![
+        file_path,
+        b.module_specifier,
+        b.local_name,
+        b.imported_name,
+        b.kind
+    ])?;
     Ok(())
 }
 
 /// Insert an export alias (`export { local as exported }`, default exports, ...).
 pub fn insert_export_alias(conn: &Connection, file_path: &str, a: &ExtractedExportAlias) -> Result<()> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT OR IGNORE INTO export_aliases(file_path, exported_name, local_name)
          VALUES (?1, ?2, ?3)",
-        params![file_path, a.exported_name, a.local_name],
-    )?;
+    )?
+    .execute(params![file_path, a.exported_name, a.local_name])?;
     Ok(())
 }
 

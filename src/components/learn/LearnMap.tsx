@@ -1015,6 +1015,7 @@ function LearnMapInner({
             nodeDragThreshold={5}
             nodesConnectable={false}
             elementsSelectable={false}
+            onlyRenderVisibleElements
             panOnScroll={false}
             zoomOnScroll
             zoomOnPinch

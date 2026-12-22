@@ -993,4 +993,11 @@ export const zh: Record<string, string> = {
   "Copy code": "复制代码",
   "Restore the automatic module layout": "恢复自动模块布局",
   "Drag modules to rearrange · click to open · scroll to zoom · dashed edges are back-edges": "拖动模块调整位置 · 点击打开 · 滚轮缩放 · 虚线表示回边",
+  "This view hit a snag": "此视图遇到了问题",
+  "The rest of WeCode is still running. Reload this view, or copy the error details for a bug report.": "WeCode 的其余部分仍在运行。请重新加载此视图，或复制错误详情用于反馈问题。",
+  "Reload view": "重新加载视图",
+  "Reload window": "重新加载窗口",
+  "Copy error": "复制错误",
+  "Open in editor": "在编辑器中打开",
+  "Could not open editor: {error}": "无法打开编辑器：{error}",
 };

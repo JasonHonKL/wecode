@@ -33,6 +33,7 @@ import { useI18n } from "../../i18n";
 import type { SourceCode } from "../../types/wire";
 import { CodeBlock } from "../CodeBlock";
 import { KindGlyph } from "../KindGlyph";
+import { OpenInEditorButton } from "../OpenInEditorButton";
 import { PathText } from "../PathText";
 import { ContainerOutline } from "../symbol/ContainerOutline";
 import { EdgeRail } from "../symbol/EdgeRail";
@@ -391,6 +392,12 @@ export function SymbolView({ nodeId, onSelectNode }: SymbolViewProps) {
             <span className="pill pill--muted sym-file-pill">{t("Whole file")}</span>
           )}
 
+          <OpenInEditorButton
+            filePath={node.filePath}
+            line={isFile ? null : node.startLine}
+            column={isFile ? null : node.startColumn}
+            className="code-copy sym-open-editor"
+          />
           <CopyCodeButton text={codeContent} />
           <span className="sym-toolbar-sep" aria-hidden="true" />
 
