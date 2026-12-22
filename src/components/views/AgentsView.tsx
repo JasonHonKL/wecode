@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Bot, LoaderCircle, Plus, RefreshCw, Users } from "lucide-react";
+import { AlertTriangle, Bot, LoaderCircle, Map as MapIcon, Plus, RefreshCw, Users } from "lucide-react";
 import { tCount, useI18n } from "../../i18n";
 import { getModelForAgent, getUiLanguage, useAppSettings } from "../../lib/appSettings";
 import {
@@ -19,6 +19,9 @@ import type { AgentId, AgentInfo, AgentRun, Settings, StartAgentRunRequest } fro
 import { ManagerPanel } from "../agents/ManagerPanel";
 import { NewAgentForm } from "../agents/NewAgentForm";
 import { AgentRunCard } from "../agents/RunCard";
+import { useActiveSwarmMission, refreshSwarm } from "../../lib/swarmStore";
+import { activeUnits } from "../../lib/swarm";
+import { TacticalMapView } from "./TacticalMapView";
 
 const AGENTS_UI_KEY = "wecode.agents.ui";
 
@@ -26,10 +29,16 @@ interface AgentsUiState {
   expandedId: string | null;
   newFormOpen: boolean;
   highlightId: string | null;
+  tab: "operations" | "tactical";
 }
 
 function loadAgentsUi(): AgentsUiState {
-  const base: AgentsUiState = { expandedId: null, newFormOpen: false, highlightId: null };
+  const base: AgentsUiState = {
+    expandedId: null,
+    newFormOpen: false,
+    highlightId: null,
+    tab: "operations",
+  };
   try {
     const raw = window.localStorage.getItem(AGENTS_UI_KEY);
     if (!raw) return base;
@@ -40,6 +49,7 @@ function loadAgentsUi(): AgentsUiState {
       expandedId: typeof r.expandedId === "string" && r.expandedId ? r.expandedId : null,
       newFormOpen: Boolean(r.newFormOpen),
       highlightId: typeof r.highlightId === "string" && r.highlightId ? r.highlightId : null,
+      tab: r.tab === "tactical" ? "tactical" : "operations",
     };
   } catch {
     return base;
@@ -99,6 +109,22 @@ export function AgentsView({
   const newFormOpen = ui.newFormOpen;
   const expandedId = ui.expandedId;
   const highlightId = ui.highlightId;
+  const tab = ui.tab;
+  const activeMission = useActiveSwarmMission();
+  const missionActiveCount = activeUnits(activeMission).length;
+
+  const setTab = useCallback((next: "operations" | "tactical") => {
+    setUi((prev) => {
+      if (prev.tab === next) return prev;
+      const updated = { ...prev, tab: next };
+      saveAgentsUi(updated);
+      return updated;
+    });
+  }, []);
+
+  useEffect(() => {
+    void refreshSwarm().catch(() => {});
+  }, [projectRoot, refreshTick]);
 
   const setNewFormOpen = useCallback(
     (next: boolean | ((prev: boolean) => boolean)) => {
@@ -176,6 +202,14 @@ export function AgentsView({
       });
     },
     [setHighlightId],
+  );
+
+  const handleFocusRunFromTactical = useCallback(
+    (runId: string) => {
+      setTab("operations");
+      focusRun(runId);
+    },
+    [setTab, focusRun],
   );
 
   const handleStart = useCallback(
@@ -298,6 +332,47 @@ export function AgentsView({
           </div>
         </header>
 
+        <div className="agents-mode-tabs" role="tablist" aria-label={t("Agent operations modes")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "operations"}
+            className={`agents-mode-tab${tab === "operations" ? " is-active" : ""}`}
+            onClick={() => setTab("operations")}
+          >
+            <Bot size={13} aria-hidden="true" />
+            {t("Operations")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "tactical"}
+            className={`agents-mode-tab${tab === "tactical" ? " is-active" : ""}`}
+            onClick={() => setTab("tactical")}
+          >
+            <MapIcon size={13} aria-hidden="true" />
+            {t("Tactical Ops")}
+            {activeMission ? (
+              <span className="agents-mode-count" title={activeMission.title}>
+                {missionActiveCount}/{activeMission.units.length}
+              </span>
+            ) : null}
+          </button>
+        </div>
+
+        {tab === "tactical" ? (
+          <div className="agents-tactical-wrap">
+            <TacticalMapView
+              projectRoot={projectRoot}
+              agents={agents}
+              agentsError={agentsError}
+              selectedAgent={selectedAgent}
+              refreshTick={refreshTick}
+              onOpenReview={onOpenReview}
+              onFocusRun={handleFocusRunFromTactical}
+            />
+          </div>
+        ) : (
         <div className="agents-grid">
           <ManagerPanel
             projectRoot={projectRoot}
@@ -310,6 +385,7 @@ export function AgentsView({
             onUpdateSettings={onUpdateSettings}
             runs={runs}
             onFocusRun={focusRun}
+            activeMissionId={activeMission?.status === "active" ? activeMission.id : null}
           />
 
           <section className="agents-panel agents-runs" aria-label={t("Runs")}>
@@ -330,6 +406,7 @@ export function AgentsView({
               <NewAgentForm
                 agents={agents}
                 selectedAgent={selectedAgent}
+                missionId={activeMission?.status === "active" ? activeMission.id : null}
                 onStart={handleStart}
                 onCancel={handleCloseNewForm}
                 onUpdateSettings={onUpdateSettings}
@@ -410,6 +487,7 @@ export function AgentsView({
             )}
           </section>
         </div>
+        )}
       </div>
     </div>
   );

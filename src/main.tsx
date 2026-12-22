@@ -13,6 +13,7 @@ import "./styles/review.css";
 import "./styles/rules.css";
 import "./styles/agents.css";
 import "./styles/learn.css";
+import "./styles/tactical.css";
 import "./styles/harness.css";
 import "./styles/error-boundary.css";
 import "./styles/agentPicker.css";

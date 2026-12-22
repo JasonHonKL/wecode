@@ -1,13 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Code2, FileCode, Network, StickyNote } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Code2,
+  FileCode,
+  LoaderCircle,
+  Network,
+  Play,
+  ShieldAlert,
+  StickyNote,
+} from "lucide-react";
 import { kindLabel } from "../../lib/format";
 import { fetchNodeDetail } from "../../lib/nodes";
 import { changeKindLabel } from "../../lib/prReview";
+import { RISK_TIER_LABELS, riskReasonsText } from "../../lib/reviewTriage";
 import { useI18n } from "../../i18n";
 import type {
   AgentId,
   AgentInfo,
   AnnotationRecord,
+  ReviewRiskAssessment,
   Settings,
   SymbolChange,
 } from "../../types/wire";
@@ -43,6 +55,11 @@ interface ReviewDetailProps {
   model: string | null;
   refreshTick: number;
   flash: boolean;
+  /** Deterministic graph-derived risk assessment for this change. */
+  risk?: ReviewRiskAssessment | null;
+  /** Dispatch a fix order to a worker agent in this worktree. */
+  onSendFix?: (note: string) => void;
+  fixSending?: boolean;
 }
 
 type MainIndexState = "checking" | "available" | "missing";
@@ -70,6 +87,9 @@ export function ReviewDetail({
   model,
   refreshTick,
   flash,
+  risk = null,
+  onSendFix,
+  fixSending = false,
 }: ReviewDetailProps) {
   const { t, lang } = useI18n();
   const node = symbol.node;
@@ -127,6 +147,15 @@ export function ReviewDetail({
                 <StickyNote size={11} aria-hidden="true" /> {t("Note")}
               </span>
             ) : null}
+            {risk ? (
+              <span
+                className={`review-risk-pill is-${risk.tier}`}
+                title={riskReasonsText(risk)}
+              >
+                {risk.tier === "high" ? <ShieldAlert size={10} aria-hidden="true" /> : null}
+                {t(RISK_TIER_LABELS[risk.tier])} · {risk.score}
+              </span>
+            ) : null}
           </div>
           <div className="review-detail-loc">
             <PathText
@@ -150,6 +179,15 @@ export function ReviewDetail({
               </>
             ) : null}
           </div>
+          {risk ? (
+            <div className="review-risk-strip" aria-label={t("Risk assessment")}>
+              <span className={`review-risk-dot is-${risk.tier}`} aria-hidden="true" />
+              <span className="review-risk-reasons">{riskReasonsText(risk) || t("Routine change")}</span>
+              <span className="review-risk-fan">
+                {t("fan-in {in} · fan-out {out}", { in: risk.fanIn, out: risk.fanOut })}
+              </span>
+            </div>
+          ) : null}
         </div>
 
         <div className="review-detail-actions">
@@ -165,6 +203,22 @@ export function ReviewDetail({
             <Check size={13} aria-hidden="true" />{" "}
             {reviewed ? t("Reviewed") : t("Mark reviewed")}
           </button>
+          {note && onSendFix ? (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm review-send-fix-btn"
+              onClick={() => onSendFix(note)}
+              disabled={fixSending}
+              title={t("Send this note to a worker agent in this worktree to fix")}
+            >
+              {fixSending ? (
+                <LoaderCircle size={12} className="spin" aria-hidden="true" />
+              ) : (
+                <Play size={12} aria-hidden="true" />
+              )}
+              {fixSending ? t("Sending…") : t("Send fix to agent")}
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn-ghost btn-sm"

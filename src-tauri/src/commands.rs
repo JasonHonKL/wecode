@@ -840,12 +840,143 @@ pub fn cancel_manager_chat(request_id: String) {
 }
 
 #[tauri::command]
+pub fn get_swarm_store(state: State<'_, AppState>) -> Result<crate::swarm::SwarmStore, String> {
+    let project = current_project(&state)?;
+    Ok(crate::swarm::load_store(&project.db_path))
+}
+
+#[tauri::command]
+pub fn create_swarm_mission(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: Option<String>,
+    objective: String,
+) -> Result<crate::swarm::SwarmEventPayload, String> {
+    let project = current_project(&state)?;
+    let mission = crate::swarm::with_store_mut(&project.db_path, |store| {
+        crate::swarm::create_mission_in_store(store, title.as_deref(), &objective)
+    })?;
+    let payload = crate::swarm::payload_for_mission(&mission, None);
+    let _ = app.emit("swarm:event", &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
+pub fn set_swarm_mission_status(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mission_id: String,
+    status: String,
+) -> Result<crate::swarm::SwarmEventPayload, String> {
+    let project = current_project(&state)?;
+    let (mission, event) = crate::swarm::with_store_mut(&project.db_path, |store| {
+        crate::swarm::set_mission_status_in_store(store, &mission_id, &status)
+    })?;
+    let payload = crate::swarm::SwarmEventPayload {
+        mission,
+        event: Some(event),
+    };
+    let _ = app.emit("swarm:event", &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
+pub async fn refresh_swarm_mission(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mission_id: String,
+) -> Result<crate::swarm::SwarmEventPayload, String> {
+    let project = current_project(&state)?;
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let existing = crate::swarm::load_store(&project.db_path)
+            .missions
+            .into_iter()
+            .find(|m| m.id == mission_id)
+            .ok_or_else(|| format!("Mission not found: {mission_id}"))?;
+        let mut files_by_run: std::collections::BTreeMap<
+            String,
+            Vec<crate::worktree::WorktreeChangedFile>,
+        > = std::collections::BTreeMap::new();
+        for unit in &existing.units {
+            let Some(run_id) = unit.run_id.as_deref() else {
+                continue;
+            };
+            if unit.worktree_path.trim().is_empty() {
+                continue;
+            }
+            if let Ok(diff) =
+                crate::worktree::get_review_diff(&project.root, &unit.worktree_path, None)
+            {
+                files_by_run.insert(run_id.to_string(), diff.files);
+            }
+        }
+        let (mission, new_events) = crate::swarm::with_store_mut(&project.db_path, |store| {
+            crate::swarm::refresh_mission_in_store(store, &mission_id, &files_by_run)
+        })?;
+        let event = new_events.last().cloned();
+        let payload = crate::swarm::payload_for_mission(&mission, event);
+        let _ = app_handle.emit("swarm:event", &payload);
+        Ok(payload)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn set_swarm_unit_sector(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mission_id: String,
+    unit_id: String,
+    sector_paths: Vec<String>,
+) -> Result<crate::swarm::SwarmEventPayload, String> {
+    let project = current_project(&state)?;
+    let mission = crate::swarm::with_store_mut(&project.db_path, |store| {
+        crate::swarm::set_unit_sector_in_store(store, &mission_id, &unit_id, &sector_paths)
+    })?;
+    let payload = crate::swarm::payload_for_mission(&mission, None);
+    let _ = app.emit("swarm:event", &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
+pub fn all_stop_swarm(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mission_id: String,
+) -> Result<crate::swarm::SwarmEventPayload, String> {
+    let project = current_project(&state)?;
+    let app_for_stop = app.clone();
+    let db_for_stop = project.db_path.clone();
+    let (mission, event) = crate::swarm::with_store_mut(&project.db_path, |store| {
+        crate::swarm::all_stop_in_store(store, &mission_id, |run_id| {
+            if !crate::agents::is_worker_run_live(run_id) {
+                return Ok(());
+            }
+            let app_handle = app_for_stop.clone();
+            let emit = std::sync::Arc::new(move |ev: crate::agents::AgentEvent| {
+                let _ = app_handle.emit("agent:event", &ev);
+            });
+            crate::agents::stop_agent_run_core(&db_for_stop, run_id, emit)
+        })
+    })?;
+    let payload = crate::swarm::SwarmEventPayload {
+        mission,
+        event: Some(event),
+    };
+    let _ = app.emit("swarm:event", &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
 pub fn list_agent_runs(state: State<'_, AppState>) -> Result<Vec<crate::agents::AgentRun>, String> {
     let project = current_project(&state)?;
     Ok(crate::agents::list_agent_runs_core(&project.db_path))
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn start_agent_run(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -857,15 +988,28 @@ pub async fn start_agent_run(
     agent: String,
     model: Option<String>,
     base_branch: Option<String>,
+    mission_id: Option<String>,
+    role: Option<String>,
+    callsign: Option<String>,
+    sector_paths: Option<Vec<String>>,
 ) -> Result<crate::agents::AgentRun, String> {
     let project = current_project(&state)?;
     let data_dir = state.data_dir.clone();
     let app_handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let agent_app = app_handle.clone();
+        let swarm_db = project.db_path.clone();
         let emit = std::sync::Arc::new(move |ev: crate::agents::AgentEvent| {
-            let _ = app_handle.emit("agent:event", &ev);
+            let _ = agent_app.emit("agent:event", &ev);
+            if ev.event_type != "chunk" {
+                if let Ok(Some(payload)) = crate::swarm::with_store_mut(&swarm_db, |store| {
+                    Ok(crate::swarm::handle_agent_event_in_store(store, &ev))
+                }) {
+                    let _ = agent_app.emit("swarm:event", &payload);
+                }
+            }
         });
-        crate::agents::start_agent_run_core(
+        let run = crate::agents::start_agent_run_core(
             &project.root,
             &project.db_path,
             &data_dir,
@@ -878,7 +1022,30 @@ pub async fn start_agent_run(
             model.as_deref(),
             base_branch.as_deref(),
             emit,
-        )
+        )?;
+
+        if let Some(mission_id) = mission_id {
+            let sectors = sector_paths.unwrap_or_else(|| {
+                crate::worktree::predict_prompt_paths(&project.db_path, &prompt, 5)
+                    .map(|paths| paths.into_iter().map(|p| p.path).collect())
+                    .unwrap_or_default()
+            });
+            let role_for_unit = role.unwrap_or_else(|| "engineer".to_string());
+            if let Ok(payload) = crate::swarm::with_store_mut(&project.db_path, |store| {
+                let (_, payload) = crate::swarm::register_unit_in_store(
+                    store,
+                    &mission_id,
+                    &run,
+                    &role_for_unit,
+                    callsign.as_deref(),
+                    &sectors,
+                )?;
+                Ok(payload)
+            }) {
+                let _ = app_handle.emit("swarm:event", &payload);
+            }
+        }
+        Ok(run)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -892,8 +1059,14 @@ pub fn stop_agent_run(
 ) -> Result<(), String> {
     let project = current_project(&state)?;
     let app_handle = app.clone();
+    let swarm_db = project.db_path.clone();
     let emit = std::sync::Arc::new(move |ev: crate::agents::AgentEvent| {
         let _ = app_handle.emit("agent:event", &ev);
+        if let Ok(Some(payload)) = crate::swarm::with_store_mut(&swarm_db, |store| {
+            Ok(crate::swarm::handle_agent_event_in_store(store, &ev))
+        }) {
+            let _ = app_handle.emit("swarm:event", &payload);
+        }
     });
     crate::agents::stop_agent_run_core(&project.db_path, &run_id, emit)
 }

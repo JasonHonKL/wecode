@@ -51,6 +51,8 @@ import type {
   ReviewRules,
   ReviewValidation,
   SearchHit,
+  SwarmEventPayload,
+  SwarmStore,
   ValidateReviewRequest,
   Settings,
   SourceCode,
@@ -288,8 +290,36 @@ export function onAskEvent(handler: (e: AskEvent) => void): Promise<UnlistenFn> 
 
 export const listAgentRuns = () => invoke<AgentRun[]>("list_agent_runs", {});
 export const startAgentRun = (request: StartAgentRunRequest) =>
-  invoke<AgentRun>("start_agent_run", { ...request });
+  invoke<AgentRun>("start_agent_run", {
+    ...request,
+    missionId: request.missionId ?? null,
+    role: request.role ?? null,
+    callsign: request.callsign ?? null,
+    sectorPaths: request.sectorPaths ?? null,
+  });
 export const stopAgentRun = (runId: string) => invoke<void>("stop_agent_run", { runId });
+
+// ---------------------------------------------------------------------------
+// Military C2 Agent Swarm missions
+// ---------------------------------------------------------------------------
+
+export const getSwarmStore = () => invoke<SwarmStore>("get_swarm_store", {});
+export const createSwarmMission = (objective: string, title?: string | null) =>
+  invoke<SwarmEventPayload>("create_swarm_mission", {
+    title: title ?? null,
+    objective,
+  });
+export const setSwarmMissionStatus = (missionId: string, status: string) =>
+  invoke<SwarmEventPayload>("set_swarm_mission_status", { missionId, status });
+export const refreshSwarmMission = (missionId: string) =>
+  invoke<SwarmEventPayload>("refresh_swarm_mission", { missionId });
+export const setSwarmUnitSector = (missionId: string, unitId: string, sectorPaths: string[]) =>
+  invoke<SwarmEventPayload>("set_swarm_unit_sector", { missionId, unitId, sectorPaths });
+export const allStopSwarm = (missionId: string) =>
+  invoke<SwarmEventPayload>("all_stop_swarm", { missionId });
+export function onSwarmEvent(handler: (e: SwarmEventPayload) => void): Promise<UnlistenFn> {
+  return listen<SwarmEventPayload>("swarm:event", (e) => handler(e.payload));
+}
 export const getAgentRunLog = (runId: string, maxChars?: number | null) =>
   invoke<string>("get_agent_run_log", { runId, maxChars: maxChars ?? null });
 export const managerChat = (request: ManagerChatRequest) =>

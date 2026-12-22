@@ -48,6 +48,8 @@ interface ManagerPanelProps {
   onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
   runs: AgentRun[];
   onFocusRun: (runId: string) => void;
+  /** Active C2 mission (if any): spawned workers register as Engineer units. */
+  activeMissionId?: string | null;
 }
 
 const EXAMPLE_PROMPTS = [
@@ -438,6 +440,7 @@ export const ManagerPanel = memo(function ManagerPanel({
   onUpdateSettings,
   runs,
   onFocusRun,
+  activeMissionId = null,
 }: ManagerPanelProps) {
   const { t, lang } = useI18n();
   const managerLabel = lang === "zh" ? t("Manager label") : "Manager";
@@ -599,6 +602,8 @@ export const ManagerPanel = memo(function ManagerPanel({
           slug: task.slug ?? undefined,
           agent: taskAgent,
           model: getModelForAgent(taskAgent),
+          missionId: activeMissionId ?? undefined,
+          role: activeMissionId ? "engineer" : undefined,
         });
         updateManagerTurn(projectRoot, turn.id, (item) => ({
           ...item,
@@ -616,7 +621,7 @@ export const ManagerPanel = memo(function ManagerPanel({
         });
       }
     },
-    [projectRoot, selectedAgent, t],
+    [projectRoot, selectedAgent, t, activeMissionId],
   );
 
   const spawnAll = useCallback(

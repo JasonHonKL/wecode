@@ -1567,6 +1567,21 @@ pub fn validate_review(
 // Review overview, change explanation context & read-only file source
 // ---------------------------------------------------------------------------
 
+/// Pure deterministic, graph-derived risk triage information for one changed symbol.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewRiskAssessment {
+    pub symbol_id: String,
+    /// Deterministic 0..100 risk score.
+    pub score: u32,
+    /// `"high"` | `"medium"` | `"low"`.
+    pub tier: String,
+    /// Stable reason codes (localized by the UI).
+    pub reasons: Vec<String>,
+    pub fan_in: u32,
+    pub fan_out: u32,
+}
+
 /// Everything the Review view needs for one worktree: git-changed files, changed symbols from
 /// the graph diff, and the local neighborhood around those symbols.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1577,6 +1592,8 @@ pub struct ReviewOverviewPayload {
     pub symbols: Vec<wecode_core::SymbolChange>,
     pub neighbors: Vec<wecode_core::NodeRef>,
     pub edges: Vec<wecode_core::EdgeInfo>,
+    #[serde(default)]
+    pub risk: Vec<ReviewRiskAssessment>,
 }
 
 /// One commit the reviewed branch adds on top of the base (`ReviewCommit` in wire.ts).
@@ -2206,13 +2223,175 @@ pub fn review_overview(
     base_branch: Option<&str>,
 ) -> Result<ReviewOverviewPayload, String> {
     let data = load_review_data(project_root, data_dir, worktree_arg, base_branch)?;
+    let risk = assess_review_risk(&data.graph, &data.files);
     Ok(ReviewOverviewPayload {
         base: data.base,
         files: data.files,
         symbols: data.graph.symbols,
         neighbors: data.graph.neighbors,
         edges: data.graph.edges,
+        risk,
     })
+}
+
+fn path_lower(path: &str) -> String {
+    path.replace('\\', "/").to_ascii_lowercase()
+}
+
+fn is_test_path(path: &str) -> bool {
+    let p = path_lower(path);
+    let name = p.rsplit('/').next().unwrap_or(&p);
+    p.starts_with("tests/")
+        || p.contains("/tests/")
+        || p.contains("/__tests__/")
+        || p.starts_with("__tests__/")
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || name.ends_with("_test.go")
+        || name.ends_with("_test.rs")
+}
+
+fn is_docs_or_i18n(path: &str, symbol: &wecode_core::SymbolChange) -> bool {
+    let p = path_lower(path);
+    let name = p.rsplit('/').next().unwrap_or(&p);
+    name.ends_with(".md")
+        || name.ends_with(".mdx")
+        || name.ends_with(".json")
+        || name.ends_with(".css")
+        || name.ends_with(".scss")
+        || p.contains("/i18n/")
+        || p.contains("/locales/")
+        || p.contains("/styles/")
+        || (matches!(symbol.node.kind.as_str(), "property" | "field")
+            && !symbol.node.is_exported
+            && symbol.change == "modified"
+            && symbol.additions <= 2
+            && symbol.deletions <= 2)
+}
+
+fn is_security_boundary(path: &str) -> bool {
+    let p = path_lower(path);
+    [
+        "auth",
+        "security",
+        "permission",
+        "capabilities",
+        "ipc",
+        "commands.rs",
+        "worktree.rs",
+        "tauri.conf",
+    ]
+    .iter()
+    .any(|needle| p.contains(needle))
+}
+
+/// Deterministically score every changed symbol from graph fan-in/fan-out, change kind,
+/// exported API surface and security/boundary paths.
+pub fn assess_review_risk(
+    graph: &wecode_core::ReviewGraphPayload,
+    files: &[WorktreeChangedFile],
+) -> Vec<ReviewRiskAssessment> {
+    let all_tests = !files.is_empty() && files.iter().all(|f| is_test_path(&f.path));
+    let any_test_changed = files.iter().any(|f| is_test_path(&f.path));
+    let mut out: Vec<ReviewRiskAssessment> = Vec::with_capacity(graph.symbols.len());
+    for symbol in &graph.symbols {
+        let id = symbol.node.id.as_str();
+        let fan_in = graph
+            .edges
+            .iter()
+            .filter(|e| e.target == id && e.source != id)
+            .count() as u32;
+        let fan_out = graph
+            .edges
+            .iter()
+            .filter(|e| e.source == id && e.target != id)
+            .count() as u32;
+        let file = &symbol.node.file_path;
+        let test_only = is_test_path(file);
+        let docs = is_docs_or_i18n(file, symbol);
+        let boundary = is_security_boundary(file);
+        let exported = symbol.node.is_exported;
+        let mut reasons: Vec<String> = Vec::new();
+        let mut score: u32 = 0;
+
+        if docs {
+            reasons.push("docs_or_i18n".to_string());
+            out.push(ReviewRiskAssessment {
+                symbol_id: symbol.node.id.clone(),
+                score: 5,
+                tier: "low".to_string(),
+                reasons,
+                fan_in,
+                fan_out,
+            });
+            continue;
+        }
+        if test_only || all_tests {
+            reasons.push("tests_only".to_string());
+            out.push(ReviewRiskAssessment {
+                symbol_id: symbol.node.id.clone(),
+                score: 10,
+                tier: "low".to_string(),
+                reasons,
+                fan_in,
+                fan_out,
+            });
+            continue;
+        }
+
+        if exported && matches!(symbol.change.as_str(), "modified" | "deleted") {
+            score += 40;
+            reasons.push("public_api_changed".to_string());
+        } else if exported && symbol.change == "added" {
+            score += 25;
+            reasons.push("public_api_added".to_string());
+        }
+        if boundary {
+            score += 45;
+            reasons.push("security_boundary".to_string());
+        }
+        if fan_in >= 5 {
+            score += 35;
+            reasons.push("high_fan_in".to_string());
+        } else if fan_in >= 2 {
+            score += 20;
+            reasons.push("moderate_fan_in".to_string());
+        } else if fan_in == 1 {
+            score += 10;
+            reasons.push("caller_impact".to_string());
+        }
+        if fan_out >= 5 {
+            score += 10;
+            reasons.push("high_fan_out".to_string());
+        } else if fan_out > 0 {
+            score += 5;
+            reasons.push("calls_dependencies".to_string());
+        }
+        if (exported || fan_in > 0) && !any_test_changed {
+            score += 10;
+            reasons.push("missing_test_changes".to_string());
+        }
+        if !exported && fan_in == 0 && !boundary {
+            score = score.min(10);
+            reasons.push("leaf_helper".to_string());
+        }
+        let tier = if score >= 60 || boundary || fan_in >= 5 || (exported && symbol.change != "added") {
+            "high"
+        } else if score >= 25 || fan_in > 0 || fan_out > 0 || exported {
+            "medium"
+        } else {
+            "low"
+        };
+        out.push(ReviewRiskAssessment {
+            symbol_id: symbol.node.id.clone(),
+            score: score.min(100),
+            tier: tier.to_string(),
+            reasons,
+            fan_in,
+            fan_out,
+        });
+    }
+    out
 }
 
 fn cap_change_source(code: &str) -> String {
@@ -5607,5 +5786,79 @@ mod tests {
             Some("nope")
         )
         .is_err());
+    }
+
+    #[test]
+    fn risk_assessment_ranks_boundaries_public_api_and_tests() {
+        use wecode_core::{EdgeInfo, NodeRef, ReviewGraphPayload, SymbolChange};
+        let node = |id: &str, name: &str, file: &str, kind: &str, exported: bool| NodeRef {
+            id: id.to_string(),
+            kind: kind.to_string(),
+            name: name.to_string(),
+            qualified_name: name.to_string(),
+            file_path: file.to_string(),
+            start_line: 1,
+            end_line: 5,
+            signature: None,
+            is_exported: exported,
+        };
+        let symbol = |node: NodeRef, change: &str| SymbolChange {
+            node,
+            change: change.to_string(),
+            additions: 2,
+            deletions: 1,
+            diff: Vec::new(),
+        };
+        let edge = |source: &str, target: &str| EdgeInfo {
+            source: source.to_string(),
+            target: target.to_string(),
+            kind: "calls".to_string(),
+            line: Some(1),
+            column: Some(1),
+            confidence: 0.9,
+            provenance: "tree-sitter".to_string(),
+        };
+        let graph = ReviewGraphPayload {
+            symbols: vec![
+                symbol(node("api", "updateAccount", "src/api/billing.ts", "function", true), "modified"),
+                symbol(node("internal", "formatRow", "src/internal/rows.ts", "function", false), "modified"),
+                symbol(node("test", "handlesRows", "tests/rows.test.ts", "function", false), "modified"),
+                symbol(node("doc", "readme", "src/i18n/en.ts", "constant", true), "modified"),
+            ],
+            neighbors: Vec::new(),
+            edges: vec![
+                edge("c1", "api"),
+                edge("c2", "api"),
+                edge("c3", "api"),
+                edge("c4", "api"),
+                edge("c5", "api"),
+                edge("internal", "leaf"),
+            ],
+        };
+        let files = vec![
+            WorktreeChangedFile { path: "src/api/billing.ts".into(), status: "modified".into(), additions: 2, deletions: 1 },
+            WorktreeChangedFile { path: "src/internal/rows.ts".into(), status: "modified".into(), additions: 2, deletions: 1 },
+            WorktreeChangedFile { path: "tests/rows.test.ts".into(), status: "modified".into(), additions: 2, deletions: 1 },
+            WorktreeChangedFile { path: "src/i18n/en.ts".into(), status: "modified".into(), additions: 2, deletions: 1 },
+        ];
+        let risk = assess_review_risk(&graph, &files);
+        let by_id = |id: &str| risk.iter().find(|r| r.symbol_id == id).unwrap();
+        let api = by_id("api");
+        assert_eq!(api.tier, "high");
+        assert_eq!(api.fan_in, 5);
+        assert!(api.reasons.contains(&"public_api_changed".to_string()));
+        assert!(api.reasons.contains(&"high_fan_in".to_string()));
+
+        let internal = by_id("internal");
+        assert_eq!(internal.tier, "medium");
+        assert_eq!(internal.fan_in, 0);
+        assert_eq!(internal.fan_out, 1);
+
+        let tests = by_id("test");
+        assert_eq!(tests.tier, "low");
+        assert_eq!(tests.reasons, vec!["tests_only".to_string()]);
+        let docs = by_id("doc");
+        assert_eq!(docs.tier, "low");
+        assert_eq!(docs.reasons, vec!["docs_or_i18n".to_string()]);
     }
 }

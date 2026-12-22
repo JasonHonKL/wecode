@@ -9,6 +9,7 @@ import { ModelCombobox } from "../settings/ModelCombobox";
 interface NewAgentFormProps {
   agents: AgentInfo[];
   selectedAgent: AgentId | null;
+  missionId?: string | null;
   onStart: (request: StartAgentRunRequest) => Promise<AgentRun>;
   onCancel: () => void;
   onUpdateSettings: (patch: Partial<Settings>) => Promise<string | null>;
@@ -18,6 +19,7 @@ interface NewAgentFormProps {
 export const NewAgentForm = memo(function NewAgentForm({
   agents,
   selectedAgent,
+  missionId = null,
   onStart,
   onCancel,
   onUpdateSettings,
@@ -28,6 +30,7 @@ export const NewAgentForm = memo(function NewAgentForm({
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
   const [slug, setSlug] = useState("");
+  const [sector, setSector] = useState("");
   const [chosenAgent, setChosenAgent] = useState<string>("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,10 +58,19 @@ export const NewAgentForm = memo(function NewAgentForm({
         slug: slug.trim() || null,
         agent,
         model: getModelForAgent(agent as AgentId),
+        missionId: missionId ?? undefined,
+        role: missionId ? "engineer" : undefined,
+        sectorPaths: missionId
+          ? sector
+              .split(/[\n,]+/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined,
       });
       setTitle("");
       setPrompt("");
       setSlug("");
+      setSector("");
       setSaving(false);
       onCancel();
     } catch (e) {
@@ -178,6 +190,24 @@ export const NewAgentForm = memo(function NewAgentForm({
           </div>
         </div>
       </div>
+
+      {missionId ? (
+        <label className="agents-field" htmlFor="agents-new-sector">
+          <span className="agents-field-label">
+            {t("Sector paths")} <span className="agents-field-optional">{t("optional, comma separated")}</span>
+          </span>
+          <input
+            id="agents-new-sector"
+            className="agents-input agents-input--mono"
+            value={sector}
+            onChange={(e) => setSector(e.target.value)}
+            placeholder="src/lib, src-tauri/crates/core"
+            autoComplete="off"
+            spellCheck={false}
+            disabled={saving}
+          />
+        </label>
+      ) : null}
 
       {installed.length === 0 ? (
         <div className="agents-form-note" role="note">

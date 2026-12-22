@@ -178,8 +178,24 @@ Events: every run emits `status` then zero+ `chunk` (`delta` text) then `done` (
 
 ## Tauri commands (`src-tauri/src/`, owner: integrator)
 
+### Swarm C2 & risk triage additions
+
+- Review overview (`get_review_overview`) now includes `risk: ReviewRiskAssessment[]` computed deterministically in
+  `worktree::assess_review_risk` from graph fan-in/fan-out, exported API changes, security/IPC boundaries and test/docs files.
+- `swarm.rs` owns C2 mission state persisted at `<project_db>.swarm.json` alongside `.agents.json`:
+  `SwarmMission { units, conflicts, events, alertLevel }`, `SwarmUnit { role, callsign, sectorPaths, changedFiles, gate, phase }`,
+  RoE gates `green | amber | red`, conflict detection (file/sector overlap), mission phase timeline and ALL STOP.
+- `start_agent_run` accepts optional `missionId`, `role`, `callsign`, `sectorPaths`; spawned workers register as swarm units and
+  agent lifecycle events update unit phase/gates + emit `swarm:event` (`SwarmEventPayload { mission, event }`).
+- Commands: `get_swarm_store`, `create_swarm_mission(objective, title?)`, `set_swarm_mission_status(missionId, status)`,
+  `refresh_swarm_mission(missionId)`, `set_swarm_unit_sector(missionId, unitId, sectorPaths)`,
+  `all_stop_swarm(missionId)`. Events: `swarm:event`.
+- Review UI: Executive Sitrep (intent / what changed / verification proof), 3-tier risk triage queue, keyboard shortcuts
+  `J/K/V/C/R/A`, and "Send fix to agent" which dispatches a targeted fix order into the same worktree, then refreshes review
+  data when the fix worker settles. Agents tab gains Operations / Tactical Ops (TOC) modes.
+
 Command names and payloads are pinned in `src/lib/ipc.ts` (e.g. `invoke("search_nodes", { query, limit })`).
-Events: `index:progress` (`IndexProgress`), `index:synced` (`{ root, summary }`), `explain:event` (`ExplainEvent`), `ask:event` (`AskEvent`).
+Events: `index:progress` (`IndexProgress`), `index:synced` (`{ root, summary }`), `swarm:event` (`SwarmEventPayload`), `explain:event` (`ExplainEvent`), `ask:event` (`AskEvent`).
 `open_in_editor(filePath, line?, column?)` launches a detected editor CLI (`WECODE_EDITOR` or `code`/`cursor`/`windsurf`/`zed`/`subl`/`idea`) without shell interpolation and confines paths to the active project root.
 DB path: `<app_data_dir>/projects/<hash-of-root>.db`; settings JSON `<app_data_dir>/settings.json`.
 

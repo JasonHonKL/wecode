@@ -492,6 +492,19 @@ export interface SymbolChange {
   diff: DiffLine[];
 }
 
+export type ReviewRiskTier = "high" | "medium" | "low";
+
+/** Deterministic graph-derived risk triage for one changed symbol. */
+export interface ReviewRiskAssessment {
+  symbolId: string;
+  score: number;
+  tier: ReviewRiskTier;
+  /** Stable reason codes (e.g. `public_api_changed`, `security_boundary`). */
+  reasons: string[];
+  fanIn: number;
+  fanOut: number;
+}
+
 /** Everything the Review view needs for one worktree: files, changed symbols and their local graph. */
 export interface ReviewOverviewPayload {
   base: string;
@@ -501,6 +514,8 @@ export interface ReviewOverviewPayload {
   neighbors: NodeRef[];
   /** Edges among changed symbols and their neighbors (union of base + head graphs). */
   edges: EdgeInfo[];
+  /** Risk triage assessments aligned with `symbols` (missing on older cached payloads). */
+  risk?: ReviewRiskAssessment[];
 }
 
 export interface ExplainChangeRequest {
@@ -732,6 +747,11 @@ export interface StartAgentRunRequest {
   agent: AgentId | string;
   model?: string | null;
   baseBranch?: string | null;
+  /** Optional C2 swarm assignment for this worker run. */
+  missionId?: string | null;
+  role?: SwarmRole | string | null;
+  callsign?: string | null;
+  sectorPaths?: string[] | null;
 }
 
 export type AgentEventType = "status" | "chunk" | "done" | "error";
@@ -769,6 +789,92 @@ export interface ManagerChatRequest {
 export interface ManagerChatReply {
   reply: string;
   tasks: ManagerTask[];
+}
+
+// ---------------------------------------------------------------------------
+// Military C2 Agent Swarm: missions, units, sectors, RoE gates & telemetry
+// ---------------------------------------------------------------------------
+
+export type SwarmRole = "planner" | "recon" | "engineer" | "verifier";
+export type SwarmGate = "green" | "amber" | "red";
+export type SwarmUnitStatus =
+  | "idle"
+  | "engaged"
+  | "verifying"
+  | "awaiting_signoff"
+  | "complete"
+  | "failed"
+  | "stopped";
+export type SwarmUnitPhase = "idle" | "recon" | "deployed" | "verifying" | "awaiting_signoff" | "complete";
+export type SwarmMissionStatus = "planning" | "active" | "paused" | "hold" | "complete" | "aborted";
+
+export interface SwarmUnit {
+  id: string;
+  missionId: string;
+  callsign: string;
+  role: SwarmRole | string;
+  agent: string;
+  model?: string | null;
+  title: string;
+  prompt: string;
+  status: SwarmUnitStatus | string;
+  phase: SwarmUnitPhase | string;
+  worktreePath: string;
+  branch: string;
+  runId?: string | null;
+  sectorPaths: string[];
+  changedFiles: string[];
+  gate: SwarmGate | string;
+  gateReason?: string | null;
+  createdAt: number;
+  updatedAt: number;
+  lastActivity?: string | null;
+}
+
+export interface SwarmConflict {
+  id: string;
+  kind: "file_overlap" | "sector_overlap" | string;
+  severity: "amber" | "red" | string;
+  unitIds: string[];
+  paths: string[];
+  message: string;
+  detectedAt: number;
+}
+
+export interface SwarmEvent {
+  id: string;
+  missionId: string;
+  ts: number;
+  kind: string;
+  callsign?: string | null;
+  unitId?: string | null;
+  message: string;
+  gate?: SwarmGate | string | null;
+  meta?: Record<string, unknown> | null;
+}
+
+export interface SwarmMission {
+  id: string;
+  title: string;
+  objective: string;
+  status: SwarmMissionStatus | string;
+  createdAt: number;
+  updatedAt: number;
+  units: SwarmUnit[];
+  conflicts: SwarmConflict[];
+  events: SwarmEvent[];
+  /** DEFCON-style alert level: 1 = highest alert, 5 = nominal. */
+  alertLevel: number;
+}
+
+export interface SwarmStore {
+  missions: SwarmMission[];
+  activeMissionId: string | null;
+}
+
+export interface SwarmEventPayload {
+  mission: SwarmMission;
+  event?: SwarmEvent | null;
 }
 
 export interface ManagerEvent {
