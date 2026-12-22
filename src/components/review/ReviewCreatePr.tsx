@@ -1279,7 +1279,7 @@ export function ReviewCreatePr({
                   </div>
                 ) : null}
                 <div className="review-wiz-fact">
-                  <dt>{t("Pushed")}</dt>
+                  <dt>{t("Remote")}</dt>
                   <dd>{result.pushed ? t("Pushed to origin") : t("Not pushed")}</dd>
                 </div>
                 {prNum ? (

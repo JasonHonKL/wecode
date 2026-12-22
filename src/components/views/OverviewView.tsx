@@ -318,7 +318,7 @@ export function OverviewView({
                 <div>
                   <div className="section-label">{t("Entry points")}</div>
                   <div className="ov-card-sub">
-                    {t("Where execution starts · top files and hubs")}
+                    {t("Start here and most depended-on symbols")}
                   </div>
                 </div>
                 <button

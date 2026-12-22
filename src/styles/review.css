@@ -4894,6 +4894,23 @@ button.review-gnode:focus-visible {
   gap: 6px;
 }
 
+/* On narrower windows the PR drawer overlays the workspace instead of squeezing the review content. */
+@media (max-width: 1024px) {
+  .workspace-body {
+    position: relative;
+  }
+
+  .workspace-body > .pull-requests-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    max-width: min(380px, 94vw);
+    box-shadow: var(--shadow-float);
+  }
+}
+
 /* ---------- Pull requests panel refinements ---------- */
 
 .prs-hero {
