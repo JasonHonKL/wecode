@@ -310,6 +310,7 @@ function AppRoot() {
     reviewWorktreeSeqRef.current += 1;
     setReviewWorktree({ path: worktreePath, nonce: reviewWorktreeSeqRef.current });
     setReviewReturn(null);
+    setPrPanelOpen(false);
     setActiveView("review");
   }, []);
 
@@ -790,6 +791,7 @@ function AppRoot() {
           {!focusMode && prPanelOpen ? (
             <PullRequestsPanel
               hasSelection={Boolean(selection)}
+              onOpenReviewWorktree={(path) => openReviewForWorktree(path)}
               onSwitchToInspector={() => setPrPanelOpen(false)}
               onClose={() => setPrPanelOpen(false)}
             />

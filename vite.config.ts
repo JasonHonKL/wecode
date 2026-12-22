@@ -25,8 +25,8 @@ export default defineConfig(() => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // Tell Vite to ignore the Rust backend and other agent worktrees.
+      ignored: ["**/src-tauri/**", "**/.worktrees/**"],
     },
   },
 }));

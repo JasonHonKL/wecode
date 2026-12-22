@@ -1,8 +1,25 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronRight, LoaderCircle, Pause, Play, RotateCcw, Sparkles } from "lucide-react";
-import { cancelExplain, detectAgents, explainTarget, getAnnotation, getNode } from "../../lib/ipc";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import {
+  ChevronRight,
+  ExternalLink,
+  GitPullRequest,
+  LoaderCircle,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+} from "lucide-react";
+import {
+  cancelExplain,
+  detectAgents,
+  explainTarget,
+  getAnnotation,
+  getNode,
+  getSource,
+} from "../../lib/ipc";
 import { getModelForAgent, getSettingsSnapshot } from "../../lib/appSettings";
-import { dependentsLabel } from "../../lib/entries";
+import { entryFileMeta } from "../../lib/entries";
 import { errMsg, formatNumber, kindLabel, shortenPath } from "../../lib/format";
 import {
   buildFlowChain,
@@ -11,17 +28,27 @@ import {
   type FlowStep,
   type ShapeGraphNode,
 } from "../../lib/learnDemos";
+import { pickLatestOpenPr, topModules } from "../../lib/learnCourse";
+import { formatPrUpdatedAt, prDiffTotals, prPrimaryBadge } from "../../lib/pullRequests";
 import { useI18n } from "../../i18n";
 import type {
   AnnotationRecord,
   CallFlowPayload,
   EntryHub,
+  EntryPointsPayload,
   GraphStats,
   LearnGraphPayload,
+  MapPayload,
+  ModuleNode,
+  NodeDetail,
   NodeRef,
+  OpenPullRequest,
   ReviewOverviewPayload,
+  SourceCode,
 } from "../../types/wire";
-import { DemoEdge, DemoMarkers, DemoNodeBox, keyActivate } from "./demoKit";
+import type { ViewId } from "../../types/ui";
+import { CodeBlock } from "../CodeBlock";
+import { DemoEdge, DemoMarkers, DemoNodeBox } from "./demoKit";
 import { InlineText } from "./InlineText";
 import { useReducedMotion } from "./useReducedMotion";
 
@@ -66,21 +93,90 @@ function DemoEmpty({
 // Step 1 — Shape demo: live mini graph with staggered pop-in + node focus
 // ===========================================================================
 
+function ModuleStrip({
+  modules,
+  moduleCount,
+  loading,
+  projectName,
+  onOpenMap,
+}: {
+  modules: ModuleNode[];
+  moduleCount: number | null;
+  loading: boolean;
+  projectName: string;
+  onOpenMap: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="learn-module-strip"
+      role="group"
+      aria-label={t("Modules in {project}", { project: projectName })}
+    >
+      <span className="learn-strip-label">{t("Modules")}</span>
+      {loading && moduleCount === null ? (
+        <span className="learn-module-skeleton" aria-hidden="true">
+          <span className="learn-skeleton learn-skeleton--chip" />
+          <span className="learn-skeleton learn-skeleton--chip" />
+          <span className="learn-skeleton learn-skeleton--chip" />
+        </span>
+      ) : modules.length > 0 ? (
+        <>
+          {modules.map((mod) => (
+            <button
+              key={mod.id}
+              type="button"
+              className="learn-module-chip"
+              onClick={onOpenMap}
+              title={mod.path}
+            >
+              <span className="learn-module-chip-name">{mod.label}</span>
+              <span className="learn-module-chip-meta">
+                {t("{files} files · {symbols} symbols", {
+                  files: mod.fileCount,
+                  symbols: mod.symbolCount,
+                })}
+              </span>
+            </button>
+          ))}
+          <button type="button" className="learn-demo-link" onClick={onOpenMap}>
+            {t("Open the map")} →
+          </button>
+        </>
+      ) : moduleCount === null && loading ? null : (
+        <>
+          <span className="learn-module-empty">
+            {t("No module breakdown yet — open the map to explore files.")}
+          </span>
+          <button type="button" className="learn-demo-link" onClick={onOpenMap}>
+            {t("Open the map")} →
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ShapeDemo({
   flow,
   live,
+  map,
   projectName,
   loading,
   onOpenNode,
+  onOpenMap,
 }: {
   flow: CallFlowPayload | null;
   live: LearnGraphPayload | null;
+  map: MapPayload | null;
   projectName: string;
   loading: boolean;
   onOpenNode: (id: string) => void;
+  onOpenMap: () => void;
 }) {
   const { t } = useI18n();
   const graph = useMemo(() => buildShapeGraph(flow, live), [flow, live]);
+  const modules = useMemo(() => topModules(map, 4), [map]);
   const nodeById = useMemo(
     () => new Map((graph?.nodes ?? []).map((n) => [n.id, n])),
     [graph],
@@ -115,14 +211,24 @@ export function ShapeDemo({
       .filter((item) => item.d.length > 0);
   }, [graph, nodeById]);
 
+  const moduleCount = map && Array.isArray(map.modules) ? map.modules.length : null;
+
   if (!graph) {
-    return loading ? (
-      <DemoEmpty title={t("Loading project data…")} loading />
-    ) : (
-      <DemoEmpty
-        title={t("No call graph to show yet")}
-        hint={t("Index this project with functions and calls to see its real shape.")}
-      />
+    if (loading) return <DemoEmpty title={t("Loading project data…")} loading />;
+    return (
+      <div className="learn-demo learn-demo--shape">
+        <div className="learn-demo-empty-copy learn-shape-empty">
+          <strong>{t("No call graph to show yet")}</strong>
+          <span>{t("Index this project with functions and calls to see its real shape.")}</span>
+        </div>
+        <ModuleStrip
+          modules={modules}
+          moduleCount={moduleCount}
+          loading={loading}
+          projectName={projectName}
+          onOpenMap={onOpenMap}
+        />
+      </div>
     );
   }
 
@@ -208,6 +314,13 @@ export function ShapeDemo({
           </button>
         ) : null}
       </div>
+      <ModuleStrip
+        modules={modules}
+        moduleCount={moduleCount}
+        loading={loading}
+        projectName={projectName}
+        onOpenMap={onOpenMap}
+      />
     </div>
   );
 }
@@ -313,12 +426,14 @@ function FlowLink({
 export function FlowDemo({
   flow,
   live,
+  entries,
   projectName,
   loading,
   onOpenNode,
 }: {
   flow: CallFlowPayload | null;
   live: LearnGraphPayload | null;
+  entries: EntryPointsPayload | null;
   projectName: string;
   loading: boolean;
   onOpenNode: (id: string) => void;
@@ -391,6 +506,7 @@ export function FlowDemo({
   };
 
   const active = steps[activeIdx];
+  const entryFiles = [...(entries?.topLevel ?? []), ...(entries?.tests ?? [])].slice(0, 4);
 
   return (
     <div className="learn-demo learn-demo--flow">
@@ -413,7 +529,7 @@ export function FlowDemo({
                 type="button"
                 className={`learn-flow-card${index === activeIdx ? " is-active" : ""}${index < activeIdx ? " is-past" : ""}`}
                 onClick={() => selectCard(index)}
-                title={step.label}
+                title={step.filePath ? `${step.label} · ${step.filePath}:${step.startLine ?? 1}` : step.label}
                 aria-label={t("Step {n}: {name}", { n: index + 1, name: step.label })}
               >
                 <span className="learn-flow-card-top">
@@ -421,6 +537,11 @@ export function FlowDemo({
                   <span className="learn-flow-kind">{kindLabel(step.kind)}</span>
                 </span>
                 <span className="learn-flow-name">{step.label}</span>
+                {step.filePath ? (
+                  <span className="learn-flow-file" title={step.filePath}>
+                    {shortenPath(step.filePath, 26)}:{step.startLine ?? 1}
+                  </span>
+                ) : null}
               </button>
             </Fragment>
           ))}
@@ -458,6 +579,33 @@ export function FlowDemo({
             <RotateCcw size={11} aria-hidden="true" /> {t("Replay")}
           </button>
         </span>
+      </div>
+      <div
+        className="learn-entry-strip"
+        role="group"
+        aria-label={t("Entry points in {project}", { project: projectName })}
+      >
+        <span className="learn-strip-label">{t("Entry points")}</span>
+        {entryFiles.length > 0 ? (
+          entryFiles.map((entry) => (
+            <button
+              key={entry.node.id}
+              type="button"
+              className="learn-entry-chip"
+              onClick={() => onOpenNode(entry.node.id)}
+              title={`${entry.node.filePath} · ${entryFileMeta(entry.callCount, entry.reaches)}`}
+            >
+              <span className="learn-entry-chip-name">{entry.node.name || entry.node.filePath}</span>
+              <span className="learn-entry-chip-meta">{shortenPath(entry.node.filePath, 34)}</span>
+            </button>
+          ))
+        ) : (
+          <span className="learn-module-empty">
+            {loading
+              ? t("Loading project data…")
+              : t("No entry files detected yet — following the live call graph instead.")}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -677,7 +825,12 @@ export function HubDemo({
       </div>
       <div className="learn-demo-caption" aria-live="polite">
         <span>
-          <strong>{hub.name}</strong> · {dependentsLabel(hub.dependents)}
+          {hub.dependents === 1
+            ? t("{hub} is referenced by 1 symbol", { hub: hub.name })
+            : t("{hub} is referenced by {n} symbols", {
+                hub: hub.name,
+                n: hub.dependents,
+              })}
           {detailLoading
             ? ` · ${t("loading callers…")}`
             : !detailLoading && callers.length === 0 && callees.length === 0
@@ -693,37 +846,160 @@ export function HubDemo({
 }
 
 // ===========================================================================
-// Step 4 — Brief anatomy: the real five-part brief for a real project symbol
+// Step 4 — Symbol deep-dive: real source, real callers/callees, real brief
 // ===========================================================================
+
+interface NeighborRef {
+  id: string;
+  name: string;
+}
+
+const EXCERPT_LINES = 12;
+
+function callNeighbors(
+  detail: NodeDetail | null,
+  symbolId: string,
+): { callers: NeighborRef[]; callees: NeighborRef[] } {
+  if (!detail || !symbolId) return { callers: [], callees: [] };
+  const seenIn = new Set<string>();
+  const callers: NeighborRef[] = [];
+  for (const item of detail.incoming ?? []) {
+    if (item.edge.kind !== "calls" || item.edge.target !== symbolId) continue;
+    const id = item.node?.id;
+    if (!id || id === symbolId || seenIn.has(id)) continue;
+    seenIn.add(id);
+    callers.push({ id, name: item.node.name || item.node.qualifiedName || id });
+  }
+  const seenOut = new Set<string>();
+  const callees: NeighborRef[] = [];
+  for (const item of detail.outgoing ?? []) {
+    if (item.edge.kind !== "calls" || item.edge.source !== symbolId) continue;
+    const id = item.node?.id;
+    if (!id || id === symbolId || seenOut.has(id)) continue;
+    seenOut.add(id);
+    callees.push({ id, name: item.node.name || item.node.qualifiedName || id });
+  }
+  return { callers, callees };
+}
 
 export function BriefDemo({
   symbol,
+  candidates = [],
   loading,
   anyAgent,
   projectName,
+  refreshTick = 0,
   onOpenNode,
 }: {
   symbol: NodeRef | null;
+  candidates?: NodeRef[];
   loading: boolean;
   anyAgent: boolean;
   projectName: string;
+  refreshTick?: number;
   onOpenNode: (id: string) => void;
 }) {
   const { t, lang } = useI18n();
+  const [selectedId, setSelectedId] = useState<string | null>(symbol?.id ?? null);
   const [record, setRecord] = useState<AnnotationRecord | null>(null);
   const [recordLoading, setRecordLoading] = useState(false);
   const [explaining, setExplaining] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sectionIdx, setSectionIdx] = useState(0);
+  const [detail, setDetail] = useState<NodeDetail | null>(null);
+  const [source, setSource] = useState<SourceCode | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const requestRef = useRef<string | null>(null);
-  const targetId = symbol?.id ?? null;
+
+  const allCandidates = useMemo(() => {
+    const map = new Map<string, NodeRef>();
+    for (const item of candidates) {
+      if (item && item.id && !map.has(item.id)) map.set(item.id, item);
+    }
+    if (symbol && symbol.id && !map.has(symbol.id)) map.set(symbol.id, symbol);
+    return Array.from(map.values()).slice(0, 7);
+  }, [candidates, symbol]);
 
   useEffect(() => {
+    setSelectedId(symbol?.id ?? null);
+  }, [symbol?.id]);
+
+  const selected = useMemo(
+    () => allCandidates.find((item) => item.id === selectedId) ?? symbol ?? allCandidates[0] ?? null,
+    [allCandidates, selectedId, symbol],
+  );
+  const targetId = selected?.id ?? null;
+  const selectedPath = selected?.filePath ?? null;
+  const selectedStart = selected?.startLine ?? null;
+  const selectedEnd = selected?.endLine ?? null;
+
+  // Real source + real callers/callees for the selected symbol.
+  useEffect(() => {
+    let cancelled = false;
+    setDetail(null);
+    setSource(null);
+    setDetailError(null);
+    if (!targetId || !selectedPath) {
+      setDetailLoading(false);
+      return;
+    }
+    const lineStart = Math.max(1, selectedStart ?? 1);
+    const lineEnd = Math.max(lineStart, selectedEnd ?? lineStart);
+    const cappedEnd = Math.min(lineEnd, lineStart + EXCERPT_LINES - 1);
+    setDetailLoading(true);
+    Promise.allSettled([
+      getNode(targetId),
+      getSource(selectedPath, lineStart, cappedEnd),
+    ]).then(([detailRes, sourceRes]) => {
+      if (cancelled) return;
+      if (detailRes.status === "fulfilled" && detailRes.value) {
+        setDetail(detailRes.value);
+      } else if (detailRes.status === "rejected") {
+        setDetailError(errMsg(detailRes.reason));
+      }
+      let nextSource: SourceCode | null = null;
+      if (sourceRes.status === "fulfilled" && sourceRes.value) {
+        nextSource = sourceRes.value;
+      } else if (detailRes.status === "fulfilled" && detailRes.value?.code) {
+        const node = detailRes.value.node;
+        const lines = detailRes.value.code.replace(/\r\n?/g, "\n").split("\n");
+        nextSource = {
+          path: node.filePath,
+          content: lines.slice(0, EXCERPT_LINES).join("\n"),
+          language: node.language,
+          startLine: node.startLine,
+          endLine: Math.min(node.endLine, node.startLine + EXCERPT_LINES - 1),
+          totalLines: Math.max(node.endLine, node.startLine),
+        };
+      }
+      if (nextSource) setSource(nextSource);
+      setDetailLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetId, selectedPath, selectedStart, selectedEnd, refreshTick]);
+
+  const { callers, callees } = useMemo(
+    () => callNeighbors(detail, targetId ?? ""),
+    [detail, targetId],
+  );
+
+  useEffect(() => {
+    if (requestRef.current) {
+      void cancelExplain(requestRef.current);
+      requestRef.current = null;
+    }
+    setExplaining(false);
     let cancelled = false;
     setRecord(null);
     setError(null);
     setSectionIdx(0);
-    if (!targetId) return;
+    if (!targetId) {
+      setRecordLoading(false);
+      return;
+    }
     setRecordLoading(true);
     getAnnotation("node", targetId, lang)
       .then((res) => {
@@ -738,7 +1014,7 @@ export function BriefDemo({
     return () => {
       cancelled = true;
     };
-  }, [targetId, lang]);
+  }, [targetId, lang, refreshTick]);
 
   useEffect(
     () => () => {
@@ -774,7 +1050,7 @@ export function BriefDemo({
     ];
   }, [record, t]);
 
-  if (!symbol) {
+  if (!selected) {
     return loading ? (
       <DemoEmpty title={t("Loading project data…")} loading />
     ) : (
@@ -786,7 +1062,7 @@ export function BriefDemo({
   }
 
   const explain = async () => {
-    if (explaining || !symbol) return;
+    if (explaining || !selected) return;
     setExplaining(true);
     setError(null);
     let requestId: string | null = null;
@@ -804,7 +1080,7 @@ export function BriefDemo({
       const next = await explainTarget({
         requestId,
         targetKind: "node",
-        targetId: symbol.id,
+        targetId: selected.id,
         agent: preferred.id,
         model: getModelForAgent(preferred.id),
         language: lang,
@@ -832,20 +1108,142 @@ export function BriefDemo({
   };
 
   const activeSection = sections[Math.min(sectionIdx, sections.length - 1)] ?? sections[0];
+  const symbolLines = Math.max(
+    1,
+    (selected.endLine || selected.startLine || 1) - (selected.startLine || 1) + 1,
+  );
+  const shownLines = source?.content
+    ? source.content.replace(/\r\n?/g, "\n").split("\n").length
+    : 0;
+  const truncated = shownLines > 0 && symbolLines > shownLines;
+
+  const neighborRow = (label: string, items: NeighborRef[], emptyText: string) => (
+    <div className="learn-neighbor-row">
+      <span className="learn-neighbor-label">{label}</span>
+      <div className="learn-neighbor-chips">
+        {detailLoading && !detail ? (
+          <span className="learn-neighbor-loading" role="status">
+            <LoaderCircle size={11} className="spin" aria-hidden="true" /> {t("Loading…")}
+          </span>
+        ) : items.length > 0 ? (
+          <>
+            {items.slice(0, 4).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="learn-neighbor-chip"
+                title={item.name}
+                onClick={() => onOpenNode(item.id)}
+              >
+                {item.name}
+              </button>
+            ))}
+            {items.length > 4 ? (
+              <button
+                type="button"
+                className="learn-neighbor-more"
+                title={t("Open {name}", { name: selected.name })}
+                onClick={() => onOpenNode(selected.id)}
+              >
+                {t("+{n} more", { n: items.length - 4 })}
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <span className="learn-neighbor-empty">{emptyText}</span>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <div className="learn-demo learn-demo--brief">
       <div className="learn-demo-bar">
         <span className="learn-demo-legend">
-          <code className="learn-demo-code">{symbol.name}</code> · {t("live brief")}
+          <code className="learn-demo-code">{selected.name}</code> · {t("Symbol deep-dive")}
         </span>
-        <span className="learn-demo-hint">
-          {record ? t("Click a section") : projectName}
-        </span>
+        <span className="learn-demo-hint">{projectName}</span>
+      </div>
+
+      {allCandidates.length > 1 ? (
+        <div className="learn-symbol-picker" role="group" aria-label={t("Pick a symbol")}>
+          {allCandidates.map((cand) => (
+            <button
+              key={cand.id}
+              type="button"
+              className={`learn-symbol-pick${cand.id === selected.id ? " is-active" : ""}`}
+              aria-pressed={cand.id === selected.id}
+              title={`${cand.filePath}:${cand.startLine}`}
+              onClick={() => setSelectedId(cand.id)}
+            >
+              {cand.name || cand.qualifiedName}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="learn-brief-meta">
+        <span className="learn-demo-tag">{kindLabel(selected.kind)}</span>
+        <code className="learn-brief-symbol-loc">
+          {shortenPath(selected.filePath, 44)}:{selected.startLine}
+        </code>
+        {selected.signature ? (
+          <code className="learn-brief-signature">{selected.signature}</code>
+        ) : null}
+      </div>
+
+      <div className="learn-source-card">
+        <div className="learn-source-head">
+          <span className="section-label">{t("Source")}</span>
+          <span className="learn-source-loc">
+            <code>
+              {shortenPath(selected.filePath, 40)}:
+              {source?.startLine ?? selected.startLine}
+            </code>
+            {truncated ? (
+              <span>
+                {" · "}
+                {t("Showing first {shown} of {total} lines", {
+                  shown: shownLines,
+                  total: symbolLines,
+                })}
+              </span>
+            ) : null}
+          </span>
+        </div>
+        {source && source.content ? (
+          <div className="learn-source-code">
+            <CodeBlock
+              content={source.content}
+              startLine={source.startLine}
+              highlight={null}
+              scrollKey={`${selected.id}-${source.startLine}`}
+              language={source.language}
+              emptyText={t("No source available for this symbol.")}
+            />
+          </div>
+        ) : detailLoading ? (
+          <div className="learn-source-state" role="status">
+            <LoaderCircle size={13} className="spin" aria-hidden="true" />{" "}
+            {t("Loading symbol source…")}
+          </div>
+        ) : (
+          <div className="learn-source-state">{t("No source available for this symbol.")}</div>
+        )}
+        {detailError ? (
+          <div className="learn-source-note" role="alert">
+            {t("Couldn’t load the symbol graph: {error}", { error: detailError })}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="learn-neighbors" aria-label={t("Callers and callees")}>
+        {neighborRow(t("Callers"), callers, t("No direct callers in this graph"))}
+        {neighborRow(t("Callees"), callees, t("No direct callees in this graph"))}
       </div>
 
       {record && activeSection ? (
-        <>
+        <div className="learn-brief-section">
           <div className="learn-brief-tabs" role="tablist" aria-label={t("Brief sections")}>
             {sections.map((item, index) => (
               <button
@@ -862,7 +1260,7 @@ export function BriefDemo({
           </div>
           <div
             className="learn-brief-panel"
-            key={`${symbol.id}-${sectionIdx}-${record.id}`}
+            key={`${selected.id}-${sectionIdx}-${record.id}`}
             role="tabpanel"
           >
             <span className="learn-brief-panel-label">{t(activeSection.key)}</span>
@@ -879,7 +1277,7 @@ export function BriefDemo({
             ))}
           </div>
           <div className="learn-demo-caption">
-            <span>
+            <span className={record.fresh ? "" : "learn-brief-stale"}>
               {record.fresh
                 ? t("Generated by {agent}", { agent: record.agent || t("local agent") })
                 : t("Stale — the code changed since this brief was generated.")}
@@ -887,23 +1285,14 @@ export function BriefDemo({
             <button
               type="button"
               className="learn-demo-link"
-              onClick={() => onOpenNode(symbol.id)}
+              onClick={() => onOpenNode(selected.id)}
             >
-              {t("Open {name}", { name: truncate(symbol.name, 22) })} →
+              {t("Open {name}", { name: truncate(selected.name, 22) })} →
             </button>
           </div>
-        </>
+        </div>
       ) : (
-        <div className="learn-brief-empty">
-          <div className="learn-brief-symbol">
-            <span className="learn-demo-tag">{kindLabel(symbol.kind)}</span>
-            <code className="learn-brief-symbol-loc">
-              {shortenPath(symbol.filePath, 38)}:{symbol.startLine}
-            </code>
-          </div>
-          {symbol.signature ? (
-            <code className="learn-brief-signature">{symbol.signature}</code>
-          ) : null}
+        <div className="learn-brief-empty learn-brief-section">
           {recordLoading ? (
             <span className="learn-brief-status">
               <LoaderCircle size={13} className="spin" aria-hidden="true" />{" "}
@@ -922,7 +1311,7 @@ export function BriefDemo({
               <p className="learn-brief-empty-text">
                 {t(
                   "No brief yet for {name} — generate one with your local agent to see purpose, inputs, outputs, steps and risks.",
-                  { name: symbol.name },
+                  { name: selected.name },
                 )}
               </p>
               {error ? (
@@ -947,7 +1336,7 @@ export function BriefDemo({
                     onClick={() => void explain()}
                   >
                     <Sparkles size={11} aria-hidden="true" />{" "}
-                    {t("Explain {name}", { name: symbol.name })}
+                    {t("Explain {name}", { name: selected.name })}
                   </button>
                 ) : (
                   <span className="learn-demo-hint">
@@ -957,9 +1346,9 @@ export function BriefDemo({
                 <button
                   type="button"
                   className="learn-demo-link"
-                  onClick={() => onOpenNode(symbol.id)}
+                  onClick={() => onOpenNode(selected.id)}
                 >
-                  {t("Open {name}", { name: truncate(symbol.name, 22) })} →
+                  {t("Open {name}", { name: truncate(selected.name, 22) })} →
                 </button>
               </div>
             </>
@@ -971,7 +1360,7 @@ export function BriefDemo({
 }
 
 // ===========================================================================
-// Step 5 — Review demo: a real worktree's branch, changed symbols and diffs
+// Step 5 — Review demo: real worktree diffs, else real open PRs, else guidance
 // ===========================================================================
 
 export interface LiveReview {
@@ -993,12 +1382,29 @@ function changeKindKey(change: string): string {
   return "Modified";
 }
 
+function openExternal(url: string) {
+  if (!url) return;
+  void openUrl(url).catch(() => {
+    // External opener unavailable — the URL is still shown by the Review view.
+  });
+}
+
 export function ReviewDemo({
   state,
   projectName,
+  prs = [],
+  prsLoading = false,
+  prsError = null,
+  onRetryPrs,
+  onOpenView,
 }: {
   state: ReviewDemoState;
   projectName: string;
+  prs?: OpenPullRequest[];
+  prsLoading?: boolean;
+  prsError?: string | null;
+  onRetryPrs?: () => void;
+  onOpenView?: (view: ViewId) => void;
 }) {
   const { t } = useI18n();
   const live = state.live;
@@ -1028,13 +1434,133 @@ export function ReviewDemo({
     );
   }
   if (!live) {
+    const latestPr = pickLatestOpenPr(prs);
+    if (latestPr) {
+      const badge = prPrimaryBadge(latestPr);
+      const totals = prDiffTotals(latestPr.files);
+      const updated = formatPrUpdatedAt(latestPr.updatedAt);
+      return (
+        <div className="learn-demo learn-demo--review learn-demo--pr">
+          <div className="learn-demo-bar">
+            <span className="learn-review-branch" title={t("Branch comparison")}>
+              <code>{latestPr.baseBranch}</code>
+              <span aria-hidden="true">←</span>
+              <code>{latestPr.headBranch}</code>
+            </span>
+            <span className="learn-demo-hint">
+              {t("PR #{n}", { n: latestPr.number })} ·{" "}
+              {t("{files} files · +{add} −{del}", {
+                files: totals.files,
+                add: totals.additions,
+                del: totals.deletions,
+              })}
+            </span>
+          </div>
+          <div className="learn-pr-body">
+            <div className="learn-pr-title-row">
+              <span className={`learn-pr-state is-${badge.tone}`}>{badge.label}</span>
+              <strong className="learn-pr-title">{latestPr.title}</strong>
+            </div>
+            <div className="learn-pr-meta">
+              <span>{t("by {author}", { author: latestPr.author })}</span>
+              {updated ? <span>{t("Updated {time}", { time: updated })}</span> : null}
+            </div>
+            {latestPr.files.length > 0 ? (
+              <ul className="learn-review-files learn-pr-files">
+                {latestPr.files.slice(0, 4).map((file) => (
+                  <li key={file.path}>
+                    <code title={file.path}>{shortenPath(file.path, 42)}</code>
+                    <span className="learn-review-delta">
+                      +{file.additions} −{file.deletions}
+                    </span>
+                  </li>
+                ))}
+                {latestPr.files.length > 4 ? (
+                  <li className="learn-pr-more">
+                    {t("+{n} more files", { n: latestPr.files.length - 4 })}
+                  </li>
+                ) : null}
+              </ul>
+            ) : (
+              <div className="learn-review-nodiff">
+                {t("No file stats reported for this PR.")}
+              </div>
+            )}
+            <div className="learn-pr-actions">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => openExternal(latestPr.url)}
+              >
+                <ExternalLink size={12} aria-hidden="true" /> {t("Open on GitHub")}
+              </button>
+              {onOpenView ? (
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sm"
+                  onClick={() => onOpenView("review")}
+                >
+                  {t("Open Review")}
+                </button>
+              ) : null}
+            </div>
+          </div>
+          <div className="learn-demo-caption">
+            <span>{t("Latest open pull request in {project}", { project: projectName })}</span>
+          </div>
+        </div>
+      );
+    }
+    if (prsLoading) {
+      return <DemoEmpty title={t("Loading open pull requests…")} loading />;
+    }
     return (
-      <DemoEmpty
-        title={t("No active branch changes")}
-        hint={t(
-          "Open Review to pick or create a worktree — its real branch and diffs will appear here.",
-        )}
-      />
+      <div className="learn-demo learn-demo--review learn-demo--review-empty">
+        <div className="learn-review-guidance">
+          <div className="learn-review-guidance-head">
+            <GitPullRequest size={15} aria-hidden="true" />
+            <strong>{t("No active branch changes yet")}</strong>
+          </div>
+          <p className="learn-demo-hint">
+            {t("No linked worktree changes or open pull requests for {project} right now.", {
+              project: projectName,
+            })}
+          </p>
+          {prsError ? (
+            <p className="learn-review-prerror" role="alert">
+              {t("Couldn’t load open pull requests: {error}", { error: prsError })}
+              {onRetryPrs ? (
+                <>
+                  {" "}
+                  <button type="button" className="link-btn" onClick={onRetryPrs}>
+                    {t("Retry")}
+                  </button>
+                </>
+              ) : null}
+            </p>
+          ) : null}
+          <ol className="learn-review-steps">
+            <li>
+              {t("Open Review and create or pick a worktree for {project}.", {
+                project: projectName,
+              })}
+            </li>
+            <li>{t("Make the change — by hand or with your agent.")}</li>
+            <li>{t("Run checks, then Create PR. Its real diff and PR will show up here.")}</li>
+          </ol>
+          {onOpenView ? (
+            <div className="learn-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onOpenView("review")}
+              >
+                {t("Open Review")}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
     );
   }
 
@@ -1117,6 +1643,24 @@ export function ReviewDemo({
             </span>
           </div>
         </>
+      ) : live.overview.files.length === 0 ? (
+        <div className="learn-review-empty">
+          <span className="learn-demo-hint">
+            {t("No changes in {branch} against {base} yet.", {
+              branch: live.branch,
+              base: live.base,
+            })}
+          </span>
+          {onOpenView ? (
+            <button
+              type="button"
+              className="learn-demo-link"
+              onClick={() => onOpenView("review")}
+            >
+              {t("Open Review")} →
+            </button>
+          ) : null}
+        </div>
       ) : (
         <div className="learn-review-empty">
           <span className="learn-demo-hint">
@@ -1135,117 +1679,6 @@ export function ReviewDemo({
           <span className="learn-demo-hint">{projectName}</span>
         </div>
       )}
-    </div>
-  );
-}
-
-// ===========================================================================
-// Step 6 — Agents demo: You → Manager → workers, click a worker to toggle
-// ===========================================================================
-
-const AGENT_WORKERS = [
-  { id: "tests", name: "tests" },
-  { id: "docs", name: "docs" },
-  { id: "fix", name: "fix" },
-];
-
-export function AgentsDemo() {
-  const { t } = useI18n();
-  const [done, setDone] = useState<Record<string, boolean>>({
-    tests: true,
-    docs: false,
-    fix: false,
-  });
-
-  const youNode = hubNode("you", 48, 88, 64, 36, t("You"));
-  const managerNode = hubNode("manager", 166, 88, 96, 36, t("Manager"));
-  const workerYs = [30, 88, 146];
-
-  const toggleWorker = (id: string) => {
-    setDone((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  return (
-    <div className="learn-demo learn-demo--agents">
-      <div className="learn-demo-bar">
-        <span className="learn-demo-legend">{t("Click a worker to toggle working / done.")}</span>
-        <span className="learn-demo-hint">{t("Work happens in worktrees.")}</span>
-      </div>
-      <svg
-        viewBox="0 0 560 176"
-        className="learn-demo-svg learn-demo-svg--roadmap"
-        role="group"
-        aria-label={t("Agent team diagram")}
-      >
-        <DemoMarkers prefix="agents" />
-        <DemoEdge
-          d="M 80 88 C 94 88, 102 88, 116 88"
-          prefix="agents"
-          tone="active"
-          flow
-          draw
-          index={0}
-        />
-        <DemoNodeBox node={youNode} index={0} ariaLabel={t("You")} />
-        <DemoNodeBox node={managerNode} index={1} state="is-selected" ariaLabel={t("Manager")} />
-        {AGENT_WORKERS.map((worker, index) => {
-          const y = workerYs[index];
-          const isDone = Boolean(done[worker.id]);
-          const w = 164;
-          const h = 38;
-          const cx = 460;
-          const statusText = isDone ? `${t("done")} ✓` : `${t("working")}…`;
-          return (
-            <g key={worker.id}>
-              <DemoEdge
-                d={`M 214 88 C 264 88, 296 ${y}, 376 ${y}`}
-                prefix="agents"
-                tone={isDone ? "done" : "active"}
-                flow={!isDone}
-                draw
-                index={index + 1}
-              />
-              <g transform={`translate(${cx}, ${y})`}>
-                <g
-                  className={`learn-gnode learn-agent-worker${isDone ? " is-done" : " is-working"}`}
-                  style={{ "--i": index + 2, "--delay": index } as CSSProperties}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={t("{name} — {status}. Click to toggle.", {
-                    name: worker.name,
-                    status: isDone ? t("done") : t("working"),
-                  })}
-                  aria-pressed={isDone}
-                  onClick={() => toggleWorker(worker.id)}
-                  onKeyDown={keyActivate(() => toggleWorker(worker.id))}
-                >
-                  <rect x={-w / 2} y={-h / 2} width={w} height={h} rx={6} />
-                  <circle
-                    className={`learn-agent-dot${isDone ? " is-done" : " is-working"}`}
-                    cx={-w / 2 + 16}
-                    cy={0}
-                    r={4}
-                  />
-                  <text className="learn-agent-name" x={-w / 2 + 28} y={-3}>
-                    {worker.name}
-                  </text>
-                  <text className="learn-agent-status" x={-w / 2 + 28} y={11}>
-                    {statusText}
-                  </text>
-                </g>
-              </g>
-            </g>
-          );
-        })}
-      </svg>
-      <div className="learn-demo-caption">
-        <span>
-          {t("You → Manager → workers · {n} of {total} done", {
-            n: AGENT_WORKERS.filter((w) => done[w.id]).length,
-            total: AGENT_WORKERS.length,
-          })}
-        </span>
-      </div>
     </div>
   );
 }

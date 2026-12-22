@@ -4,15 +4,11 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
-  Code2,
   LoaderCircle,
   Map as MapIcon,
-  RefreshCw,
-  Route,
   Search,
   Sparkles,
   Square,
-  Waypoints,
 } from "lucide-react";
 import {
   basename,
@@ -71,8 +67,6 @@ export function OverviewView({
   onOpenView,
   onOpenNode,
   onSelectFolder,
-  onReindex,
-  indexing,
   isMac,
   anyAgent,
   refreshTick,
@@ -155,7 +149,7 @@ export function OverviewView({
           b.symbolCount - a.symbolCount ||
           a.path.localeCompare(b.path),
       )
-      .slice(0, 8);
+      .slice(0, 5);
   }, [map]);
 
   const kindRows = useMemo(() => {
@@ -217,19 +211,6 @@ export function OverviewView({
             </button>
             <button type="button" className="btn btn-quiet" onClick={() => onOpenView("map")}>
               <MapIcon size={14} /> {t("Browse module map")}
-            </button>
-            <button type="button" className="btn btn-quiet" onClick={() => onOpenView("flow")}>
-              <Route size={14} /> {t("Trace a flow")}
-            </button>
-            <button
-              type="button"
-              className="btn btn-quiet"
-              onClick={onReindex}
-              disabled={indexing}
-              title={t("Rebuild the code graph from source")}
-            >
-              <RefreshCw size={13} className={indexing ? "spin" : ""} />
-              {indexing ? t("Indexing…") : t("Reindex")}
             </button>
           </div>
           {!anyAgent ? (
@@ -331,6 +312,115 @@ export function OverviewView({
           </section>
 
           <div className="ov-side">
+
+            <section className="ov-card">
+              <div className="ov-card-head">
+                <div>
+                  <div className="section-label">{t("Entry points")}</div>
+                  <div className="ov-card-sub">
+                    {t("Where execution starts · top files and hubs")}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sm ov-entry-all"
+                  onClick={() => onOpenView("entries")}
+                >
+                  {t("View all")} <ArrowRight size={12} />
+                </button>
+              </div>
+              {entryError && !entryData ? (
+                <div className="inline-error ov-inline">
+                  <AlertTriangle size={13} /> {entryError}
+                  <button type="button" className="link-btn" onClick={reloadEntries}>
+                    {t("Retry")}
+                  </button>
+                </div>
+              ) : entryLoading && !entryData ? (
+                <div className="ov-skel-list">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="ov-module-skel">
+                      <span className="skel skel-line" style={{ width: `${42 + ((i * 13) % 30)}%` }} />
+                      <span className="skel skel-line" style={{ width: 52 }} />
+                    </div>
+                  ))}
+                </div>
+              ) : entriesAllEmpty ? (
+                <div className="ov-empty">
+                  {t("No entry points detected yet. Reindex the project to refresh.")}
+                </div>
+              ) : (
+                <div className="ov-entry-groups">
+                  {overviewEntryFiles.length > 0 ? (
+                    <div className="ov-entry-group">
+                      <div className="ov-entry-group-label">{t("Start here")}</div>
+                      {overviewEntryFiles.map((row) => {
+                        const filePath = row.node.filePath || row.node.name;
+                        return (
+                          <button
+                            key={row.node.id}
+                            type="button"
+                            className="ov-entry-row"
+                            onClick={() => onOpenNode(row.node.id)}
+                            title={t("Open {path} in Symbol view", { path: filePath })}
+                          >
+                            <KindGlyph kind="file" size="xs" />
+                            <span className="ov-entry-main">
+                              <span className="ov-entry-name">{basename(filePath)}</span>
+                              <span className="ov-entry-sub">
+                                {entryFileMeta(row.callCount, row.reaches)}
+                              </span>
+                            </span>
+                            {row.isTest ? (
+                              <span className="entry-root-pill entry-root-pill--test">
+                                {rootKindLabel("test")}
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                  {overviewHubs.length > 0 ? (
+                    <div className="ov-entry-group">
+                      <div className="ov-entry-group-label">{t("Most depended on")}</div>
+                      {overviewHubs.map((hub) => (
+                        <button
+                          key={hub.node.id}
+                          type="button"
+                          className="ov-entry-row"
+                          onClick={() => onOpenNode(hub.node.id)}
+                          title={t("Open {name} in Symbol view", {
+                            name: hub.node.qualifiedName || hub.node.name,
+                          })}
+                        >
+                          <KindGlyph kind={hub.node.kind} size="xs" />
+                          <span className="ov-entry-main">
+                            <span className="ov-entry-name">
+                              {hub.node.qualifiedName || hub.node.name}
+                            </span>
+                            <span className="ov-entry-sub">
+                              {shortenPath(hub.node.filePath, 34)}:{hub.node.startLine}
+                            </span>
+                          </span>
+                          <span className="ov-entry-badge">{dependentsLabel(hub.dependents)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </section>
+
+          </div>
+        </div>
+
+        <details className="ov-more">
+          <summary className="ov-more-summary">
+            <span className="ov-more-title">{t("More project details")}</span>
+            <span className="ov-more-sub">{t("Explain coverage, symbol kinds and edge kinds")}</span>
+          </summary>
+          <div className="ov-grid ov-grid--more">
             {showExplainCard ? (
               <section className="ov-card ov-explain-card" aria-label={t("Explanations")}>
                 <div className="ov-card-head">
@@ -450,105 +540,6 @@ export function OverviewView({
 
             <section className="ov-card">
               <div className="ov-card-head">
-                <div>
-                  <div className="section-label">{t("Entry points")}</div>
-                  <div className="ov-card-sub">
-                    {t("Where execution starts · top files and hubs")}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-quiet btn-sm ov-entry-all"
-                  onClick={() => onOpenView("entries")}
-                >
-                  {t("View all")} <ArrowRight size={12} />
-                </button>
-              </div>
-              {entryError && !entryData ? (
-                <div className="inline-error ov-inline">
-                  <AlertTriangle size={13} /> {entryError}
-                  <button type="button" className="link-btn" onClick={reloadEntries}>
-                    {t("Retry")}
-                  </button>
-                </div>
-              ) : entryLoading && !entryData ? (
-                <div className="ov-skel-list">
-                  {[0, 1, 2, 3].map((i) => (
-                    <div key={i} className="ov-module-skel">
-                      <span className="skel skel-line" style={{ width: `${42 + ((i * 13) % 30)}%` }} />
-                      <span className="skel skel-line" style={{ width: 52 }} />
-                    </div>
-                  ))}
-                </div>
-              ) : entriesAllEmpty ? (
-                <div className="ov-empty">
-                  {t("No entry points detected yet. Reindex the project to refresh.")}
-                </div>
-              ) : (
-                <div className="ov-entry-groups">
-                  {overviewEntryFiles.length > 0 ? (
-                    <div className="ov-entry-group">
-                      <div className="ov-entry-group-label">{t("Start here")}</div>
-                      {overviewEntryFiles.map((row) => {
-                        const filePath = row.node.filePath || row.node.name;
-                        return (
-                          <button
-                            key={row.node.id}
-                            type="button"
-                            className="ov-entry-row"
-                            onClick={() => onOpenNode(row.node.id)}
-                            title={t("Open {path} in Symbol view", { path: filePath })}
-                          >
-                            <KindGlyph kind="file" size="xs" />
-                            <span className="ov-entry-main">
-                              <span className="ov-entry-name">{basename(filePath)}</span>
-                              <span className="ov-entry-sub">
-                                {entryFileMeta(row.callCount, row.reaches)}
-                              </span>
-                            </span>
-                            {row.isTest ? (
-                              <span className="entry-root-pill entry-root-pill--test">
-                                {rootKindLabel("test")}
-                              </span>
-                            ) : null}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                  {overviewHubs.length > 0 ? (
-                    <div className="ov-entry-group">
-                      <div className="ov-entry-group-label">{t("Most depended on")}</div>
-                      {overviewHubs.map((hub) => (
-                        <button
-                          key={hub.node.id}
-                          type="button"
-                          className="ov-entry-row"
-                          onClick={() => onOpenNode(hub.node.id)}
-                          title={t("Open {name} in Symbol view", {
-                            name: hub.node.qualifiedName || hub.node.name,
-                          })}
-                        >
-                          <KindGlyph kind={hub.node.kind} size="xs" />
-                          <span className="ov-entry-main">
-                            <span className="ov-entry-name">
-                              {hub.node.qualifiedName || hub.node.name}
-                            </span>
-                            <span className="ov-entry-sub">
-                              {shortenPath(hub.node.filePath, 34)}:{hub.node.startLine}
-                            </span>
-                          </span>
-                          <span className="ov-entry-badge">{dependentsLabel(hub.dependents)}</span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              )}
-            </section>
-
-            <section className="ov-card">
-              <div className="ov-card-head">
                 <div className="section-label">{t("Symbols by kind")}</div>
                 <span className="ov-card-count">{formatNumber(stats?.nodes)}</span>
               </div>
@@ -600,31 +591,7 @@ export function OverviewView({
               )}
             </section>
           </div>
-        </div>
-
-        <div className="ov-tips">
-          <div className="ov-tip">
-            <Waypoints size={14} />
-            <span>
-              <strong>{t("Graph")}</strong>{" "}
-              {t("— click any node to refocus; toggle 2-hop to see callers of callers.")}
-            </span>
-          </div>
-          <div className="ov-tip">
-            <Code2 size={14} />
-            <span>
-              <strong>{t("Symbol")}</strong>{" "}
-              {t("— source with highlighted span, callers and callees on either side.")}
-            </span>
-          </div>
-          <div className="ov-tip">
-            <Search size={14} />
-            <span>
-              <strong>{shortcut}</strong>{" "}
-              {t("— jump to any symbol from anywhere; press it again to search again.")}
-            </span>
-          </div>
-        </div>
+        </details>
       </div>
     </div>
   );

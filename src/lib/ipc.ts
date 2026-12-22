@@ -41,6 +41,8 @@ import type {
   NodeRef,
   OpenPullRequest,
   PathResult,
+  PrReviewEvent,
+  PrReviewOutcome,
   ProjectInfo,
   ReviewCommit,
   ReviewDiffPayload,
@@ -177,6 +179,13 @@ export const getPrOverviewAnnotation = (
   });
 
 export const listWorktrees = () => invoke<WorktreeInfo[]>("list_worktrees", {});
+/** Create a new linked git worktree under .worktrees/ for a branch. */
+export const createWorktree = (slug: string, branch: string, baseBranch?: string | null) =>
+  invoke<WorktreeInfo>("create_agent_worktree", {
+    slug,
+    branch,
+    baseBranch: baseBranch ?? null,
+  });
 export const getWorktreeDiff = (worktreePath: string) =>
   invoke<WorktreeChangedFile[]>("get_worktree_diff", { worktreePath });
 export const commitAndPushWorktree = (opts: {
@@ -186,7 +195,23 @@ export const commitAndPushWorktree = (opts: {
   createPr: boolean;
   prTitle?: string | null;
   prBody?: string | null;
+  /** Base branch for the PR (e.g. "main"); defaults to the repository default branch. */
+  baseBranch?: string | null;
+  draft?: boolean;
+  labels?: string[];
+  reviewers?: string[];
 }) => invoke<WorktreeSyncResult>("commit_and_push_worktree", { ...opts });
+/** Submit a review on the GitHub PR for this worktree's branch (`gh pr review`). */
+export const submitPrReview = (
+  worktreePath: string,
+  event: PrReviewEvent,
+  body?: string | null,
+) =>
+  invoke<PrReviewOutcome>("submit_pr_review", {
+    worktreePath,
+    event,
+    body: body ?? null,
+  });
 /** Branch-level changes in a worktree relative to its base branch (default: auto-detected main/master). */
 export const getReviewDiff = (worktreePath: string, baseBranch?: string | null) =>
   invoke<ReviewDiffPayload>("get_review_diff", { worktreePath, baseBranch: baseBranch ?? null });

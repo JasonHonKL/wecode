@@ -9,6 +9,7 @@ import {
   AlertCircle,
   Braces,
   Check,
+  ChevronRight,
   Languages,
   Monitor,
   Moon,
@@ -232,15 +233,15 @@ export function SettingsPage({
         </header>
 
         <div className="settings-modal-body">
-          {/* 1. Coding agent */}
+          {/* 1. Agent + model override */}
           <section className="settings-section" aria-labelledby="settings-agent-heading">
             <div className="settings-section-head">
               <div className="settings-section-headtext">
                 <h3 id="settings-agent-heading" className="settings-section-title">
-                  {t("Coding agent")}
+                  {t("Agent")}
                 </h3>
                 <p className="settings-section-desc">
-                  {t("Choose which local CLI powers Explain and Ask. It runs locally and only reads your code.")}
+                  {t("Choose the local CLI for Explain and Ask.")}
                 </p>
               </div>
               <button
@@ -255,12 +256,10 @@ export function SettingsPage({
               </button>
             </div>
 
-            <div className="settings-agent-list" role="radiogroup" aria-label={t("Coding agent")}>
+            <div className="settings-agent-grid" role="radiogroup" aria-label={t("Coding agent")}>
               {agentRows.map((row) => {
                 const isSelected = selectedAgent === row.id;
                 const disabled = !row.installed || pendingAgents;
-                const rawModel = (settings.models?.[row.id] ?? "").trim();
-                const model = rawModel.toLowerCase() === "default" ? "" : rawModel;
                 const Icon = row.Icon;
                 return (
                   <button
@@ -268,7 +267,7 @@ export function SettingsPage({
                     type="button"
                     role="radio"
                     aria-checked={isSelected}
-                    className={`settings-agent-row${isSelected ? " is-selected" : ""}`}
+                    className={`settings-agent-card${isSelected ? " is-selected" : ""}`}
                     disabled={disabled}
                     onClick={() => {
                       if (!isSelected && !disabled) void onChooseAgent(row.id);
@@ -279,25 +278,17 @@ export function SettingsPage({
                       <Icon size={15} />
                     </span>
                     <span className="settings-agent-main">
-                      <span className="settings-agent-name-row">
-                        <span className="settings-agent-name">{row.name}</span>
-                        {row.installed ? (
-                          <span className="settings-agent-status is-ok">
-                            <Check size={12} /> {t("Installed")}
-                            {row.version ? ` · ${row.version}` : ""}
-                          </span>
-                        ) : pendingAgents ? (
-                          <span className="settings-agent-status">{t("Checking…")}</span>
-                        ) : (
-                          <span className="settings-agent-status is-missing">{t("Not found")}</span>
-                        )}
-                      </span>
-                      <span className="settings-agent-meta">
-                        {t("Model:")}{" "}
-                        <span className={`settings-agent-model${model ? " is-set" : ""}`}>
-                          {model || t("CLI default")}
+                      <span className="settings-agent-name">{row.name}</span>
+                      {row.installed ? (
+                        <span className="settings-agent-status is-ok">
+                          <Check size={12} /> {t("Installed")}
+                          {row.version ? ` · ${row.version}` : ""}
                         </span>
-                      </span>
+                      ) : pendingAgents ? (
+                        <span className="settings-agent-status">{t("Checking…")}</span>
+                      ) : (
+                        <span className="settings-agent-status is-missing">{t("Not found")}</span>
+                      )}
                     </span>
                     <span
                       className={`settings-radio${isSelected ? " is-selected" : ""}`}
@@ -322,49 +313,49 @@ export function SettingsPage({
             ) : null}
             {!pendingAgents && installedCount === 0 && !agentsError ? (
               <p className="settings-note">
-                {t("No coding-agent CLI was found on your PATH. Install Claude Code, Codex, or opencode, then refresh.")}
+                {t(
+                  "No coding-agent CLI was found on your PATH. Install Claude Code, Codex, or opencode, then refresh.",
+                )}
               </p>
             ) : null}
-          </section>
 
-          {/* 2. Model */}
-          <section className="settings-section" aria-labelledby="settings-model-heading">
-            <div className="settings-section-head">
-              <div className="settings-section-headtext">
-                <h3 id="settings-model-heading" className="settings-section-title">
+            <div className="settings-model-block">
+              <div className="settings-model-head">
+                <h4 id="settings-model-heading" className="settings-subheading">
                   {t("Model")}
-                </h3>
-                <p className="settings-section-desc">
-                  {selectedAgent
-                    ? t("Model used by {agent} for Explain and Ask.", { agent: selectedAgentName })
-                    : t("Choose a model once an installed coding agent is selected.")}
+                  {selectedAgent ? (
+                    <span className="settings-subheading-meta">{selectedAgentName}</span>
+                  ) : null}
+                </h4>
+                <p className="settings-row-help">
+                  {t("Used for Explain, Ask, and agent rules.")}
                 </p>
               </div>
+              {selectedAgent ? (
+                <ModelCombobox
+                  key={selectedAgent}
+                  agent={selectedAgent}
+                  agentName={selectedAgentName}
+                  storedValue={settings.models?.[selectedAgent] ?? ""}
+                  onUpdateSettings={onUpdateSettings}
+                />
+              ) : (
+                <p className="settings-note settings-note--tight">
+                  {t("Select an installed coding agent above to configure its model.")}
+                </p>
+              )}
             </div>
-            {selectedAgent ? (
-              <ModelCombobox
-                key={selectedAgent}
-                agent={selectedAgent}
-                agentName={selectedAgentName}
-                storedValue={settings.models?.[selectedAgent] ?? ""}
-                onUpdateSettings={onUpdateSettings}
-              />
-            ) : (
-              <p className="settings-note">
-                {t("Select an installed coding agent above to configure its model.")}
-              </p>
-            )}
           </section>
 
-          {/* 3. Interface */}
-          <section className="settings-section" aria-labelledby="settings-interface-heading">
+          {/* 2. Appearance */}
+          <section className="settings-section" aria-labelledby="settings-appearance-heading">
             <div className="settings-section-head">
               <div className="settings-section-headtext">
-                <h3 id="settings-interface-heading" className="settings-section-title">
-                  {t("Interface")}
+                <h3 id="settings-appearance-heading" className="settings-section-title">
+                  {t("Appearance")}
                 </h3>
                 <p className="settings-section-desc">
-                  {t("Adjust how WeCode looks and how projects open. Changes save automatically.")}
+                  {t("Language, theme, text size, and calm mode.")}
                 </p>
               </div>
             </div>
@@ -378,7 +369,7 @@ export function SettingsPage({
                       {t("Language")}
                     </span>
                     <span className="settings-row-help">
-                      {t("Applies to the interface and agent explanations.")}
+                      {t("Interface and explanation language.")}
                     </span>
                   </div>
                   <div
@@ -418,7 +409,7 @@ export function SettingsPage({
                       {t("Theme")}
                     </span>
                     <span className="settings-row-help">
-                      {t("Color theme for the workspace. System follows your OS light or dark appearance.")}
+                      {t("Choose a look, or follow your system.")}
                     </span>
                   </div>
                   <div
@@ -477,7 +468,7 @@ export function SettingsPage({
                     <span className="settings-row-label" id="settings-text-size-label">
                       {t("Text size")}
                     </span>
-                    <span className="settings-row-help">{t("Base text size across the workspace.")}</span>
+                    <span className="settings-row-help">{t("Base text size across WeCode.")}</span>
                   </div>
                   <div
                     className="settings-seg"
@@ -508,33 +499,11 @@ export function SettingsPage({
               <div className="settings-row-block">
                 <div className="settings-row">
                   <div className="settings-row-text">
-                    <span className="settings-row-label" id="settings-reduce-motion-label">
-                      {t("Reduce motion")}
-                    </span>
-                    <span className="settings-row-help">{t("Turn off animations and transitions")}</span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={reduceMotion}
-                    aria-labelledby="settings-reduce-motion-label"
-                    className={`settings-switch${reduceMotion ? " is-on" : ""}`}
-                    onClick={() => void saveUi("reduceMotion", { reduceMotion: !reduceMotion })}
-                  >
-                    <span className="settings-switch-knob" aria-hidden="true" />
-                  </button>
-                </div>
-                {renderUiError("reduceMotion", t("reduce motion"))}
-              </div>
-
-              <div className="settings-row-block">
-                <div className="settings-row">
-                  <div className="settings-row-text">
                     <span className="settings-row-label" id="settings-calm-mode-label">
-                      {t("Calm mode (ADHD-friendly)")}
+                      {t("Calm mode")}
                     </span>
                     <span className="settings-row-help">
-                      {t("Quieter surfaces, less motion, and always-visible tab names.")}
+                      {t("Quieter surfaces, less motion, clearer labels.")}
                     </span>
                   </div>
                   <button
@@ -550,53 +519,96 @@ export function SettingsPage({
                 </div>
                 {renderUiError("calmMode", t("calm mode"))}
               </div>
+            </div>
 
-              <div className="settings-row-block">
-                <label className="settings-row" htmlFor="settings-default-view">
-                  <span className="settings-row-text">
-                    <span className="settings-row-label">{t("Default view")}</span>
-                    <span className="settings-row-help">{t("View opened when you enter a project.")}</span>
+            {/* Secondary appearance options stay collapsed so the dialog opens short. */}
+            <details className="settings-more">
+              <summary className="settings-more-summary">
+                <ChevronRight size={14} className="settings-more-chevron" aria-hidden="true" />
+                <span className="settings-more-text">
+                  <span className="settings-more-title">{t("More appearance options")}</span>
+                  <span className="settings-more-hint">
+                    {t("Motion, default view, and panel widths.")}
                   </span>
-                  <select
-                    id="settings-default-view"
-                    className="settings-select"
-                    value={defaultView}
-                    onChange={(ev) => {
-                      const value = ev.target.value as DefaultViewSetting;
-                      if (value !== defaultView) void saveUi("defaultView", { defaultView: value });
-                    }}
-                  >
-                    {VIEW_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {t(opt.label)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {renderUiError("defaultView", t("default view"))}
-              </div>
-
-              <div className="settings-row-block">
-                <div className="settings-row">
-                  <div className="settings-row-text">
-                    <span className="settings-row-label">{t("Panel widths")}</span>
-                    <span className="settings-row-help">
-                      {t("Restore the sidebar and inspector to their default widths.")}
-                    </span>
-                  </div>
-                  <div className="settings-reset-group">
-                    {widthsReset ? (
-                      <span className="settings-saved" aria-live="polite">
-                        <Check size={13} /> {t("Reset")}
+                </span>
+              </summary>
+              <div className="settings-rows settings-more-body">
+                <div className="settings-row-block">
+                  <div className="settings-row">
+                    <div className="settings-row-text">
+                      <span className="settings-row-label" id="settings-reduce-motion-label">
+                        {t("Reduce motion")}
                       </span>
-                    ) : null}
-                    <button type="button" className="settings-btn" onClick={resetPanelWidths}>
-                      <RotateCcw size={13} /> {t("Reset panel widths")}
+                      <span className="settings-row-help">
+                        {t("Turn off animations and transitions")}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={reduceMotion}
+                      aria-labelledby="settings-reduce-motion-label"
+                      className={`settings-switch${reduceMotion ? " is-on" : ""}`}
+                      onClick={() =>
+                        void saveUi("reduceMotion", { reduceMotion: !reduceMotion })
+                      }
+                    >
+                      <span className="settings-switch-knob" aria-hidden="true" />
                     </button>
+                  </div>
+                  {renderUiError("reduceMotion", t("reduce motion"))}
+                </div>
+
+                <div className="settings-row-block">
+                  <label className="settings-row" htmlFor="settings-default-view">
+                    <span className="settings-row-text">
+                      <span className="settings-row-label">{t("Default view")}</span>
+                      <span className="settings-row-help">
+                        {t("View opened when you enter a project.")}
+                      </span>
+                    </span>
+                    <select
+                      id="settings-default-view"
+                      className="settings-select"
+                      value={defaultView}
+                      onChange={(ev) => {
+                        const value = ev.target.value as DefaultViewSetting;
+                        if (value !== defaultView)
+                          void saveUi("defaultView", { defaultView: value });
+                      }}
+                    >
+                      {VIEW_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {t(opt.label)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {renderUiError("defaultView", t("default view"))}
+                </div>
+
+                <div className="settings-row-block">
+                  <div className="settings-row">
+                    <div className="settings-row-text">
+                      <span className="settings-row-label">{t("Panel widths")}</span>
+                      <span className="settings-row-help">
+                        {t("Restore the sidebar and inspector to their default widths.")}
+                      </span>
+                    </div>
+                    <div className="settings-reset-group">
+                      {widthsReset ? (
+                        <span className="settings-saved" aria-live="polite">
+                          <Check size={13} /> {t("Reset")}
+                        </span>
+                      ) : null}
+                      <button type="button" className="settings-btn" onClick={resetPanelWidths}>
+                        <RotateCcw size={13} /> {t("Reset panel widths")}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            </details>
           </section>
         </div>
       </div>

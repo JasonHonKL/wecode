@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Check, Code2, FileCode, Network } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, Code2, FileCode, Network, StickyNote } from "lucide-react";
 import { kindLabel } from "../../lib/format";
 import { fetchNodeDetail } from "../../lib/nodes";
 import { changeKindLabel } from "../../lib/prReview";
@@ -13,6 +13,8 @@ import type {
 import { KindGlyph } from "../KindGlyph";
 import { PathText } from "../PathText";
 import { ChangePurpose } from "./ChangePurpose";
+import { ReviewNotes } from "./ReviewNotes";
+import { useDismiss } from "./overlayHooks";
 
 interface ReviewDetailProps {
   worktreePath: string;
@@ -25,6 +27,10 @@ interface ReviewDetailProps {
   /** Opens the symbol in the full program graph (Graph view). */
   onOpenInGraph: (id: string) => void;
   onOpenPreview: (filePath: string, line?: number | null, endLine?: number | null) => void;
+  /** Private note saved locally for this symbol ("" when none). */
+  note?: string;
+  /** Persists the private note ("" deletes it). */
+  onSaveNote?: (next: string) => void;
   liveRecord?: { symbolId: string; record: AnnotationRecord; tick: number } | null;
   onRecord?: (symbolId: string, record: AnnotationRecord) => void;
   agents: AgentInfo[];
@@ -38,7 +44,7 @@ interface ReviewDetailProps {
 
 type MainIndexState = "checking" | "available" | "missing";
 
-/** Detail card for the focused changed symbol: header/actions, AI purpose, and line diff. */
+/** Detail card for the focused changed symbol: header/actions, private note, AI purpose, and line diff. */
 export function ReviewDetail({
   worktreePath,
   baseBranch = null,
@@ -48,6 +54,8 @@ export function ReviewDetail({
   onOpenSymbol,
   onOpenInGraph,
   onOpenPreview,
+  note = "",
+  onSaveNote,
   liveRecord = null,
   onRecord,
   agents,
@@ -61,10 +69,14 @@ export function ReviewDetail({
   const { t, lang } = useI18n();
   const node = symbol.node;
   const [mainIndex, setMainIndex] = useState<MainIndexState>("checking");
+  const [openMenu, setOpenMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  useDismiss(openMenu, () => setOpenMenu(false), menuRef);
 
   // Lazily check whether this symbol exists in the main checkout's index.
   useEffect(() => {
     let alive = true;
+    setOpenMenu(false);
     setMainIndex("checking");
     fetchNodeDetail(node.id)
       .then(() => {
@@ -77,6 +89,11 @@ export function ReviewDetail({
       alive = false;
     };
   }, [node.id, symbol.change, refreshTick]);
+
+  // Close the small Open menu when the focused symbol changes.
+  useEffect(() => {
+    setOpenMenu(false);
+  }, [node.id]);
 
   const title = node.qualifiedName || node.name;
   const openSymbol = () => onOpenPreview(node.filePath, node.startLine, node.endLine);
@@ -100,6 +117,11 @@ export function ReviewDetail({
               <span className="review-add">+{symbol.additions}</span>{" "}
               <span className="review-del">−{symbol.deletions}</span>
             </span>
+            {note ? (
+              <span className="review-detail-note-flag" title={t("This change has a private note")}>
+                <StickyNote size={11} aria-hidden="true" /> {t("Note")}
+              </span>
+            ) : null}
           </div>
           <div className="review-detail-loc">
             <PathText
@@ -147,24 +169,46 @@ export function ReviewDetail({
             <FileCode size={13} aria-hidden="true" /> {t("Open file")}
           </button>
           {mainIndex === "available" ? (
-            <>
+            <div className="review-open-menu-wrap" ref={menuRef}>
               <button
                 type="button"
-                className="btn btn-quiet btn-sm"
-                onClick={() => onOpenSymbol(node.id)}
-                title={t("Open this symbol in Symbol view (current checkout)")}
+                className="btn btn-quiet btn-sm review-open-menu-btn"
+                aria-haspopup="menu"
+                aria-expanded={openMenu}
+                onClick={() => setOpenMenu((v) => !v)}
+                title={t("Open elsewhere")}
               >
-                <Code2 size={13} aria-hidden="true" /> {t("Open in Symbol view")}
+                {t("Open")} <ChevronDown size={12} aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                className="btn btn-quiet btn-sm"
-                onClick={() => onOpenInGraph(node.id)}
-                title={t("See this symbol in the full program graph")}
-              >
-                <Network size={13} aria-hidden="true" /> {t("Open in full graph")}
-              </button>
-            </>
+              {openMenu ? (
+                <div className="popover review-open-menu" role="menu" aria-label={t("Open elsewhere")}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setOpenMenu(false);
+                      onOpenSymbol(node.id);
+                    }}
+                    title={t("Open this symbol in Symbol view (current checkout)")}
+                  >
+                    <Code2 size={13} aria-hidden="true" /> {t("Open in Symbol view")}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setOpenMenu(false);
+                      onOpenInGraph(node.id);
+                    }}
+                    title={t("See this symbol in the full program graph")}
+                  >
+                    <Network size={13} aria-hidden="true" /> {t("Open in full graph")}
+                  </button>
+                </div>
+              ) : null}
+            </div>
           ) : mainIndex === "missing" ? (
             <span className="review-mainindex-note">
               {t("Not in the main index yet — use Open file")}
@@ -172,6 +216,10 @@ export function ReviewDetail({
           ) : null}
         </div>
       </header>
+
+      {onSaveNote ? (
+        <ReviewNotes key={`${node.id}:${node.filePath}`} note={note} onSave={onSaveNote} />
+      ) : null}
 
       <ChangePurpose
         key={`${worktreePath}:${node.id}:${lang}:${baseBranch ?? "auto"}`}

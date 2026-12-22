@@ -12,6 +12,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronRight,
+  Copy,
   ExternalLink,
   GitPullRequest,
   Info,
@@ -31,16 +33,25 @@ import {
   cancelExplain,
   commitAndPushWorktree,
   getReviewRules,
+  listReviewBranches,
   runReviewChecks,
   validateReview,
 } from "../../lib/ipc";
 import {
   buildPrDescription,
   changeKindLabel,
+  copyTextToClipboard,
   defaultCommitMessage,
   defaultPrTitle,
+  findFlagLikeListEntry,
+  parseCsvList,
+  parseReviewerList,
+  resultPrNumber,
   shortHash,
+  validateOptionalBaseBranch,
+  worktreeSyncSummary,
 } from "../../lib/prReview";
+import { refreshOpenPrs } from "../../lib/pullRequests";
 import {
   resultKindLabel,
   summarizeValidation,
@@ -57,6 +68,7 @@ import type {
   WorktreeSyncResult,
 } from "../../types/wire";
 import { KindGlyph } from "../KindGlyph";
+import { trapTabKey } from "./overlayHooks";
 
 interface ReviewCreatePrProps {
   worktree: WorktreeInfo;
@@ -71,12 +83,17 @@ interface ReviewCreatePrProps {
   agentsError: string | null;
   selectedAgent: AgentId | null;
   model: string | null;
+  /** Local review notes to include in the prefilled PR description. */
+  notes?: { label: string; text: string }[];
+  /** Fresh AI PR-purpose summary to include in the prefilled description (optional). */
+  purposeText?: string | null;
   onClose: () => void;
   onOpenRules: () => void;
   onDone: () => void;
 }
 
 type WizardStep = "summary" | "validate" | "create" | "done";
+type CreateIntent = "pr" | "push" | "commit";
 
 const STEP_ITEMS: { key: Exclude<WizardStep, "done">; num: string; label: string }[] = [
   { key: "summary", num: "1", label: "Summary" },
@@ -136,8 +153,25 @@ function RuleResultRow({ result }: { result: RuleResult }) {
   );
 }
 
+function SymbolRow({ symbol }: { symbol: SymbolChange }) {
+  return (
+    <li className="review-wiz-symbol">
+      <KindGlyph kind={symbol.node.kind} size="xs" />
+      <span
+        className="review-wiz-symbol-name"
+        title={symbol.node.qualifiedName || symbol.node.name}
+      >
+        {symbol.node.qualifiedName || symbol.node.name}
+      </span>
+      <span className={`review-gbadge is-${symbol.change}`}>
+        {changeKindLabel(symbol.change)}
+      </span>
+    </li>
+  );
+}
+
 /**
- * ADHD-friendly Create PR wizard: Summary → Validate (rules) → Create PR → Done.
+ * ADHD-friendly Create PR wizard: Summary → Validate (rules) → Create → Done.
  * Validation gates the PR step unless the user explicitly overrides failures.
  */
 export function ReviewCreatePr({
@@ -152,6 +186,8 @@ export function ReviewCreatePr({
   agentsError,
   selectedAgent,
   model,
+  notes,
+  purposeText = null,
   onClose,
   onOpenRules,
   onDone,
@@ -188,6 +224,26 @@ export function ReviewCreatePr({
     [rules],
   );
 
+  // Branch suggestions for the optional PR base branch input.
+  const [branchOptions, setBranchOptions] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    listReviewBranches(worktree.path)
+      .then((list) => {
+        if (!alive) return;
+        const clean = (Array.isArray(list) ? list : [])
+          .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+          .map((b) => b.trim());
+        setBranchOptions(Array.from(new Set(clean)).slice(0, 80));
+      })
+      .catch(() => {
+        // Suggestions are optional — free text still works.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [worktree.path]);
+
   // Validation state
   const [validation, setValidation] = useState<ReviewValidation | null>(null);
   const [validating, setValidating] = useState(false);
@@ -199,16 +255,23 @@ export function ReviewCreatePr({
   const validateSeqRef = useRef(0);
 
   // Create form state
+  const [intent, setIntent] = useState<CreateIntent>("pr");
   const [commitMessage, setCommitMessage] = useState("");
   const [prTitle, setPrTitle] = useState("");
   const [prBody, setPrBody] = useState("");
-  const [push, setPush] = useState(true);
-  const [createPr, setCreatePr] = useState(true);
+  const [descOpen, setDescOpen] = useState(false);
+  const [baseInput, setBaseInput] = useState(effectiveBase);
+  const [draft, setDraft] = useState(false);
+  const [labelsInput, setLabelsInput] = useState("");
+  const [reviewersInput, setReviewersInput] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedPr, setSubmittedPr] = useState(false);
   const [result, setResult] = useState<WorktreeSyncResult | null>(null);
   const [openUrlError, setOpenUrlError] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
 
   const panelRef = useRef<HTMLDivElement | null>(null);
 
@@ -227,6 +290,14 @@ export function ReviewCreatePr({
     };
   }, []);
 
+  // Clear the "Copied" timer if the modal closes.
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    },
+    [],
+  );
+
   // Cancel an in-flight validation when the modal unmounts.
   useEffect(
     () => () => {
@@ -244,7 +315,8 @@ export function ReviewCreatePr({
   const agentLabel = selectedAgent
     ? agents.find((a) => a.id === selectedAgent)?.name || agentDisplayName(selectedAgent)
     : null;
-  const prRequested = push && createPr;
+  const prRequested = intent === "pr";
+  const push = intent === "pr" || intent === "push";
   const counts = useMemo(() => summarizeValidation(validation?.results), [validation]);
   const blocked = Boolean(validation && (validation.passed === false || counts.failed > 0));
   const canProceed = Boolean(validation) && !validating && (!blocked || override);
@@ -253,6 +325,15 @@ export function ReviewCreatePr({
     (rules !== null
       ? rules.filter((r) => r.enabled).length === 0
       : validation !== null && validation.results.length === 0);
+
+  const validationResults = validation?.results ?? [];
+  const attentionResults = validationResults.filter(
+    (r) => r.status === "fail" || r.status === "warn",
+  );
+  const passedResults = validationResults.filter((r) => r.status === "pass");
+  const skippedResults = validationResults.filter(
+    (r) => r.status !== "fail" && r.status !== "warn" && r.status !== "pass",
+  );
 
   const cancelActiveValidation = () => {
     validateSeqRef.current += 1;
@@ -387,36 +468,62 @@ export function ReviewCreatePr({
         reviewedTotal,
         results: validation.results,
         base: effectiveBase,
+        purposeText: purposeText ?? null,
+        notes: notes ?? [],
       }),
     );
-    setPush(true);
-    setCreatePr(true);
+    setIntent("pr");
+    setDescOpen(false);
+    setBaseInput(effectiveBase);
+    setDraft(false);
+    setLabelsInput("");
+    setReviewersInput("");
     setFormError(null);
     setOpenUrlError(null);
+    setCopyError(null);
+    setCopied(false);
     setStep("create");
   };
 
-  const actionLabel = isDirty
-    ? push
-      ? prRequested
-        ? t("Commit, push & create PR")
-        : t("Commit & push")
+  const actionLabel = !prRequested
+    ? intent === "push"
+      ? isDirty
+        ? t("Commit & push")
+        : t("Push branch")
       : t("Commit changes")
-    : prRequested
-      ? t("Push & create PR")
-      : push
-        ? t("Push branch")
-        : t("Commit changes");
+    : isDirty
+      ? t("Commit, push & create PR")
+      : t("Push & create PR");
 
   const handleSubmit = async () => {
     if (submitting) return;
-    if (prRequested && !prTitle.trim()) {
-      setFormError(t("Add a PR title"));
+    if (prRequested) {
+      if (!prTitle.trim()) {
+        setFormError(t("Add a PR title"));
+        return;
+      }
+      if (findFlagLikeListEntry(labelsInput)) {
+        setFormError(t("Labels can’t start with “-”."));
+        return;
+      }
+      if (findFlagLikeListEntry(reviewersInput)) {
+        setFormError(t("Reviewers can’t start with “-”."));
+        return;
+      }
+      const baseError = validateOptionalBaseBranch(baseInput);
+      if (baseError) {
+        setFormError(baseError);
+        return;
+      }
+    }
+    if (!push && !isDirty) {
+      setFormError(t("Nothing to commit or push."));
       return;
     }
     setFormError(null);
-    setSubmitting(true);
     setOpenUrlError(null);
+    setCopyError(null);
+    setSubmitting(true);
     setSubmittedPr(prRequested);
     try {
       const res = await commitAndPushWorktree({
@@ -426,9 +533,15 @@ export function ReviewCreatePr({
         createPr: prRequested,
         prTitle: prRequested ? prTitle.trim() || null : null,
         prBody: prRequested ? prBody.trim() || null : null,
+        baseBranch: prRequested ? baseInput.trim() || effectiveBase : null,
+        draft: prRequested ? draft : false,
+        labels: prRequested ? parseCsvList(labelsInput) : [],
+        reviewers: prRequested ? parseReviewerList(reviewersInput) : [],
       });
       setResult(res);
       setStep("done");
+      // Keep the Review toolbar's PR chip and the Pull requests panel fresh.
+      void refreshOpenPrs();
     } catch (e) {
       setFormError(errMsg(e));
     } finally {
@@ -447,6 +560,10 @@ export function ReviewCreatePr({
   };
 
   const onBackdropKeyDown = (ev: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (ev.key === "Tab") {
+      if (trapTabKey(panelRef.current, ev.shiftKey)) ev.preventDefault();
+      return;
+    }
     if (ev.key !== "Escape" || ev.defaultPrevented) return;
     ev.preventDefault();
     ev.stopPropagation();
@@ -464,7 +581,35 @@ export function ReviewCreatePr({
     }
   };
 
+  const handleCopyUrl = async () => {
+    const prUrl = result?.prUrl;
+    if (!prUrl) return;
+    const ok = await copyTextToClipboard(prUrl);
+    if (!ok) {
+      setCopyError(t("Couldn’t copy the URL — select it and copy manually."));
+      return;
+    }
+    setCopyError(null);
+    setCopied(true);
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => {
+      copiedTimerRef.current = null;
+      setCopied(false);
+    }, 2000);
+  };
+
   const prUrl = result?.prUrl ?? null;
+  const prNum = resultPrNumber(result);
+  const descPreview = prBody
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .slice(0, 3)
+    .join("\n");
+  const passedChecksLabel =
+    passedResults.length > 0
+      ? t("Passed checks ({n})", { n: passedResults.length })
+      : t("{n} skipped", { n: skippedResults.length });
 
   return (
     <div
@@ -488,38 +633,56 @@ export function ReviewCreatePr({
               <h2 id="review-wiz-title" className="review-wiz-title">
                 {t("Create pull request")}
               </h2>
-              <span className="review-wiz-branch" title={branch}>
-                {branch}
-              </span>
             </div>
-            <div className="review-wiz-steps" aria-label={t("Create PR steps")}>
-              {STEP_ITEMS.map((item, idx) => {
-                const n = idx + 1;
-                const state =
-                  stepNumber === 4 || stepNumber > n
-                    ? "done"
-                    : stepNumber === n
-                      ? "current"
-                      : "todo";
-                return (
-                  <Fragment key={item.key}>
-                    {idx > 0 ? (
-                      <span className="review-wiz-step-sep" aria-hidden="true">
-                        ·
+            <div className="review-wiz-head-meta">
+              <div className="review-wiz-head-compare" title={t("Branch comparison")}>
+                <code className="review-wiz-base-name" title={effectiveBase}>
+                  {effectiveBase}
+                </code>
+                <span className="review-wiz-compare-arrow" aria-hidden="true">
+                  ←
+                </span>
+                <code className="review-wiz-branch" title={branch}>
+                  {branch}
+                </code>
+                <span className="review-worktree-head" title={`HEAD ${worktree.head}`}>
+                  {shortHash(worktree.head)}
+                </span>
+                {isDirty ? (
+                  <span className="review-wiz-dirty">
+                    {tCount(dirtyCount, "{n} uncommitted file", "{n} uncommitted files")}
+                  </span>
+                ) : null}
+              </div>
+              <div className="review-wiz-steps" aria-label={t("Create PR steps")}>
+                {STEP_ITEMS.map((item, idx) => {
+                  const n = idx + 1;
+                  const state =
+                    stepNumber === 4 || stepNumber > n
+                      ? "done"
+                      : stepNumber === n
+                        ? "current"
+                        : "todo";
+                  return (
+                    <Fragment key={item.key}>
+                      {idx > 0 ? (
+                        <span className="review-wiz-step-sep" aria-hidden="true">
+                          ·
+                        </span>
+                      ) : null}
+                      <span
+                        className={`review-wiz-step is-${state}`}
+                        aria-current={state === "current" ? "step" : undefined}
+                      >
+                        <span className="review-wiz-step-num" aria-hidden="true">
+                          {state === "done" ? <Check size={10} /> : item.num}
+                        </span>
+                        <span>{t(item.label)}</span>
                       </span>
-                    ) : null}
-                    <span
-                      className={`review-wiz-step is-${state}`}
-                      aria-current={state === "current" ? "step" : undefined}
-                    >
-                      <span className="review-wiz-step-num" aria-hidden="true">
-                        {state === "done" ? <Check size={10} /> : item.num}
-                      </span>
-                      <span>{t(item.label)}</span>
-                    </span>
-                  </Fragment>
-                );
-              })}
+                    </Fragment>
+                  );
+                })}
+              </div>
             </div>
           </div>
           <button
@@ -539,22 +702,6 @@ export function ReviewCreatePr({
           {step === "summary" ? (
             <div className="review-wiz-summary">
               <div className="review-wiz-card">
-                <div className="review-wiz-branch-line">
-                  <span className="review-wiz-compare">
-                    <span className="review-wiz-side-label">{t("compare")}</span>
-                    <span className="review-wiz-branch-name" title={branch}>
-                      {branch}
-                    </span>
-                  </span>
-                  <span className="review-worktree-head" title={`HEAD ${worktree.head}`}>
-                    {shortHash(worktree.head)}
-                  </span>
-                  <ArrowRight size={13} className="review-wiz-arrow" aria-hidden="true" />
-                  <span className="review-wiz-base" title={t("Base branch")}>
-                    <span className="review-wiz-side-label">{t("base")}</span>{" "}
-                    <strong>{effectiveBase}</strong>
-                  </span>
-                </div>
                 <div className="review-wiz-count-line">
                   <span>
                     {tCount(filesCount, "{n} file changed", "{n} files changed")} ·{" "}
@@ -586,39 +733,63 @@ export function ReviewCreatePr({
                       total: reviewedTotal,
                     })}
                   </span>
-                  <span className="review-wiz-hint">
-                    {t("Optional — you can create the PR before reviewing everything.")}
-                  </span>
+                  {reviewedTotal > 0 ? (
+                    <div
+                      className="review-progress-track"
+                      role="progressbar"
+                      aria-label={t("Review progress")}
+                      aria-valuemin={0}
+                      aria-valuemax={reviewedTotal}
+                      aria-valuenow={reviewedCount}
+                    >
+                      <div
+                        className="review-progress-fill"
+                        style={{
+                          width: `${Math.round(
+                            (Math.min(reviewedCount, reviewedTotal) / reviewedTotal) * 100,
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  ) : null}
                 </div>
+                <p className="review-wiz-hint">
+                  {t("Optional — you can create the PR before reviewing everything.")}
+                </p>
               </div>
 
               {symbols.length > 0 ? (
                 <div className="review-wiz-symbols-block">
                   <div className="review-subhead">{t("Changed symbols")}</div>
                   <ul className="review-wiz-symbol-grid">
-                    {symbols.slice(0, 8).map((s) => (
-                      <li key={s.node.id} className="review-wiz-symbol">
-                        <KindGlyph kind={s.node.kind} size="xs" />
-                        <span
-                          className="review-wiz-symbol-name"
-                          title={s.node.qualifiedName || s.node.name}
-                        >
-                          {s.node.qualifiedName || s.node.name}
-                        </span>
-                        <span className={`review-gbadge is-${s.change}`}>
-                          {changeKindLabel(s.change)}
-                        </span>
-                      </li>
+                    {symbols.slice(0, 3).map((s) => (
+                      <SymbolRow key={s.node.id} symbol={s} />
                     ))}
                   </ul>
-                  {symbols.length > 8 ? (
-                    <div className="review-wiz-more">
-                      {tCount(
-                        symbols.length - 8,
-                        "+{n} more changed symbol",
-                        "+{n} more changed symbols",
-                      )}
-                    </div>
+                  {symbols.length > 3 ? (
+                    <details className="review-disclosure review-wiz-more-symbols">
+                      <summary className="review-disclosure-summary">
+                        <ChevronRight
+                          size={12}
+                          className="review-disclosure-chev"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {tCount(
+                            symbols.length - 3,
+                            "+{n} more changed symbol",
+                            "+{n} more changed symbols",
+                          )}
+                        </span>
+                      </summary>
+                      <div className="review-disclosure-body">
+                        <ul className="review-wiz-symbol-grid">
+                          {symbols.slice(3).map((s) => (
+                            <SymbolRow key={s.node.id} symbol={s} />
+                          ))}
+                        </ul>
+                      </div>
+                    </details>
                   ) : null}
                 </div>
               ) : null}
@@ -751,11 +922,37 @@ export function ReviewCreatePr({
                       )}
                     </span>
                   </div>
-                  <ul className="review-wiz-rule-list">
-                    {validation.results.map((res) => (
-                      <RuleResultRow key={res.id} result={res} />
-                    ))}
-                  </ul>
+
+                  {attentionResults.length > 0 ? (
+                    <ul className="review-wiz-rule-list review-wiz-rule-list--attention">
+                      {attentionResults.map((res) => (
+                        <RuleResultRow key={res.id} result={res} />
+                      ))}
+                    </ul>
+                  ) : null}
+
+                  {passedResults.length + skippedResults.length > 0 ? (
+                    <details className="review-wiz-passed">
+                      <summary className="review-wiz-passed-summary">
+                        <ChevronRight
+                          size={12}
+                          className="review-disclosure-chev"
+                          aria-hidden="true"
+                        />
+                        <span>{passedChecksLabel}</span>
+                        {passedResults.length > 0 && skippedResults.length > 0 ? (
+                          <span className="review-wiz-passed-extra">
+                            {t("{n} skipped", { n: skippedResults.length })}
+                          </span>
+                        ) : null}
+                      </summary>
+                      <ul className="review-wiz-rule-list review-wiz-rule-list--passed">
+                        {[...passedResults, ...skippedResults].map((res) => (
+                          <RuleResultRow key={res.id} result={res} />
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -778,9 +975,83 @@ export function ReviewCreatePr({
             </div>
           ) : null}
 
-          {/* 3. Create PR */}
+          {/* 3. Create */}
           {step === "create" ? (
             <div className="review-wiz-form">
+              {validation ? (
+                <div className="review-wiz-createstate">
+                  <span
+                    className={`review-wiz-chip ${validation.passed ? "is-pass" : "is-fail"}`}
+                  >
+                    {validation.passed ? (
+                      <>
+                        <Check size={12} aria-hidden="true" /> {t("Passed")}
+                      </>
+                    ) : (
+                      <>
+                        <XCircle size={12} aria-hidden="true" /> {t("Needs attention")}
+                      </>
+                    )}
+                  </span>
+                  <span
+                    className="review-wiz-createstate-text"
+                    title={validationSummaryLine(validation.results)}
+                  >
+                    {validationSummaryLine(validation.results)}
+                  </span>
+                  {blocked ? (
+                    <button
+                      type="button"
+                      className="link-btn review-wiz-back-validate"
+                      onClick={() => setStep("validate")}
+                      disabled={submitting}
+                    >
+                      {t("Back to validation")}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <fieldset className="review-wiz-fieldset">
+                <legend className="section-label review-wiz-legend">{t("Action")}</legend>
+                <div className="seg review-wiz-intent" role="group" aria-label={t("Action")}>
+                  <button
+                    type="button"
+                    className={`seg-btn${intent === "pr" ? " is-active" : ""}`}
+                    aria-pressed={intent === "pr"}
+                    onClick={() => setIntent("pr")}
+                    disabled={submitting}
+                  >
+                    {t("Create pull request")}
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn${intent === "push" ? " is-active" : ""}`}
+                    aria-pressed={intent === "push"}
+                    onClick={() => setIntent("push")}
+                    disabled={submitting}
+                  >
+                    {t("Push branch only")}
+                  </button>
+                  {isDirty ? (
+                    <button
+                      type="button"
+                      className={`seg-btn${intent === "commit" ? " is-active" : ""}`}
+                      aria-pressed={intent === "commit"}
+                      onClick={() => setIntent("commit")}
+                      disabled={submitting}
+                    >
+                      {t("Commit only")}
+                    </button>
+                  ) : null}
+                </div>
+                {!isDirty ? (
+                  <span className="review-wiz-help">
+                    {t("No uncommitted changes in this worktree.")}
+                  </span>
+                ) : null}
+              </fieldset>
+
               {isDirty ? (
                 <label className="review-wiz-field" htmlFor="review-wiz-commit-msg">
                   <span className="review-wiz-label">{t("Commit message")}</span>
@@ -795,76 +1066,172 @@ export function ReviewCreatePr({
                     spellCheck={false}
                   />
                   <span className="review-wiz-help">
-                    {t(
-                      dirtyCount === 1
-                        ? "{n} uncommitted file in this worktree. Leave empty to use the suggested message."
-                        : "{n} uncommitted files in this worktree. Leave empty to use the suggested message.",
+                    {tCount(
+                      dirtyCount,
+                      "{n} uncommitted file. Leave empty to use the suggested message.",
+                      "{n} uncommitted files. Leave empty to use the suggested message.",
                       { n: dirtyCount },
                     )}
                   </span>
                 </label>
               ) : null}
 
-              <fieldset className="review-wiz-fieldset">
-                <legend className="section-label review-wiz-legend">{t("Pull request")}</legend>
-                <label className="review-wiz-field" htmlFor="review-wiz-pr-title">
-                  <span className="review-wiz-label">{t("PR title")}</span>
-                  <input
-                    id="review-wiz-pr-title"
-                    className="review-wiz-input"
-                    value={prTitle}
-                    onChange={(e) => {
-                      setPrTitle(e.target.value);
-                      if (formError === t("Add a PR title")) setFormError(null);
-                    }}
-                    placeholder={defaultPrTitle(branch)}
-                    disabled={submitting || !prRequested}
-                    aria-invalid={formError === t("Add a PR title") ? true : undefined}
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </label>
-                <label className="review-wiz-field" htmlFor="review-wiz-pr-body">
-                  <span className="review-wiz-label">{t("Description")}</span>
-                  <textarea
-                    id="review-wiz-pr-body"
-                    className="review-wiz-textarea"
-                    rows={9}
-                    value={prBody}
-                    onChange={(e) => setPrBody(e.target.value)}
-                    disabled={submitting || !prRequested}
-                    spellCheck={false}
-                  />
-                </label>
-              </fieldset>
+              {intent === "pr" ? (
+                <>
+                  <fieldset className="review-wiz-fieldset">
+                    <legend className="section-label review-wiz-legend">
+                      {t("Pull request")}
+                    </legend>
+                    <label className="review-wiz-field" htmlFor="review-wiz-pr-title">
+                      <span className="review-wiz-label">{t("PR title")}</span>
+                      <input
+                        id="review-wiz-pr-title"
+                        className="review-wiz-input"
+                        value={prTitle}
+                        onChange={(e) => {
+                          setPrTitle(e.target.value);
+                          if (formError === t("Add a PR title")) setFormError(null);
+                        }}
+                        placeholder={defaultPrTitle(branch)}
+                        disabled={submitting}
+                        aria-invalid={formError === t("Add a PR title") ? true : undefined}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </label>
 
-              <div className="review-wiz-options">
-                <label className="review-wiz-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={push}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setPush(next);
-                      if (!next) setCreatePr(false);
-                    }}
-                    disabled={submitting}
-                  />
-                  <span>{t("Push branch to origin")}</span>
-                </label>
-                <label className={`review-wiz-checkbox${push ? "" : " is-disabled"}`}>
-                  <input
-                    type="checkbox"
-                    checked={push && createPr}
-                    onChange={(e) => setCreatePr(e.target.checked && push)}
-                    disabled={submitting || !push}
-                  />
-                  <span>{t("Create a pull request with gh")}</span>
-                </label>
-                <span className="review-wiz-help review-wiz-help--indent">
-                  {t("Uses the GitHub CLI (gh) in the worktree.")}
-                </span>
-              </div>
+                    <div className="review-wiz-desc">
+                      <div className="review-wiz-desc-head">
+                        <span className="review-wiz-label" id="review-wiz-desc-label">
+                          {t("Description")}
+                        </span>
+                        <button
+                          type="button"
+                          className="link-btn review-wiz-desc-toggle"
+                          aria-expanded={descOpen}
+                          aria-controls="review-wiz-pr-body"
+                          onClick={() => setDescOpen((v) => !v)}
+                          disabled={submitting}
+                        >
+                          {descOpen ? t("Hide description") : t("Edit description")}
+                        </button>
+                      </div>
+                      {descOpen ? (
+                        <textarea
+                          id="review-wiz-pr-body"
+                          className="review-wiz-textarea"
+                          rows={8}
+                          value={prBody}
+                          onChange={(e) => setPrBody(e.target.value)}
+                          disabled={submitting}
+                          aria-labelledby="review-wiz-desc-label"
+                          spellCheck={false}
+                        />
+                      ) : (
+                        <p
+                          id="review-wiz-pr-body"
+                          className="review-wiz-desc-preview"
+                          title={prBody}
+                        >
+                          {descPreview || t("No description yet — edit to add one.")}
+                        </p>
+                      )}
+                    </div>
+                  </fieldset>
+
+                  <details className="review-wiz-more-options">
+                    <summary className="review-wiz-more-summary">
+                      <ChevronRight
+                        size={13}
+                        className="review-disclosure-chev"
+                        aria-hidden="true"
+                      />
+                      <span>{t("More PR options")}</span>
+                      <span className="review-wiz-more-hint">
+                        {t("Base branch, draft, labels, reviewers")}
+                      </span>
+                    </summary>
+                    <div className="review-wiz-more-body">
+                      <label className="review-wiz-field" htmlFor="review-wiz-pr-base">
+                        <span className="review-wiz-label">{t("Base branch")}</span>
+                        <input
+                          id="review-wiz-pr-base"
+                          className="review-wiz-input"
+                          list="review-wiz-base-options"
+                          value={baseInput}
+                          onChange={(e) => setBaseInput(e.target.value)}
+                          placeholder={effectiveBase}
+                          disabled={submitting}
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                        {branchOptions.length > 0 ? (
+                          <datalist id="review-wiz-base-options">
+                            {branchOptions.map((name) => (
+                              <option key={name} value={name} />
+                            ))}
+                          </datalist>
+                        ) : null}
+                        <span className="review-wiz-help">
+                          {t("The branch this pull request merges into.")}
+                        </span>
+                      </label>
+
+                      <label className="review-wiz-checkbox">
+                        <input
+                          type="checkbox"
+                          checked={draft}
+                          onChange={(e) => setDraft(e.target.checked)}
+                          disabled={submitting}
+                        />
+                        <span>{t("Draft PR")}</span>
+                      </label>
+
+                      <label className="review-wiz-field" htmlFor="review-wiz-labels">
+                        <span className="review-wiz-label">{t("Labels")}</span>
+                        <input
+                          id="review-wiz-labels"
+                          className="review-wiz-input"
+                          value={labelsInput}
+                          onChange={(e) => setLabelsInput(e.target.value)}
+                          placeholder="enhancement, review"
+                          disabled={submitting}
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                        <span className="review-wiz-help">
+                          {t("Separate labels with commas.")}
+                        </span>
+                      </label>
+
+                      <label className="review-wiz-field" htmlFor="review-wiz-reviewers">
+                        <span className="review-wiz-label">{t("Reviewers")}</span>
+                        <input
+                          id="review-wiz-reviewers"
+                          className="review-wiz-input"
+                          value={reviewersInput}
+                          onChange={(e) => setReviewersInput(e.target.value)}
+                          placeholder="octocat, @teammate"
+                          disabled={submitting}
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                        <span className="review-wiz-help">
+                          {t("GitHub usernames, separated by commas. Uses the GitHub CLI (gh) in the worktree.")}
+                        </span>
+                      </label>
+                    </div>
+                  </details>
+                </>
+              ) : intent === "push" ? (
+                <p className="review-wiz-hint">
+                  {t("Pushes the branch to origin without opening a pull request.")}
+                </p>
+              ) : (
+                <p className="review-wiz-hint">
+                  {t("Commits the uncommitted changes locally without pushing.")}
+                </p>
+              )}
 
               {formError ? (
                 <div className="banner banner--error review-wiz-error" role="alert">
@@ -883,8 +1250,18 @@ export function ReviewCreatePr({
                   <Check size={20} />
                 </span>
                 <div className="review-wiz-done-copy">
-                  <div className="review-wiz-done-title">{t("Worktree synced")}</div>
-                  <p className="review-wiz-done-summary">{result.summary}</p>
+                  <div className="review-wiz-done-title">
+                    {t("Worktree synced")}
+                    {prNum ? (
+                      <span className="pill pill--accent review-wiz-pr-num">#{prNum}</span>
+                    ) : null}
+                  </div>
+                  <p className="review-wiz-done-summary">
+                    {worktreeSyncSummary(result)}
+                  </p>
+                  {submittedPr && !result.prUrl && result.summary ? (
+                    <p className="review-wiz-hint review-wiz-done-detail">{result.summary}</p>
+                  ) : null}
                 </div>
               </div>
 
@@ -905,22 +1282,51 @@ export function ReviewCreatePr({
                   <dt>{t("Pushed")}</dt>
                   <dd>{result.pushed ? t("Pushed to origin") : t("Not pushed")}</dd>
                 </div>
+                {prNum ? (
+                  <div className="review-wiz-fact">
+                    <dt>{t("Pull request")}</dt>
+                    <dd className="review-wiz-fact-mono">#{prNum}</dd>
+                  </div>
+                ) : null}
               </dl>
 
               {prUrl ? (
                 <div className="review-wiz-pr">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm review-wiz-open-pr"
-                    onClick={() => void handleOpenPr()}
-                  >
-                    <ExternalLink size={13} aria-hidden="true" /> {t("Open PR on GitHub")}
-                  </button>
+                  <div className="review-wiz-pr-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm review-wiz-open-pr"
+                      onClick={() => void handleOpenPr()}
+                    >
+                      <ExternalLink size={13} aria-hidden="true" />
+                      {prNum ? t("Open PR #{n} on GitHub", { n: prNum }) : t("Open PR on GitHub")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm review-wiz-copy-url"
+                      onClick={() => void handleCopyUrl()}
+                    >
+                      {copied ? (
+                        <Check size={13} aria-hidden="true" />
+                      ) : (
+                        <Copy size={13} aria-hidden="true" />
+                      )}
+                      {copied ? t("Copied") : t("Copy URL")}
+                    </button>
+                  </div>
                   <div className="review-wiz-pr-url-wrap">
                     <code className="review-wiz-pr-url" tabIndex={0}>
                       {prUrl}
                     </code>
                   </div>
+                  {copyError ? (
+                    <div className="review-wiz-note">
+                      <Info size={13} aria-hidden="true" />
+                      <div className="review-wiz-note-body">
+                        <p>{copyError}</p>
+                      </div>
+                    </div>
+                  ) : null}
                   {openUrlError ? (
                     <div className="review-wiz-note">
                       <Info size={13} aria-hidden="true" />

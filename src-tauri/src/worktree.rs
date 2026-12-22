@@ -51,6 +51,15 @@ pub struct WorktreeSyncResult {
     pub pushed: bool,
     pub branch: String,
     pub pr_url: Option<String>,
+    #[serde(default)]
+    pub pr_number: Option<u32>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrReviewOutcome {
+    pub event: String,
     pub summary: String,
 }
 
@@ -2557,6 +2566,190 @@ fn build_sync_summary(
     summary
 }
 
+const MAX_PR_LABEL_CHARS: usize = 100;
+const MAX_PR_LABELS: usize = 20;
+const MAX_PR_REVIEWER_CHARS: usize = 100;
+const MAX_PR_REVIEWERS: usize = 15;
+const MAX_PR_BASE_CHARS: usize = 200;
+const MAX_PR_REVIEW_BODY_CHARS: usize = 20_000;
+
+fn has_control_chars(s: &str) -> bool {
+    s.chars().any(char::is_control)
+}
+
+/// Trim, drop empties, reject unsafe entries and dedupe labels preserving order.
+fn normalize_pr_labels(labels: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for raw in labels {
+        let label = raw.trim();
+        if label.is_empty() {
+            continue;
+        }
+        if label.starts_with('-') || has_control_chars(label) {
+            return Err(format!(
+                "Invalid label {label:?}: labels cannot start with '-' or contain control characters."
+            ));
+        }
+        if label.chars().count() > MAX_PR_LABEL_CHARS {
+            return Err(format!(
+                "Invalid label: labels must be at most {MAX_PR_LABEL_CHARS} characters."
+            ));
+        }
+        if seen.insert(label.to_string()) {
+            out.push(label.to_string());
+            if out.len() > MAX_PR_LABELS {
+                return Err(format!(
+                    "Too many labels: at most {MAX_PR_LABELS} labels are allowed."
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Trim, drop empties, strip an optional leading `@`, validate GitHub login characters and
+/// dedupe reviewers preserving order.
+fn normalize_pr_reviewers(reviewers: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for raw in reviewers {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let login = trimmed.strip_prefix('@').unwrap_or(trimmed);
+        let valid_chars = !login.is_empty()
+            && login
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if !valid_chars || login.starts_with('-') {
+            return Err(format!(
+                "Invalid reviewer {trimmed:?}: reviewers must be GitHub usernames (letters, digits, hyphens; optional leading '@') and cannot start with '-'."
+            ));
+        }
+        if login.chars().count() > MAX_PR_REVIEWER_CHARS {
+            return Err(format!(
+                "Invalid reviewer: reviewer names must be at most {MAX_PR_REVIEWER_CHARS} characters."
+            ));
+        }
+        if seen.insert(login.to_string()) {
+            out.push(login.to_string());
+            if out.len() > MAX_PR_REVIEWERS {
+                return Err(format!(
+                    "Too many reviewers: at most {MAX_PR_REVIEWERS} reviewers are allowed."
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Normalize an optional PR base branch. Empty/whitespace-only means "use the repo default".
+fn normalize_pr_base(base_branch: Option<&str>) -> Result<Option<String>, String> {
+    let trimmed = match base_branch.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(base) => base,
+        None => return Ok(None),
+    };
+    if trimmed.starts_with('-')
+        || trimmed.chars().any(char::is_whitespace)
+        || has_control_chars(trimmed)
+    {
+        return Err(format!(
+            "Invalid base branch {trimmed:?}: base branch cannot start with '-' or contain whitespace or control characters."
+        ));
+    }
+    if trimmed.chars().count() > MAX_PR_BASE_CHARS {
+        return Err(format!(
+            "Invalid base branch: base branch must be at most {MAX_PR_BASE_CHARS} characters."
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PrCreateOptions {
+    base: Option<String>,
+    labels: Vec<String>,
+    reviewers: Vec<String>,
+}
+
+fn normalize_pr_create_options(
+    base_branch: Option<&str>,
+    labels: &[String],
+    reviewers: &[String],
+) -> Result<PrCreateOptions, String> {
+    let base = normalize_pr_base(base_branch)?;
+    let labels = normalize_pr_labels(labels)?;
+    let reviewers = normalize_pr_reviewers(reviewers)?;
+    Ok(PrCreateOptions {
+        base,
+        labels,
+        reviewers,
+    })
+}
+
+/// Build `gh pr create` arguments safely (each value is a separate argv entry, never a shell).
+fn build_pr_create_args(
+    title: &str,
+    body: &str,
+    head: &str,
+    base_branch: Option<&str>,
+    draft: bool,
+    labels: &[String],
+    reviewers: &[String],
+) -> Result<Vec<String>, String> {
+    let opts = normalize_pr_create_options(base_branch, labels, reviewers)?;
+    let mut args = vec![
+        "pr".to_string(),
+        "create".to_string(),
+        "--title".to_string(),
+        title.to_string(),
+        "--body".to_string(),
+        body.to_string(),
+        "--head".to_string(),
+        head.to_string(),
+    ];
+    if let Some(base) = opts.base {
+        args.push("--base".to_string());
+        args.push(base);
+    }
+    if draft {
+        args.push("--draft".to_string());
+    }
+    for label in opts.labels {
+        args.push("--label".to_string());
+        args.push(label);
+    }
+    for reviewer in opts.reviewers {
+        args.push("--reviewer".to_string());
+        args.push(reviewer);
+    }
+    Ok(args)
+}
+
+/// Parse the pull request number from a GitHub PR URL path (`/pull/<n>`).
+fn parse_pr_number_from_url(url: &str) -> Option<u32> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_suffix = trimmed.split(['?', '#']).next().unwrap_or(trimmed);
+    let without_slash = without_suffix.trim_end_matches('/');
+    let idx = without_slash.rfind("/pull/")?;
+    let rest = &without_slash[idx + "/pull/".len()..];
+    let number = rest.split('/').next()?;
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let parsed = number.parse::<u32>().ok()?;
+    if parsed == 0 {
+        None
+    } else {
+        Some(parsed)
+    }
+}
+
 pub fn commit_and_push_worktree(
     project_root: &Path,
     worktree_arg: &str,
@@ -2565,8 +2758,25 @@ pub fn commit_and_push_worktree(
     create_pr: bool,
     pr_title: Option<&str>,
     pr_body: Option<&str>,
+    base_branch: Option<&str>,
+    draft: bool,
+    labels: &[String],
+    reviewers: &[String],
 ) -> Result<WorktreeSyncResult, String> {
     let wt = resolve_owned_worktree(project_root, worktree_arg)?;
+
+    // Validate PR options before mutating git state (only relevant when a PR will be attempted).
+    let pr_options = if create_pr && push {
+        let opts = normalize_pr_create_options(base_branch, labels, reviewers)?;
+        if let Some(base) = opts.base.as_deref() {
+            if !check_ref_format_branch(&wt, base) {
+                return Err(format!("Invalid base branch `{base}`"));
+            }
+        }
+        Some(opts)
+    } else {
+        None
+    };
 
     let branch = run_git_checked(&wt, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     let branch = branch.trim().to_string();
@@ -2605,6 +2815,7 @@ pub fn commit_and_push_worktree(
     }
 
     let mut pr_url: Option<String> = None;
+    let mut pr_number: Option<u32> = None;
     let mut pr_note: Option<String> = None;
     // PR creation is only attempted after a successful push.
     if create_pr && pushed {
@@ -2617,39 +2828,57 @@ pub fn commit_and_push_worktree(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or("Created from WeCode isolated agent worktree.");
-        let result = Command::new("gh")
-            .current_dir(&wt)
-            .args([
-                "pr", "create", "--title", &title, "--body", body, "--head", &branch,
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output();
-        match result {
-            Ok(out) if out.status.success() => {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                let url = stdout
-                    .lines()
-                    .rev()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                    .unwrap_or("");
-                if url.is_empty() {
-                    pr_note = Some("gh pr create returned no URL".to_string());
-                } else {
-                    pr_url = Some(url.to_string());
+        if let Some(opts) = pr_options.as_ref() {
+            match build_pr_create_args(
+                &title,
+                body,
+                &branch,
+                opts.base.as_deref(),
+                draft,
+                &opts.labels,
+                &opts.reviewers,
+            ) {
+                Ok(args) => {
+                    let result = Command::new("gh")
+                        .current_dir(&wt)
+                        .args(&args)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .env("GH_PROMPT_DISABLED", "1")
+                        .env("GH_NO_UPDATE_NOTIFIER", "1")
+                        .output();
+                    match result {
+                        Ok(out) if out.status.success() => {
+                            let stdout = String::from_utf8_lossy(&out.stdout);
+                            let url = stdout
+                                .lines()
+                                .rev()
+                                .map(str::trim)
+                                .find(|l| !l.is_empty())
+                                .unwrap_or("");
+                            if url.is_empty() {
+                                pr_note = Some("gh pr create returned no URL".to_string());
+                            } else {
+                                pr_url = Some(url.to_string());
+                                pr_number = parse_pr_number_from_url(url);
+                            }
+                        }
+                        Ok(out) => {
+                            let detail = stderr_summary(&out);
+                            pr_note = Some(format!(
+                                "gh pr create failed: {}",
+                                truncate_note(&detail, 300)
+                            ));
+                        }
+                        Err(e) => {
+                            pr_note = Some(format!("gh CLI is not available: {e}"));
+                        }
+                    }
                 }
-            }
-            Ok(out) => {
-                let detail = stderr_summary(&out);
-                pr_note = Some(format!(
-                    "gh pr create failed: {}",
-                    truncate_note(&detail, 300)
-                ));
-            }
-            Err(e) => {
-                pr_note = Some(format!("gh CLI is not available: {e}"));
+                Err(e) => {
+                    pr_note = Some(e);
+                }
             }
         }
     }
@@ -2669,7 +2898,106 @@ pub fn commit_and_push_worktree(
         pushed,
         branch,
         pr_url,
+        pr_number,
         summary,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Pull request review submission (`gh pr review`)
+// ---------------------------------------------------------------------------
+
+/// Map a review event to its canonical wire name and `gh pr review` flag.
+fn pr_review_event(event: &str) -> Result<(&'static str, &'static str), String> {
+    match event {
+        "approve" => Ok(("approve", "--approve")),
+        "request_changes" => Ok(("request_changes", "--request-changes")),
+        "comment" => Ok(("comment", "--comment")),
+        other => Err(format!(
+            "Invalid review event {other:?} (expected approve, request_changes, or comment)."
+        )),
+    }
+}
+
+fn format_pr_review_summary(event: &str) -> &'static str {
+    match event {
+        "approve" => "Approved the pull request",
+        "request_changes" => "Requested changes",
+        "comment" => "Comment submitted",
+        _ => "Review submitted",
+    }
+}
+
+/// Normalize and validate a review body. Approve reviews may omit the body; comment and
+/// request_changes reviews require a non-empty comment.
+fn validate_pr_review_body(event: &str, body: Option<&str>) -> Result<String, String> {
+    let canonical = pr_review_event(event)?.0;
+    let body = body.map(str::trim).unwrap_or("");
+    if body.contains('\0') {
+        return Err("Review body cannot contain NUL characters.".to_string());
+    }
+    let len = body.chars().count();
+    if len > MAX_PR_REVIEW_BODY_CHARS {
+        return Err(format!(
+            "Review body is too long ({len} characters; maximum {MAX_PR_REVIEW_BODY_CHARS})."
+        ));
+    }
+    if canonical != "approve" && body.is_empty() {
+        return Err(format!("Add a comment for `{canonical}` reviews."));
+    }
+    Ok(body.to_string())
+}
+
+fn build_pr_review_args(event: &str, body: &str) -> Result<Vec<String>, String> {
+    let (_, flag) = pr_review_event(event)?;
+    let mut args = vec![
+        "pr".to_string(),
+        "review".to_string(),
+        flag.to_string(),
+    ];
+    if !body.is_empty() {
+        args.push("--body".to_string());
+        args.push(body.to_string());
+    }
+    Ok(args)
+}
+
+/// Submit a review (approve / request_changes / comment) on the GitHub PR for the worktree's
+/// current branch via `gh pr review`.
+pub fn submit_pr_review(
+    project_root: &Path,
+    worktree_arg: &str,
+    event: &str,
+    body: Option<&str>,
+) -> Result<PrReviewOutcome, String> {
+    let wt = resolve_owned_worktree(project_root, worktree_arg)?;
+    let (canonical_event, _) = pr_review_event(event)?;
+    let body = validate_pr_review_body(canonical_event, body)?;
+    let args = build_pr_review_args(canonical_event, &body)?;
+
+    let out = Command::new("gh")
+        .current_dir(&wt)
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .output()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "GitHub CLI (`gh`) is not installed or not on PATH.".to_string()
+            } else {
+                format!("Failed to invoke gh: {e}")
+            }
+        })?;
+    if !out.status.success() {
+        let detail = truncate_note(&stderr_summary(&out), 400);
+        return Err(format!("gh pr review failed: {detail}"));
+    }
+    Ok(PrReviewOutcome {
+        event: canonical_event.to_string(),
+        summary: format_pr_review_summary(canonical_event).to_string(),
     })
 }
 
@@ -3216,11 +3544,11 @@ mod tests {
         let outside = repo._tmp.path().join("outside");
         std::fs::create_dir_all(&outside).unwrap();
         assert!(get_worktree_diff(root, outside.to_str().unwrap()).is_err());
-        assert!(commit_and_push_worktree(root, root.to_str().unwrap(), "x", false, false, None, None).is_err());
-        assert!(commit_and_push_worktree(root, outside.to_str().unwrap(), "x", false, false, None, None).is_err());
+        assert!(commit_and_push_worktree(root, root.to_str().unwrap(), "x", false, false, None, None, None, false, &[], &[]).is_err());
+        assert!(commit_and_push_worktree(root, outside.to_str().unwrap(), "x", false, false, None, None, None, false, &[], &[]).is_err());
 
         // Commit (no push, no PR) commits everything inside the worktree only.
-        let sync = commit_and_push_worktree(root, &wt.path, "feat: agent changes", false, false, None, None).unwrap();
+        let sync = commit_and_push_worktree(root, &wt.path, "feat: agent changes", false, false, None, None, None, false, &[], &[]).unwrap();
         assert!(sync.committed);
         assert!(sync.commit_hash.as_deref().map(|h| !h.is_empty()).unwrap_or(false));
         assert!(!sync.pushed);
@@ -3235,7 +3563,7 @@ mod tests {
         assert!(status_entries(root).unwrap().is_empty());
 
         // Clean worktree: no new commit; create_pr without push is a no-op (gh never invoked).
-        let again = commit_and_push_worktree(root, &wt.path, "", false, true, Some("Title"), Some("Body")).unwrap();
+        let again = commit_and_push_worktree(root, &wt.path, "", false, true, Some("Title"), Some("Body"), None, false, &[], &[]).unwrap();
         assert!(!again.committed);
         assert!(!again.pushed);
         assert_eq!(again.pr_url, None);
@@ -3249,7 +3577,7 @@ mod tests {
             "export function main(): number {\n  return 7;\n}\n",
         )
         .unwrap();
-        let defaulted = commit_and_push_worktree(root, &wt.path, "   ", false, false, None, None).unwrap();
+        let defaulted = commit_and_push_worktree(root, &wt.path, "   ", false, false, None, None, None, false, &[], &[]).unwrap();
         assert!(defaulted.committed);
         assert_ne!(defaulted.commit_hash, sync.commit_hash);
         assert_eq!(git(&wt_path, &["log", "-1", "--pretty=%s"]), "chore: agent changes");
@@ -3257,6 +3585,424 @@ mod tests {
 
         // Reject an invalid base branch (flag-like) without invoking git.
         assert!(create_agent_worktree(root, "base-test", "feature/base-test", Some("--help")).is_err());
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn arg_slices(args: &[String]) -> Vec<&str> {
+        args.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn build_pr_create_args_orders_and_normalizes_options() {
+        let none: Vec<String> = Vec::new();
+        let args = build_pr_create_args("My title", "My body", "feature/x", None, false, &none, &none).unwrap();
+        assert_eq!(
+            arg_slices(&args),
+            vec![
+                "pr", "create", "--title", "My title", "--body", "My body", "--head", "feature/x",
+            ]
+        );
+
+        // Blank base is ignored.
+        let args = build_pr_create_args("T", "B", "feature/x", Some("   "), false, &none, &none).unwrap();
+        assert_eq!(
+            arg_slices(&args),
+            vec!["pr", "create", "--title", "T", "--body", "B", "--head", "feature/x"]
+        );
+
+        // Base, draft, labels (deduped/order preserved) and reviewers (optional @ stripped, deduped).
+        let labels = strings(&[" bug ", "ui", "bug", "", "  ", "docs"]);
+        let reviewers = strings(&["@alice", "bob", "alice", " @bob ", ""]);
+        let args = build_pr_create_args(
+            "My title",
+            "Body with\nnewlines",
+            "feature/x",
+            Some("  main  "),
+            true,
+            &labels,
+            &reviewers,
+        )
+        .unwrap();
+        assert_eq!(
+            arg_slices(&args),
+            vec![
+                "pr", "create",
+                "--title", "My title",
+                "--body", "Body with\nnewlines",
+                "--head", "feature/x",
+                "--base", "main",
+                "--draft",
+                "--label", "bug",
+                "--label", "ui",
+                "--label", "docs",
+                "--reviewer", "alice",
+                "--reviewer", "bob",
+            ]
+        );
+
+        // Values that look like flags stay in their own argv slots (never merged/interpreted).
+        let args = build_pr_create_args("--title", "--body", "feature/x", None, false, &none, &none).unwrap();
+        assert_eq!(arg_slices(&args)[3], "--title");
+        assert_eq!(arg_slices(&args)[5], "--body");
+    }
+
+    #[test]
+    fn pr_option_validation_rejects_unsafe_values() {
+        assert!(build_pr_create_args("T", "B", "h", None, false, &[], &[]).is_ok());
+
+        // Labels: leading dash, control chars, overlong and too many distinct entries.
+        for bad in ["-evil", "line\nbreak", "nul\0byte", "tab\tlabel", "del\u{7f}"] {
+            let err = build_pr_create_args("T", "B", "h", None, false, &[bad.to_string()], &[]).unwrap_err();
+            assert!(err.contains("Invalid label"), "{bad:?} -> {err}");
+        }
+        let too_long = vec!["x".repeat(MAX_PR_LABEL_CHARS + 1)];
+        assert!(build_pr_create_args("T", "B", "h", None, false, &too_long, &[])
+            .unwrap_err()
+            .contains("Invalid label"));
+        // Exactly 100 chars is accepted.
+        assert!(build_pr_create_args("T", "B", "h", None, false, &["x".repeat(MAX_PR_LABEL_CHARS)], &[]).is_ok());
+        // 20 labels accepted; 21 distinct rejected.
+        let twenty: Vec<String> = (0..MAX_PR_LABELS).map(|i| format!("label-{i}")).collect();
+        assert!(build_pr_create_args("T", "B", "h", None, false, &twenty, &[]).is_ok());
+        let twenty_one: Vec<String> = (0..=MAX_PR_LABELS).map(|i| format!("label-{i}")).collect();
+        let err = build_pr_create_args("T", "B", "h", None, false, &twenty_one, &[]).unwrap_err();
+        assert!(err.contains("Too many labels"), "{err}");
+        // Duplicates do not count toward the cap and preserve first-seen order.
+        let dup: Vec<String> = (0..25).map(|_| "same".to_string()).collect();
+        assert_eq!(normalize_pr_labels(&dup).unwrap(), vec!["same".to_string()]);
+        assert_eq!(
+            normalize_pr_labels(&strings(&[" b ", "a", "b"])).unwrap(),
+            strings(&["b", "a"])
+        );
+
+        // Reviewers: GitHub login characters only (optional leading @), no leading dash.
+        for bad in ["-evil", "bad_user", "bad user", "bad\nuser", "bad\0", "@", "@@alice", "alice/bob"] {
+            let err = build_pr_create_args("T", "B", "h", None, false, &[], &[bad.to_string()]).unwrap_err();
+            assert!(err.contains("Invalid reviewer"), "{bad:?} -> {err}");
+        }
+        let too_long_r = vec!["a".repeat(MAX_PR_REVIEWER_CHARS + 1)];
+        let err = build_pr_create_args("T", "B", "h", None, false, &[], &too_long_r).unwrap_err();
+        assert!(err.contains("Invalid reviewer"), "{err}");
+        assert!(build_pr_create_args("T", "B", "h", None, false, &[], &["Alice-1".to_string()]).is_ok());
+        assert!(build_pr_create_args("T", "B", "h", None, false, &[], &["-bob".to_string()]).is_err());
+        let fifteen: Vec<String> = (0..MAX_PR_REVIEWERS).map(|i| format!("user{i}")).collect();
+        assert!(build_pr_create_args("T", "B", "h", None, false, &[], &fifteen).is_ok());
+        let sixteen: Vec<String> = (0..=MAX_PR_REVIEWERS).map(|i| format!("user{i}")).collect();
+        let err = build_pr_create_args("T", "B", "h", None, false, &[], &sixteen).unwrap_err();
+        assert!(err.contains("Too many reviewers"), "{err}");
+        // @ prefix normalization happens before dedupe.
+        assert_eq!(
+            normalize_pr_reviewers(&strings(&["@alice", "alice", " bob "])).unwrap(),
+            strings(&["alice", "bob"])
+        );
+
+        // Base branch: leading dash, whitespace/control chars and overly long names rejected.
+        for bad in ["-main", "bad name", "bad\nbase", "bad\tbase", "nul\0base"] {
+            let err = build_pr_create_args("T", "B", "h", Some(bad), false, &[], &[]).unwrap_err();
+            assert!(err.contains("Invalid base branch"), "{bad:?} -> {err}");
+        }
+        let long_base = "b".repeat(MAX_PR_BASE_CHARS + 1);
+        let err = build_pr_create_args("T", "B", "h", Some(&long_base), false, &[], &[]).unwrap_err();
+        assert!(err.contains("Invalid base branch"), "{err}");
+        for good in ["main", "release/v1.2", "feature_x-1", "origin/main"] {
+            assert!(
+                build_pr_create_args("T", "B", "h", Some(good), false, &[], &[]).is_ok(),
+                "{good}"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_pr_number_from_github_url() {
+        assert_eq!(
+            parse_pr_number_from_url("https://github.com/acme/app/pull/42"),
+            Some(42)
+        );
+        assert_eq!(
+            parse_pr_number_from_url("  https://github.com/acme/app/pull/123/  "),
+            Some(123)
+        );
+        assert_eq!(
+            parse_pr_number_from_url("https://github.com/acme/app/pull/7/files"),
+            Some(7)
+        );
+        assert_eq!(
+            parse_pr_number_from_url("https://github.com/acme/app/pull/7?foo=1#bar"),
+            Some(7)
+        );
+        assert_eq!(
+            parse_pr_number_from_url("https://github.com/acme/app/pull/4294967295"),
+            Some(u32::MAX)
+        );
+        for bad in [
+            "",
+            "   ",
+            "not a url",
+            "https://github.com/acme/app",
+            "https://github.com/acme/app/pull/",
+            "https://github.com/acme/app/pull/abc",
+            "https://github.com/acme/app/pull/0",
+            "https://github.com/acme/app/pull/-5",
+            "https://github.com/acme/app/pull/1.5",
+            "https://github.com/acme/app/pull/999999999999999999999",
+            "https://github.com/acme/app/issues/42",
+        ] {
+            assert_eq!(parse_pr_number_from_url(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn sync_result_and_review_outcome_serialize_camel_case() {
+        let sync = WorktreeSyncResult {
+            committed: true,
+            commit_hash: Some("abc1234".into()),
+            pushed: true,
+            branch: "agent/x".into(),
+            pr_url: Some("https://github.com/acme/app/pull/42".into()),
+            pr_number: Some(42),
+            summary: "done".into(),
+        };
+        let v = serde_json::to_value(&sync).unwrap();
+        assert_eq!(v["prNumber"], 42);
+        assert_eq!(v["prUrl"], "https://github.com/acme/app/pull/42");
+        assert_eq!(v["commitHash"], "abc1234");
+        assert!(v.get("pr_number").is_none());
+
+        // Older payloads without prNumber still deserialize; None serializes as null.
+        let old: WorktreeSyncResult = serde_json::from_str(
+            r#"{"committed":false,"commitHash":null,"pushed":false,"branch":"b","prUrl":null,"summary":"s"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.pr_number, None);
+        let v_none = serde_json::to_value(&old).unwrap();
+        assert!(v_none.as_object().unwrap().contains_key("prNumber"));
+        assert!(v_none["prNumber"].is_null());
+
+        let outcome = PrReviewOutcome {
+            event: "approve".into(),
+            summary: "Approved the pull request".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&outcome).unwrap(),
+            serde_json::json!({"event": "approve", "summary": "Approved the pull request"})
+        );
+        let back: PrReviewOutcome =
+            serde_json::from_value(serde_json::json!({"event": "comment", "summary": "s"})).unwrap();
+        assert_eq!(back.event, "comment");
+    }
+
+    #[test]
+    fn pr_review_helpers_map_events_and_validate_bodies() {
+        assert_eq!(pr_review_event("approve").unwrap(), ("approve", "--approve"));
+        assert_eq!(
+            pr_review_event("request_changes").unwrap(),
+            ("request_changes", "--request-changes")
+        );
+        assert_eq!(pr_review_event("comment").unwrap(), ("comment", "--comment"));
+        for bad in ["", "Approve", "APPROVE", "request changes", "dismiss", "approve\n"] {
+            let err = pr_review_event(bad).unwrap_err();
+            assert!(err.contains("Invalid review event"), "{bad:?} -> {err}");
+        }
+
+        assert_eq!(
+            arg_slices(&build_pr_review_args("approve", "").unwrap()),
+            vec!["pr", "review", "--approve"]
+        );
+        assert_eq!(
+            arg_slices(&build_pr_review_args("request_changes", "please fix").unwrap()),
+            vec!["pr", "review", "--request-changes", "--body", "please fix"]
+        );
+        assert_eq!(
+            arg_slices(&build_pr_review_args("comment", "looks good").unwrap()),
+            vec!["pr", "review", "--comment", "--body", "looks good"]
+        );
+        // Body starting with '-' is passed as a separate argument value.
+        assert_eq!(
+            arg_slices(&build_pr_review_args("comment", "-not a flag").unwrap()),
+            vec!["pr", "review", "--comment", "--body", "-not a flag"]
+        );
+        assert_eq!(
+            arg_slices(&build_pr_review_args("approve", "ship it").unwrap()),
+            vec!["pr", "review", "--approve", "--body", "ship it"]
+        );
+        assert!(build_pr_review_args("nope", "x").is_err());
+
+        assert_eq!(format_pr_review_summary("approve"), "Approved the pull request");
+        assert_eq!(format_pr_review_summary("request_changes"), "Requested changes");
+        assert_eq!(format_pr_review_summary("comment"), "Comment submitted");
+
+        // Approve allows empty/whitespace body; body is trimmed when present.
+        assert_eq!(validate_pr_review_body("approve", None).unwrap(), "");
+        assert_eq!(validate_pr_review_body("approve", Some("   ")).unwrap(), "");
+        assert_eq!(validate_pr_review_body("approve", Some("  nice  ")).unwrap(), "nice");
+        // Comment / request_changes require a non-empty body.
+        for event in ["comment", "request_changes"] {
+            for body in [None, Some(""), Some("   \n\t ")] {
+                let err = validate_pr_review_body(event, body).unwrap_err();
+                assert!(err.starts_with("Add a comment for"), "{event} {body:?} -> {err}");
+            }
+            assert_eq!(validate_pr_review_body(event, Some("  hello  ")).unwrap(), "hello");
+        }
+        // Overlong body rejected (20_000 chars allowed), NUL rejected.
+        let max_body = "a".repeat(MAX_PR_REVIEW_BODY_CHARS);
+        assert!(validate_pr_review_body("comment", Some(&max_body)).is_ok());
+        let too_long = "a".repeat(MAX_PR_REVIEW_BODY_CHARS + 1);
+        let err = validate_pr_review_body("approve", Some(&too_long)).unwrap_err();
+        assert!(err.contains("too long"), "{err}");
+        let err = validate_pr_review_body("comment", Some("bad\0body")).unwrap_err();
+        assert!(err.contains("NUL"), "{err}");
+    }
+
+    #[test]
+    fn submit_pr_review_validates_worktree_event_and_body_before_gh() {
+        let repo = TestRepo::new();
+        let root = &repo.root;
+        let wt = create_agent_worktree(root, "review test", "feature/review-test", None).unwrap();
+        let outside = repo._tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+
+        // Main worktree and outside paths are refused.
+        assert!(submit_pr_review(root, root.to_str().unwrap(), "approve", None).is_err());
+        assert!(submit_pr_review(root, outside.to_str().unwrap(), "approve", None).is_err());
+
+        // Invalid events are rejected before invoking gh.
+        let err = submit_pr_review(root, &wt.path, "dismiss", None).unwrap_err();
+        assert!(err.contains("Invalid review event"), "{err}");
+        for bad in ["", "APPROVE", "request changes"] {
+            assert!(
+                submit_pr_review(root, &wt.path, bad, Some("body")).is_err(),
+                "{bad:?}"
+            );
+        }
+
+        // Comment / request_changes require a non-empty body.
+        for event in ["comment", "request_changes"] {
+            for body in [None, Some(""), Some("   ")] {
+                let err = submit_pr_review(root, &wt.path, event, body).unwrap_err();
+                assert!(err.starts_with("Add a comment"), "{event} {body:?} -> {err}");
+            }
+        }
+
+        // Overlong bodies are rejected before invoking gh, even for approve.
+        let too_long = "a".repeat(MAX_PR_REVIEW_BODY_CHARS + 1);
+        let err = submit_pr_review(root, &wt.path, "approve", Some(&too_long)).unwrap_err();
+        assert!(err.contains("too long"), "{err}");
+
+        // Approve with an empty body passes validation up to the gh spawn.
+        assert_eq!(validate_pr_review_body("approve", None).unwrap(), "");
+        assert_eq!(pr_review_event("approve").unwrap(), ("approve", "--approve"));
+    }
+
+    #[test]
+    fn commit_and_push_validates_pr_options_before_git_mutation() {
+        let repo = TestRepo::new();
+        let root = &repo.root;
+        let wt = create_agent_worktree(root, "pr validation", "feature/pr-validation", None).unwrap();
+        let wt_path = PathBuf::from(&wt.path);
+        std::fs::write(
+            wt_path.join("src/main.ts"),
+            "export function main(): number {\n  return 99;\n}\n",
+        )
+        .unwrap();
+        let before_head = git(&wt_path, &["rev-parse", "HEAD"]);
+
+        // Invalid label / reviewer / base are rejected before any commit, push or gh call.
+        let err = commit_and_push_worktree(
+            root,
+            &wt.path,
+            "msg",
+            true,
+            true,
+            None,
+            None,
+            None,
+            false,
+            &["-bad".to_string()],
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.contains("Invalid label"), "{err}");
+        let err = commit_and_push_worktree(
+            root,
+            &wt.path,
+            "msg",
+            true,
+            true,
+            None,
+            None,
+            None,
+            false,
+            &[],
+            &["bad_user".to_string()],
+        )
+        .unwrap_err();
+        assert!(err.contains("Invalid reviewer"), "{err}");
+        let err = commit_and_push_worktree(
+            root,
+            &wt.path,
+            "msg",
+            true,
+            true,
+            None,
+            None,
+            Some("-main"),
+            false,
+            &[],
+            &[],
+        )
+        .unwrap_err();
+        assert!(err.contains("Invalid base branch"), "{err}");
+        // No commit happened and the worktree is still dirty.
+        assert_eq!(git(&wt_path, &["rev-parse", "HEAD"]), before_head);
+        assert_eq!(git(&wt_path, &["status", "--porcelain"]), "M src/main.ts");
+
+        // create_pr=false ignores invalid PR options and still commits locally (no push/gh).
+        let sync = commit_and_push_worktree(
+            root,
+            &wt.path,
+            "msg",
+            false,
+            false,
+            None,
+            None,
+            Some("-bad"),
+            true,
+            &["-bad".to_string()],
+            &["bad_user".to_string()],
+        )
+        .unwrap();
+        assert!(sync.committed);
+        assert!(!sync.pushed);
+        assert_eq!(sync.pr_url, None);
+        assert_eq!(sync.pr_number, None);
+
+        // create_pr=true with push=false is a no-op for PR creation, so options are not validated.
+        std::fs::write(
+            wt_path.join("src/main.ts"),
+            "export function main(): number {\n  return 100;\n}\n",
+        )
+        .unwrap();
+        let sync = commit_and_push_worktree(
+            root,
+            &wt.path,
+            "msg2",
+            false,
+            true,
+            None,
+            None,
+            Some("-bad"),
+            false,
+            &["-bad".to_string()],
+            &[],
+        )
+        .unwrap();
+        assert!(sync.committed);
+        assert!(!sync.pushed);
+        assert_eq!(sync.pr_url, None);
+        assert_eq!(sync.pr_number, None);
     }
 
     #[test]

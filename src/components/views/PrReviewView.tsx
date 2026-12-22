@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileCode,
@@ -10,10 +11,13 @@ import {
   GitPullRequest,
   LoaderCircle,
   Maximize2,
+  MoreHorizontal,
+  Plus,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Square,
+  StickyNote,
   X,
 } from "lucide-react";
 import { getModelForAgent, getUiLanguage, useAppSettings } from "../../lib/appSettings";
@@ -27,20 +31,36 @@ import {
 } from "../../lib/ipc";
 import {
   countChangeKinds,
+  countReviewNotes,
   fileReviewId,
   loadReviewedPaths,
+  loadReviewNotes,
   nextUnreviewedSymbol,
   normReviewPath,
+  normalizeReviewNote,
   otherChangedFiles,
   pickDefaultFocusSymbol,
   prefersReducedMotion,
+  pruneReviewNotes,
+  reviewNoteEntries,
+  reviewNotesEqual,
+  reviewNotesStorageKey,
+  prReviewOutcomeSummary,
   reviewStorageKey,
   saveReviewedPaths,
+  saveReviewNotes,
   shortHash,
   statusLetter,
   statusWord,
   symbolReviewId,
+  type ReviewNotesMap,
 } from "../../lib/prReview";
+import {
+  findOpenPrForBranch,
+  refreshOpenPrs,
+  refreshOpenPrsIfStale,
+  useOpenPrs,
+} from "../../lib/pullRequests";
 import { layoutAllChanges, layoutFocusGraph, sortSymbolChanges } from "../../lib/reviewLayout";
 import {
   cacheReviewOverview,
@@ -53,6 +73,7 @@ import {
   recordReviewAnnotation,
   rememberReviewBaseBranch,
   rememberReviewFocus,
+  rememberReviewGraphCollapsed,
   rememberReviewGraphMode,
   rememberReviewScroll,
   rememberReviewWorktree,
@@ -65,6 +86,7 @@ import type {
   AgentId,
   AgentInfo,
   AnnotationRecord,
+  PrReviewOutcome,
   ReviewCommit,
   ReviewOverviewPayload,
   WorktreeInfo,
@@ -76,12 +98,17 @@ import { ReviewDetail } from "../review/ReviewDetail";
 import { ReviewFilePreview, type PreviewTarget } from "../review/ReviewFilePreview";
 import { ReviewGraph } from "../review/ReviewGraph";
 import { ReviewGraphFullscreen } from "../review/ReviewGraphFullscreen";
+import { ReviewNewWorktree } from "../review/ReviewNewWorktree";
+import { ReviewPrChip } from "../review/ReviewPrChip";
 import { ReviewPrPurpose } from "../review/ReviewPrPurpose";
+import { ReviewSubmitDialog } from "../review/ReviewSubmitDialog";
+import { useDismiss } from "../review/overlayHooks";
 
 /** Legible floor for automatic Focus-node fit (keeps the focused change centered + readable). */
 const REVIEW_FOCUS_FIT_SCALE = 0.75;
 
 const EMPTY_EXPLAINED_IDS = new Set<string>();
+const EMPTY_NOTES: ReviewNotesMap = {};
 
 interface PrReviewViewProps {
   refreshTick: number;
@@ -170,6 +197,7 @@ export function PrReviewView({
   const missingWorktreePathRef = useRef<string | null>(null);
   const appliedInitialNonceRef = useRef<number | null>(null);
   const worktreePickerRef = useRef<HTMLElement | null>(null);
+  const [newWorktreeOpen, setNewWorktreeOpen] = useState(false);
 
   /* -------------------------- base branch & commits ------------------------ */
 
@@ -183,6 +211,9 @@ export function PrReviewView({
   const [commitsLoading, setCommitsLoading] = useState(false);
   const [commitsError, setCommitsError] = useState<string | null>(null);
   const [showAllCommits, setShowAllCommits] = useState(false);
+  const [commitsOpen, setCommitsOpen] = useState(false);
+  const commitsRef = useRef<HTMLDivElement | null>(null);
+  useDismiss(commitsOpen, () => setCommitsOpen(false), commitsRef);
 
   /* -------------------------------- overview ------------------------------- */
 
@@ -200,14 +231,27 @@ export function PrReviewView({
   /* ------------------------------ review state ----------------------------- */
 
   const [reviewed, setReviewed] = useState<Set<string>>(new Set());
+  const [notesState, setNotesState] = useState<{ key: string | null; map: ReviewNotesMap }>({
+    key: null,
+    map: EMPTY_NOTES,
+  });
   const [focusSel, setFocusSel] = useState<{ path: string; id: string } | null>(
     () => getReviewSessionSnapshot().focus,
   );
   const [graphMode, setGraphMode] = useState<"focus" | "all">(
     () => getReviewSessionSnapshot().graphMode,
   );
+  const [graphCollapsed, setGraphCollapsed] = useState(
+    () => getReviewSessionSnapshot().graphCollapsed,
+  );
   const [graphExpanded, setGraphExpanded] = useState(false);
   const [createPrOpen, setCreatePrOpen] = useState(false);
+  const [submitReviewOpen, setSubmitReviewOpen] = useState(false);
+  const [reviewBanner, setReviewBanner] = useState<string | null>(null);
+  const [purposeText, setPurposeText] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  useDismiss(menuOpen, () => setMenuOpen(false), menuRef);
   const [detailFlash, setDetailFlash] = useState(0);
   const [otherFlash, setOtherFlash] = useState<{ path: string; tick: number } | null>(null);
   const [scrollRequest, setScrollRequest] = useState<{
@@ -229,6 +273,10 @@ export function PrReviewView({
     () => (worktrees ?? []).filter((w) => !w.isMain),
     [worktrees],
   );
+  const mainWorktreePath = useMemo(
+    () => (worktrees ?? []).find((w) => w.isMain)?.path ?? null,
+    [worktrees],
+  );
   const selectedWorktree = useMemo(
     () => linkedWorktrees.find((w) => w.path === selectedPath) ?? null,
     [linkedWorktrees, selectedPath],
@@ -239,6 +287,7 @@ export function PrReviewView({
       : null;
   const effectiveBase = baseBranch ?? currentOverview?.base ?? "";
   const compareBranch = selectedWorktree?.branch?.trim() || selectedWorktree?.relativePath || "";
+  const branchLabel = compareBranch;
 
   /* --------------------------- explanations (batch) ------------------------ */
 
@@ -253,6 +302,18 @@ export function PrReviewView({
       : null;
   const liveAnnotation = session.lastAnnotation;
 
+  /* ------------------------- open GitHub PR for branch --------------------- */
+
+  const { prs: openPrs } = useOpenPrs();
+  const matchingPr = useMemo(
+    () => findOpenPrForBranch(openPrs, selectedWorktree?.branch),
+    [openPrs, selectedWorktree?.branch],
+  );
+
+  // Refresh PRs quietly on mount / worktree change when the store is stale.
+  useEffect(() => {
+    void refreshOpenPrsIfStale().catch(() => {});
+  }, [selectedPath]);
 
   /* ----------------------------- load worktrees ---------------------------- */
 
@@ -439,14 +500,21 @@ export function PrReviewView({
     setCommits([]);
     setCommitsError(null);
     setShowAllCommits(false);
+    setCommitsOpen(false);
     setFocusSel(null);
     rememberReviewFocus(null);
     setGraphMode("focus");
     rememberReviewGraphMode("focus");
+    setGraphCollapsed(false);
+    setPurposeText(null);
     restoredScrollRef.current = false;
     if (reviewViewRef.current) reviewViewRef.current.scrollTop = 0;
     setGraphExpanded(false);
     setCreatePrOpen(false);
+    setSubmitReviewOpen(false);
+    setNewWorktreeOpen(false);
+    setReviewBanner(null);
+    setMenuOpen(false);
     setPreview(null);
     setDetailFlash(0);
     setOtherFlash(null);
@@ -515,21 +583,28 @@ export function PrReviewView({
         id: symbolReviewId(s.node.id),
         kind: "symbol" as const,
         path: s.node.filePath,
+        label: s.node.qualifiedName || s.node.name,
       })),
       ...otherFiles.map((f) => ({
         id: fileReviewId(f.path),
         kind: "file" as const,
         path: f.path,
+        label: f.path,
       })),
     ],
     [orderedSymbols, otherFiles],
   );
+  const reviewItemIds = useMemo(() => reviewItems.map((item) => item.id), [reviewItems]);
   const changeCounts = useMemo(() => countChangeKinds(orderedSymbols), [orderedSymbols]);
 
   const storageKey = useMemo(() => {
     if (!selectedWorktree || !currentOverview) return null;
     return reviewStorageKey(selectedWorktree.path, selectedWorktree.head, currentOverview.base);
   }, [selectedWorktree, currentOverview]);
+  const notesKey = useMemo(
+    () => (storageKey ? reviewNotesStorageKey(storageKey) : null),
+    [storageKey],
+  );
 
   useEffect(() => {
     if (!storageKey) {
@@ -538,6 +613,28 @@ export function PrReviewView({
     }
     setReviewed(loadReviewedPaths(storageKey));
   }, [storageKey]);
+
+  // Load private notes for this worktree/head/base scope.
+  useEffect(() => {
+    if (!notesKey) {
+      setNotesState({ key: null, map: EMPTY_NOTES });
+      return;
+    }
+    setNotesState({ key: notesKey, map: loadReviewNotes(notesKey) });
+  }, [notesKey]);
+  const notes = notesState.key === notesKey ? notesState.map : EMPTY_NOTES;
+  const notesCount = useMemo(() => countReviewNotes(notes), [notes]);
+  const noteEntries = useMemo(() => reviewNoteEntries(notes, reviewItems), [notes, reviewItems]);
+
+  // Drop notes for symbols/files that no longer exist in the current diff.
+  useEffect(() => {
+    if (!notesKey || notesState.key !== notesKey) return;
+    const pruned = pruneReviewNotes(notesState.map, reviewItemIds);
+    if (!reviewNotesEqual(pruned, notesState.map)) {
+      setNotesState({ key: notesKey, map: pruned });
+      saveReviewNotes(notesKey, pruned);
+    }
+  }, [notesKey, notesState, reviewItemIds]);
 
   const reviewedCount = useMemo(
     () => reviewItems.reduce((count, item) => count + (reviewed.has(item.id) ? 1 : 0), 0),
@@ -553,8 +650,11 @@ export function PrReviewView({
     [focusSymbol, currentOverview, lang],
   );
   const allLayout = useMemo(
-    () => (currentOverview ? layoutAllChanges(orderedSymbols, currentOverview.edges) : null),
-    [currentOverview, orderedSymbols, lang],
+    () =>
+      graphMode === "all" && currentOverview
+        ? layoutAllChanges(orderedSymbols, currentOverview.edges)
+        : null,
+    [graphMode, currentOverview, orderedSymbols, lang],
   );
   const activeLayout = graphMode === "all" ? allLayout : focusLayout;
 
@@ -570,9 +670,12 @@ export function PrReviewView({
 
   const busy = worktreesLoading || overviewLoading;
   const refreshing = overviewLoading && currentOverview !== null;
-  const fileCount = currentOverview?.files.length ?? 0;
-  const symbolCount = orderedSymbols.length;
   const batchRunning = batch?.status === "running";
+  const showNextUnreviewed = reviewItems.length > 0 && !allReviewed;
+  const hasChanges = Boolean(
+    currentOverview &&
+      (orderedSymbols.length > 0 || currentOverview.files.length > 0),
+  );
 
   const baseOptions = useMemo(() => {
     const own = compareBranch.trim();
@@ -585,7 +688,13 @@ export function PrReviewView({
     const effectiveValue = baseBranch ?? effectiveBase;
     const out = [...filtered];
     if (effectiveValue && !out.includes(effectiveValue)) out.unshift(effectiveValue);
-    return out;
+    // Put the active base and the usual main/master refs first; keep the rest stable.
+    const rank = (branch: string) => {
+      if (effectiveValue && branch === effectiveValue) return 0;
+      if (/^(origin\/|upstream\/)?(main|master)$/.test(branch)) return 1;
+      return 2;
+    };
+    return out.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   }, [branches, compareBranch, baseBranch, effectiveBase]);
   const baseSelectValue = baseBranch ?? effectiveBase;
 
@@ -603,6 +712,8 @@ export function PrReviewView({
     setCommitsLoading(true);
     setCommitsError(null);
     setShowAllCommits(false);
+    setCommitsOpen(false);
+    setMenuOpen(false);
     setFocusSel(null);
     rememberReviewFocus(null);
     setDetailFlash(0);
@@ -610,6 +721,9 @@ export function PrReviewView({
     setScrollRequest(null);
     setPreview(null);
     setGraphExpanded(false);
+    setPurposeText(null);
+    setSubmitReviewOpen(false);
+    setReviewBanner(null);
   };
 
   /* -------------------------------- actions -------------------------------- */
@@ -626,6 +740,22 @@ export function PrReviewView({
     setOverviewError(null);
     setSelectedPath(path);
   };
+
+  const handleWorktreeCreated = useCallback(
+    (wt: WorktreeInfo) => {
+      setNewWorktreeOpen(false);
+      setWorktrees((prev) => {
+        const list = prev ?? [];
+        return list.some((w) => w.path === wt.path) ? list : [...list, wt];
+      });
+      missingWorktreePathRef.current = null;
+      setMissingWorktreePath(null);
+      setOverviewError(null);
+      setSelectedPath(wt.path);
+      reload();
+    },
+    [reload],
+  );
 
   const focusWorktreePicker = () => {
     missingWorktreePathRef.current = null;
@@ -663,7 +793,37 @@ export function PrReviewView({
     saveReviewedPaths(storageKey, empty);
     setDetailFlash(0);
     setOtherFlash(null);
+    // Private notes are intentionally untouched by Reset checks.
   };
+
+  const handleSaveNote = useCallback(
+    (itemId: string, raw: string) => {
+      if (!notesKey) return;
+      const next: ReviewNotesMap = { ...notes };
+      const clean = normalizeReviewNote(raw);
+      if (clean) next[itemId] = clean;
+      else delete next[itemId];
+      const pruned = pruneReviewNotes(next, reviewItemIds);
+      setNotesState({ key: notesKey, map: pruned });
+      saveReviewNotes(notesKey, pruned);
+    },
+    [notes, notesKey, reviewItemIds],
+  );
+
+  const handleToggleGraph = () => {
+    const next = !graphCollapsed;
+    setGraphCollapsed(next);
+    rememberReviewGraphCollapsed(next);
+  };
+
+  const handleReviewSubmitted = useCallback(
+    (outcome: PrReviewOutcome) => {
+      setSubmitReviewOpen(false);
+      setReviewBanner(prReviewOutcomeSummary(outcome.event));
+      void refreshOpenPrs();
+    },
+    [],
+  );
 
   const stepFocus = (delta: number) => {
     if (orderedSymbols.length === 0) return;
@@ -767,11 +927,16 @@ export function PrReviewView({
 
   /* --------------------------------- render -------------------------------- */
 
-  const branchLabel = compareBranch;
   const liveForFocus =
     liveAnnotation && focusSymbol && liveAnnotation.symbolId === focusSymbol.node.id
       ? liveAnnotation
       : null;
+  const createPrDisabled = !currentOverview || !hasChanges;
+  const createPrButtonClass = createPrDisabled
+    ? "btn btn-ghost btn-sm review-create-pr-btn"
+    : showNextUnreviewed
+      ? "btn btn-ghost btn-sm review-create-pr-btn is-tonal"
+      : "btn btn-primary btn-sm review-create-pr-btn";
 
   return (
     <div
@@ -782,348 +947,483 @@ export function PrReviewView({
       }}
     >
       <div className="review-inner">
-        <header className="review-header">
-          <div className="eyebrow">{t("Review changes")}</div>
-          <h1 className="review-title">{t("Review what changed, one change at a time")}</h1>
-          <p className="review-sub">
-            {t("Pick a worktree to review its changed symbols, how they connect, and why they changed.")}
-          </p>
-        </header>
-
-        <section
-          className="review-section"
-          aria-labelledby="review-worktrees-heading"
-          ref={worktreePickerRef}
-        >
-          <div className="review-section-head">
-            <div className="review-section-copy">
-              <div className="section-label" id="review-worktrees-heading">
-                {t("Worktrees")}
-              </div>
-              <p className="review-section-sub">
-                {t("Linked worktrees under")} <code>.worktrees/</code>{" "}
-                {t("are compared with the base branch")} (<code>main</code> {t("or")}{" "}
-                <code>master</code>).
+        {!selectedWorktree ? (
+          <>
+            <header className="review-header review-header--landing">
+              <div className="eyebrow">{t("Review changes")}</div>
+              <h1 className="review-title">{t("Review what changed, one change at a time")}</h1>
+              <p className="review-sub">
+                {t("Pick a worktree to review its changed symbols, how they connect, and why they changed.")}
               </p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-quiet btn-sm review-refresh"
-              onClick={reload}
-              disabled={busy}
-              title={t("Reload worktrees and review data")}
-            >
-              <RefreshCw size={13} className={busy ? "spin" : ""} />
-              {busy ? t("Refreshing…") : t("Refresh")}
-            </button>
-          </div>
+            </header>
 
-          {worktreesError ? (
-            <div className="banner banner--error review-banner" role="alert">
-              <AlertTriangle size={15} />
-              <span className="banner-grow">
-                {t("Couldn’t list worktrees: {error}", { error: worktreesError })}
-              </span>
-              <button type="button" className="link-btn" onClick={reload}>
-                {t("Retry")}
-              </button>
-            </div>
-          ) : null}
-
-          {worktreesLoading && worktrees === null ? (
-            <div
-              className="review-card review-skel-card"
-              role="status"
-              aria-label={t("Loading worktrees")}
+            <section
+              className="review-section review-landing"
+              aria-labelledby="review-worktrees-heading"
+              ref={worktreePickerRef}
             >
-              {[0, 1].map((row) => (
-                <div key={row} className="review-skel-row">
-                  <div className="review-skel-lines">
-                    <span className="skel skel-line" style={{ width: `${38 + row * 12}%`, margin: 0 }} />
-                    <span className="skel skel-line" style={{ width: "26%", margin: 0 }} />
+              <div className="review-section-head">
+                <div className="review-section-copy">
+                  <div className="section-label" id="review-worktrees-heading">
+                    {t("Worktrees")}
                   </div>
-                  <span className="skel skel-block review-skel-check" />
+                  <p className="review-section-sub">
+                    {t("Linked worktrees under")} <code>.worktrees/</code>{" "}
+                    {t("are compared with the base branch")} (<code>main</code> {t("or")}{" "}
+                    <code>master</code>).
+                  </p>
                 </div>
-              ))}
-            </div>
-          ) : worktrees !== null && linkedWorktrees.length === 0 && !worktreesError ? (
-            <div className="review-empty">
-              <div className="review-empty-icon" aria-hidden="true">
-                <GitPullRequest size={20} />
-              </div>
-              <div className="review-empty-title">{t("No worktrees to review yet")}</div>
-              <p className="review-empty-text">
-                {t("Review works on linked agent worktrees under")}{" "}
-                <code>.worktrees/&lt;name&gt;</code>{" "}
-                {t("— for example one created by another agent or with")}{" "}
-                <code>git worktree add</code>
-                {t(". Create a worktree, then refresh. After switching branches, reindex the project so the graph reflects the current checkout.")}
-              </p>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={reload} disabled={busy}>
-                <RefreshCw size={13} className={busy ? "spin" : ""} /> {t("Refresh")}
-              </button>
-            </div>
-          ) : linkedWorktrees.length > 0 ? (
-            <div
-              className="review-worktrees"
-              role="radiogroup"
-              aria-label={t("Worktrees to review")}
-            >
-              {linkedWorktrees.map((wt) => {
-                const selected = wt.path === selectedPath;
-                const branch = wt.branch?.trim() || t("detached HEAD");
-                const dirty = Number.isFinite(wt.dirtyFiles) ? wt.dirtyFiles : 0;
-                return (
+                <div className="review-landing-actions">
                   <button
-                    key={wt.path}
                     type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    className={`review-worktree${selected ? " is-selected" : ""}`}
-                    onClick={() => handleSelectWorktree(wt.path)}
-                    title={wt.path}
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setNewWorktreeOpen(true)}
+                    disabled={worktreesLoading && worktrees === null}
                   >
-                    <span className="review-worktree-main">
-                      <span className="review-worktree-title">
-                        <span className="review-worktree-branch">{branch}</span>
-                        <span className="review-worktree-head" title={`HEAD ${wt.head}`}>
-                          {shortHash(wt.head)}
-                        </span>
-                        {dirty > 0 ? (
-                          <span className="review-worktree-dirty">
-                            {tCount(dirty, "{n} uncommitted file", "{n} uncommitted files")}
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="review-worktree-path">{wt.relativePath || wt.path}</span>
-                    </span>
-                    <span
-                      className={`review-radio${selected ? " is-selected" : ""}`}
-                      aria-hidden="true"
-                    >
-                      {selected ? <Check size={11} /> : null}
-                    </span>
+                    <Plus size={13} aria-hidden="true" /> {t("New worktree")}
                   </button>
-                );
-              })}
-            </div>
-          ) : null}
-        </section>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn--sm"
+                    onClick={reload}
+                    disabled={busy}
+                    title={t("Reload worktrees and review data")}
+                    aria-label={t("Reload worktrees and review data")}
+                  >
+                    <RefreshCw size={13} className={busy ? "spin" : ""} />
+                  </button>
+                </div>
+              </div>
 
-        {!selectedWorktree &&
-        missingWorktreePath &&
-        worktrees !== null &&
-        !worktreesLoading &&
-        !worktreesError ? (
-          <div className="review-empty review-missing-worktree" role="status">
-            <div className="review-empty-icon" aria-hidden="true">
-              <GitPullRequest size={20} />
-            </div>
-            <div className="review-empty-title">{t("That worktree isn’t available to review")}</div>
-            <p className="review-empty-text">
-              {t(
-                "We couldn’t find this worktree under .worktrees/. It may have been removed, or it might still be starting up:",
-              )}{" "}
-              <code>{missingWorktreePath}</code>
-            </p>
-            <div className="review-missing-actions">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={reload} disabled={busy}>
-                <RefreshCw size={13} className={busy ? "spin" : ""} aria-hidden="true" />{" "}
-                {t("Refresh")}
-              </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={focusWorktreePicker}>
-                {t("Change worktree")}
-              </button>
-            </div>
-          </div>
-        ) : null}
+              {worktreesError ? (
+                <div className="banner banner--error review-banner" role="alert">
+                  <AlertTriangle size={15} aria-hidden="true" />
+                  <span className="banner-grow">
+                    {t("Couldn’t list worktrees: {error}", { error: worktreesError })}
+                  </span>
+                  <button type="button" className="link-btn" onClick={reload}>
+                    {t("Retry")}
+                  </button>
+                </div>
+              ) : null}
 
-        {selectedWorktree ? (
-          <section className="review-branch-bar" aria-label={t("Branch comparison")}>
-            <div className="review-branch-compare-row">
-              <span className="review-branch-compare-icon" aria-hidden="true">
-                <GitCompareArrows size={15} />
-              </span>
-              <div className="review-branch-side">
-                <label className="review-branch-label" htmlFor="review-base-branch-select">
-                  {t("base")}
-                </label>
-                <span
-                  className={`review-branch-select-wrap${
-                    branchesLoading || branchesError ? " is-disabled" : ""
-                  }`}
-                  title={
-                    branchesError
-                      ? t("Couldn’t load branches — using the detected base branch.")
-                      : t("Base branch")
-                  }
+              {!missingWorktreePath &&
+              worktrees !== null &&
+              linkedWorktrees.length === 0 &&
+              !worktreesError &&
+              !worktreesLoading ? (
+                <div className="review-empty review-empty--landing">
+                  <div className="review-empty-icon" aria-hidden="true">
+                    <GitPullRequest size={20} />
+                  </div>
+                  <div className="review-empty-title">{t("No worktrees to review yet")}</div>
+                  <p className="review-empty-text">
+                    {t("Create a worktree to review changes in isolation. It’s a separate checkout under .worktrees/, so your main checkout stays untouched. After switching branches, reindex the project so the graph reflects the current checkout.")}
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setNewWorktreeOpen(true)}
+                  >
+                    <Plus size={13} aria-hidden="true" /> {t("New worktree")}
+                  </button>
+                </div>
+              ) : null}
+
+              {!selectedWorktree &&
+              missingWorktreePath &&
+              worktrees !== null &&
+              !worktreesLoading &&
+              !worktreesError ? (
+                <div className="review-empty review-missing-worktree" role="status">
+                  <div className="review-empty-icon" aria-hidden="true">
+                    <GitPullRequest size={20} />
+                  </div>
+                  <div className="review-empty-title">{t("That worktree isn’t available to review")}</div>
+                  <p className="review-empty-text">
+                    {t(
+                      "We couldn’t find this worktree under .worktrees/. It may have been removed, or it might still be starting up:",
+                    )}{" "}
+                    <code>{missingWorktreePath}</code>
+                  </p>
+                  <div className="review-missing-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={reload}
+                      disabled={busy}
+                    >
+                      <RefreshCw size={13} className={busy ? "spin" : ""} aria-hidden="true" />{" "}
+                      {t("Refresh")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={focusWorktreePicker}
+                    >
+                      {t("Change worktree")}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {worktreesLoading && worktrees === null ? (
+                <div
+                  className="review-card review-skel-card"
+                  role="status"
+                  aria-label={t("Loading worktrees")}
                 >
+                  {[0, 1].map((row) => (
+                    <div key={row} className="review-skel-row">
+                      <div className="review-skel-lines">
+                        <span
+                          className="skel skel-line"
+                          style={{ width: `${38 + row * 12}%`, margin: 0 }}
+                        />
+                        <span className="skel skel-line" style={{ width: "26%", margin: 0 }} />
+                      </div>
+                      <span className="skel skel-block review-skel-check" />
+                    </div>
+                  ))}
+                </div>
+              ) : linkedWorktrees.length > 0 ? (
+                <div
+                  className="review-worktrees"
+                  role="radiogroup"
+                  aria-label={t("Worktrees to review")}
+                >
+                  {linkedWorktrees.map((wt) => {
+                    const selected = wt.path === selectedPath;
+                    const branch = wt.branch?.trim() || t("detached HEAD");
+                    const dirty = Number.isFinite(wt.dirtyFiles) ? wt.dirtyFiles : 0;
+                    return (
+                      <button
+                        key={wt.path}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className={`review-worktree${selected ? " is-selected" : ""}`}
+                        onClick={() => handleSelectWorktree(wt.path)}
+                        title={wt.path}
+                      >
+                        <span className="review-worktree-main">
+                          <span className="review-worktree-title">
+                            <span className="review-worktree-branch">{branch}</span>
+                            <span className="review-worktree-head" title={`HEAD ${wt.head}`}>
+                              {shortHash(wt.head)}
+                            </span>
+                            {dirty > 0 ? (
+                              <span className="review-worktree-dirty">
+                                {tCount(dirty, "{n} uncommitted file", "{n} uncommitted files")}
+                              </span>
+                            ) : null}
+                          </span>
+                          <span className="review-worktree-path">{wt.relativePath || wt.path}</span>
+                        </span>
+                        <span
+                          className={`review-radio${selected ? " is-selected" : ""}`}
+                          aria-hidden="true"
+                        >
+                          {selected ? <Check size={11} /> : null}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </section>
+          </>
+        ) : (
+          <>
+            <h1 className="review-sr-title">{t("Review changes")}</h1>
+            <section className="review-toolbar" aria-label={t("Review toolbar")}>
+              <div className="review-toolbar-row">
+                <div className="review-toolbar-context">
                   <select
-                    id="review-base-branch-select"
-                    className="review-branch-select"
-                    aria-label={t("Base branch")}
-                    value={baseSelectValue}
-                    onChange={(e) => handleChangeBase(e.target.value)}
-                    disabled={branchesLoading || branchesError || baseOptions.length === 0}
+                    className="review-tool-select review-tool-wt"
+                    aria-label={t("Worktree")}
+                    value={selectedPath ?? ""}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      if (next) handleSelectWorktree(next);
+                    }}
+                    title={selectedWorktree.path}
                   >
-                    {baseOptions.length === 0 ? <option value="">{t("Auto")}</option> : null}
-                    {baseOptions.map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
+                    {linkedWorktrees.map((wt) => {
+                      const dirty = Number.isFinite(wt.dirtyFiles) ? wt.dirtyFiles : 0;
+                      const b = wt.branch?.trim() || t("detached HEAD");
+                      return (
+                        <option key={wt.path} value={wt.path}>
+                          {b}
+                          {dirty > 0
+                            ? ` · ${tCount(dirty, "{n} uncommitted file", "{n} uncommitted files")}`
+                            : ""}
+                        </option>
+                      );
+                    })}
                   </select>
-                </span>
-              </div>
-              <span className="review-branch-arrow" aria-hidden="true">
-                ←
-              </span>
-              <div className="review-branch-side review-branch-side--compare">
-                <span className="review-branch-label">{t("compare")}</span>
-                <code className="review-branch-name" title={branchLabel}>
-                  {branchLabel || t("detached HEAD")}
-                </code>
-              </div>
-            </div>
-            <p className="review-branch-caption">
-              {t("Showing what {compare} adds on top of {base} (compared from their merge-base).", {
-                compare: branchLabel || t("this branch"),
-                base: effectiveBase || baseSelectValue || t("the base branch"),
-              })}
-            </p>
-          </section>
-        ) : null}
 
-        {selectedWorktree ? (
-          overviewError ? (
-            <div className="banner banner--error review-banner review-overview-error" role="alert">
-              <AlertTriangle size={15} />
-              <span className="banner-grow">
-                {t("Couldn’t compare {branch} with its base branch: {error}", {
-                  branch: selectedWorktree.branch || selectedWorktree.relativePath,
-                  error: overviewError,
-                })}
-              </span>
-              <button type="button" className="link-btn" onClick={reload} disabled={busy}>
-                {t("Retry")}
-              </button>
-            </div>
-          ) : currentOverview ? (
-            <>
-              <section
-                className="review-summary review-summary--compact"
-                aria-label={t("Review summary")}
-              >
-                <div className="review-summary-meta">
-                  <span className="review-summary-branch">{branchLabel}</span>
-                  <span className="review-worktree-head" title={`HEAD ${selectedWorktree.head}`}>
-                    {shortHash(selectedWorktree.head)}
-                  </span>
-                  <span className="dot-sep" aria-hidden="true">
-                    ·
-                  </span>
-                  <span>
-                    {t("against")}{" "}
-                    <span className="review-summary-base">{currentOverview.base}</span>
-                  </span>
-                  <span className="dot-sep" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="review-summary-counts">
-                    {tCount(commits.length, "{n} commit", "{n} commits")} ·{" "}
-                    {tCount(fileCount, "{n} file", "{n} files")} ·{" "}
-                    {tCount(symbolCount, "{n} symbol", "{n} symbols")}
-                  </span>
-                  <button
-                    type="button"
-                    className="link-btn review-change-worktree"
-                    onClick={focusWorktreePicker}
-                    title={t("Pick a different worktree")}
+                  <div
+                    className="review-tool-compare"
+                    title={t(
+                      "Showing what {compare} adds on top of {base} (compared from their merge-base).",
+                      {
+                        compare: branchLabel || t("this branch"),
+                        base: effectiveBase || baseSelectValue || t("the base branch"),
+                      },
+                    )}
                   >
-                    {t("Change worktree")}
-                  </button>
-                  {orderedSymbols.length > 0 ? (
+                    <span className="review-tool-compare-icon" aria-hidden="true">
+                      <GitCompareArrows size={14} />
+                    </span>
+                    <label className="review-branch-label" htmlFor="review-base-branch-select">
+                      {t("base")}
+                    </label>
                     <span
-                      className="review-change-counts"
-                      title={t(
-                        "{added} added · {modified} modified · {deleted} deleted symbols",
-                        {
-                          added: changeCounts.added,
-                          modified: changeCounts.modified,
-                          deleted: changeCounts.deleted,
-                        },
-                      )}
+                      className={`review-branch-select-wrap${
+                        branchesLoading || branchesError ? " is-disabled" : ""
+                      }`}
+                      title={
+                        branchesError
+                          ? t("Couldn’t load branches — using the detected base branch.")
+                          : t("Base branch")
+                      }
                     >
-                      <span className="review-count-add">+{changeCounts.added}</span>
-                      <span className="review-count-mod">~{changeCounts.modified}</span>
-                      <span className="review-count-del">−{changeCounts.deleted}</span>
+                      <select
+                        id="review-base-branch-select"
+                        className="review-branch-select review-tool-base-select"
+                        aria-label={t("Base branch")}
+                        value={baseSelectValue}
+                        onChange={(e) => handleChangeBase(e.target.value)}
+                        disabled={branchesLoading || branchesError || baseOptions.length === 0}
+                      >
+                        {baseOptions.length === 0 ? <option value="">{t("Auto")}</option> : null}
+                        {baseOptions.map((option) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
                     </span>
-                  ) : null}
-                  {refreshing ? (
-                    <span className="review-refreshing">
-                      <LoaderCircle size={11} className="spin" /> {t("Refreshing…")}
+                    <span className="review-branch-arrow" aria-hidden="true">
+                      ←
                     </span>
+                    <code className="review-branch-name review-tool-branch" title={branchLabel}>
+                      {branchLabel || t("detached HEAD")}
+                    </code>
+                    {branchesError ? (
+                      <span
+                        className="review-tool-warn"
+                        title={t("Couldn’t load branches — using the detected base branch.")}
+                        aria-label={t("Couldn’t load branches — using the detected base branch.")}
+                      >
+                        <AlertTriangle size={12} aria-hidden="true" />
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="review-tool-commits-wrap" ref={commitsRef}>
+                    <button
+                      type="button"
+                      className={`btn btn-quiet btn-sm review-tool-commits-btn${
+                        commitsOpen ? " is-open" : ""
+                      }`}
+                      aria-haspopup="dialog"
+                      aria-expanded={commitsOpen}
+                      onClick={() => {
+                        setCommitsOpen((v) => !v);
+                        setMenuOpen(false);
+                      }}
+                      title={
+                        commitsError
+                          ? t("Couldn’t load commits.")
+                          : t("Commits on this branch")
+                      }
+                    >
+                      {commitsLoading ? (
+                        <LoaderCircle size={11} className="spin" aria-hidden="true" />
+                      ) : commitsError ? (
+                        <AlertTriangle size={11} className="review-tool-warn" aria-hidden="true" />
+                      ) : null}
+                      {t("Commits ({n})", { n: commits.length })}
+                      <ChevronDown size={11} aria-hidden="true" />
+                    </button>
+                    {commitsOpen ? (
+                      <div
+                        className="popover review-commits-pop"
+                        role="dialog"
+                        aria-label={t("Commits ({n})", { n: commits.length })}
+                      >
+                        {commits.length === 0 ? (
+                          <p className="review-commits-empty">
+                            {commitsError
+                              ? t("Couldn’t load commits.")
+                              : commitsLoading
+                                ? t("Loading commits…")
+                                : t("No new commits on this branch — showing uncommitted changes only.")}
+                          </p>
+                        ) : (
+                          <>
+                            <ul className="review-commit-list">
+                              {(showAllCommits ? commits : commits.slice(0, 5)).map((commit) => (
+                                <li key={commit.hash} className="review-commit-row">
+                                  <code className="review-commit-hash" title={commit.hash}>
+                                    {commit.shortHash}
+                                  </code>
+                                  <span className="review-commit-subject" title={commit.subject}>
+                                    {commit.subject}
+                                  </span>
+                                  <span className="review-commit-meta">
+                                    <span className="review-commit-author">{commit.author}</span>
+                                    <span className="dot-sep" aria-hidden="true">
+                                      ·
+                                    </span>
+                                    <span title={new Date(commit.date).toLocaleString()}>
+                                      {formatRelativeTime(commit.date)}
+                                    </span>
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                            {commits.length > 5 ? (
+                              <button
+                                type="button"
+                                className="link-btn review-commits-more"
+                                onClick={() => setShowAllCommits((v) => !v)}
+                              >
+                                {showAllCommits
+                                  ? t("Show latest 5")
+                                  : t("Show all {n}", { n: commits.length })}
+                              </button>
+                            ) : null}
+                          </>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {matchingPr ? (
+                    <ReviewPrChip pr={matchingPr} onSubmitReview={() => setSubmitReviewOpen(true)} />
                   ) : null}
                 </div>
 
-                {commits.length > 0 ? (
-                  <details className="review-commits">
-                    <summary className="review-commits-summary">
-                      <ChevronRight size={12} className="review-commits-chev" aria-hidden="true" />
-                      <span className="review-commits-title">
-                        {t("Commits ({n})", { n: commits.length })}
-                      </span>
-                      <span className="review-commits-sub">{t("what this branch adds")}</span>
-                      {commitsLoading ? (
-                        <LoaderCircle size={10} className="spin" aria-hidden="true" />
-                      ) : null}
-                    </summary>
-                    <div className="review-commits-body">
-                      <ul className="review-commit-list">
-                        {(showAllCommits ? commits : commits.slice(0, 5)).map((commit) => (
-                          <li key={commit.hash} className="review-commit-row">
-                            <code className="review-commit-hash" title={commit.hash}>
-                              {commit.shortHash}
-                            </code>
-                            <span className="review-commit-subject" title={commit.subject}>
-                              {commit.subject}
-                            </span>
-                            <span className="review-commit-meta">
-                              <span className="review-commit-author">{commit.author}</span>
-                              <span className="dot-sep" aria-hidden="true">
-                                ·
-                              </span>
-                              <span title={new Date(commit.date).toLocaleString()}>
-                                {formatRelativeTime(commit.date)}
-                              </span>
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                      {commits.length > 5 ? (
+                <div className="review-toolbar-actions">
+                  {currentOverview && showNextUnreviewed ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm review-next-btn"
+                      onClick={handleNextUnreviewed}
+                      title={t("Jump to the next change you haven’t reviewed")}
+                    >
+                      {t("Next unreviewed")} <ArrowRight size={13} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={createPrButtonClass}
+                    onClick={() => setCreatePrOpen(true)}
+                    disabled={createPrDisabled}
+                    title={
+                      createPrDisabled
+                        ? t("No changes to create a pull request from")
+                        : t("Validate changes and open a pull request")
+                    }
+                  >
+                    <GitPullRequest size={13} aria-hidden="true" /> {t("Create PR")}
+                  </button>
+                  <div className="review-menu-wrap" ref={menuRef}>
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn--sm review-overflow-btn"
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      aria-label={t("More review actions")}
+                      title={t("More review actions")}
+                      onClick={() => {
+                        setMenuOpen((v) => !v);
+                        setCommitsOpen(false);
+                      }}
+                    >
+                      <MoreHorizontal size={16} aria-hidden="true" />
+                    </button>
+                    {menuOpen ? (
+                      <div className="popover review-menu" role="menu" aria-label={t("More review actions")}>
                         <button
                           type="button"
-                          className="link-btn review-commits-more"
-                          onClick={() => setShowAllCommits((v) => !v)}
+                          role="menuitem"
+                          className="menu-item"
+                          disabled={!selectedAgent || batchRunning || orderedSymbols.length === 0}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void runExplanationBatch();
+                          }}
+                          title={
+                            !selectedAgent
+                              ? t("Install a coding-agent CLI to explain changes")
+                              : batchRunning
+                                ? t("Explanations are running…")
+                                : t("Explain every changed symbol that isn’t explained yet")
+                          }
                         >
-                          {showAllCommits
-                            ? t("Show latest 5")
-                            : t("Show all {n}", { n: commits.length })}
+                          {batchRunning ? (
+                            <LoaderCircle size={13} className="spin" aria-hidden="true" />
+                          ) : (
+                            <Sparkles size={13} aria-hidden="true" />
+                          )}
+                          {t("Explain all changes")}
                         </button>
-                      ) : null}
-                    </div>
-                  </details>
-                ) : !commitsLoading && !commitsError ? (
-                  <p className="review-commits-empty">
-                    {t("No new commits on this branch — showing uncommitted changes only.")}
-                  </p>
-                ) : commitsError ? (
-                  <p className="review-commits-empty">
-                    {t("Couldn’t load commits.")}
-                  </p>
-                ) : null}
+                        {reviewedCount > 0 ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="menu-item"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              resetChecks();
+                            }}
+                            title={t("Clear all reviewed ticks for this worktree")}
+                          >
+                            <RotateCcw size={13} aria-hidden="true" /> {t("Reset checks")}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="menu-item"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            setNewWorktreeOpen(true);
+                          }}
+                        >
+                          <Plus size={13} aria-hidden="true" /> {t("New worktree")}
+                        </button>
+                        <div className="popover-sep" role="separator" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="menu-item"
+                          disabled={busy}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            reload();
+                          }}
+                          title={t("Reload worktrees and review data")}
+                        >
+                          <RefreshCw
+                            size={13}
+                            className={busy ? "spin" : ""}
+                            aria-hidden="true"
+                          />{" "}
+                          {t("Refresh")}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
 
-                <div className="review-summary-progress-row">
+              {currentOverview ? (
+                <div className="review-tool-progress">
                   <div className="review-progress-inline">
                     <span className="review-progress-label">
                       {reviewItems.length === 0
@@ -1160,436 +1460,482 @@ export function PrReviewView({
                       />
                     </div>
                   ) : null}
-                  <div className="review-summary-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={handleNextUnreviewed}
-                      disabled={reviewItems.length === 0 || allReviewed}
-                      title={
-                        allReviewed
-                          ? t("Everything has been reviewed")
-                          : t("Jump to the next change you haven’t reviewed")
-                      }
+                  {notesCount > 0 ? (
+                    <span
+                      className="review-notes-count"
+                      title={t("Private notes saved on this device")}
                     >
-                      {t("Next unreviewed")} <ArrowRight size={13} aria-hidden="true" />
-                    </button>
-                    {allReviewed ? (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={resetChecks}
-                        title={t("Clear all reviewed ticks for this worktree")}
-                      >
-                        <RotateCcw size={12} aria-hidden="true" /> {t("Reset checks")}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm review-explain-all-btn"
-                      onClick={() => void runExplanationBatch()}
-                      disabled={!selectedAgent || batchRunning || orderedSymbols.length === 0}
-                      title={
-                        !selectedAgent
-                          ? t("Install a coding-agent CLI to explain changes")
-                          : batchRunning
-                            ? t("Explanations are running…")
-                            : t("Explain every changed symbol that isn’t explained yet")
-                      }
-                    >
-                      {batchRunning ? (
-                        <LoaderCircle size={13} className="spin" aria-hidden="true" />
-                      ) : (
-                        <Sparkles size={13} aria-hidden="true" />
-                      )}
-                      {t("Explain all changes")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm review-create-pr-btn"
-                      onClick={() => setCreatePrOpen(true)}
-                      disabled={!currentOverview}
-                      title={t("Validate changes and open a pull request")}
-                    >
-                      <GitPullRequest size={13} aria-hidden="true" /> {t("Create PR")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={reload}
-                      disabled={busy}
-                      title={t("Reload worktrees and review data")}
-                    >
-                      <RefreshCw size={13} className={busy ? "spin" : ""} /> {t("Refresh")}
-                    </button>
-                  </div>
+                      <StickyNote size={11} aria-hidden="true" />{" "}
+                      {tCount(notesCount, "{n} note", "{n} notes")}
+                    </span>
+                  ) : null}
+                  {refreshing ? (
+                    <span className="review-refreshing">
+                      <LoaderCircle size={11} className="spin" aria-hidden="true" />{" "}
+                      {t("Refreshing…")}
+                    </span>
+                  ) : null}
                 </div>
-              </section>
-
-              {!selectedAgent && !agentsLoading && orderedSymbols.length > 0 ? (
-                <p className="review-agent-note is-warn review-explain-all-note">
-                  {t("No coding agent found — install Claude Code, Codex, or opencode to explain changes.")}
-                </p>
               ) : null}
+            </section>
 
-              {batch ? (
-                <div
-                  className={`review-batch-bar${batch.status === "running" ? " is-running" : " is-done"}${
-                    batch.cancelled ? " is-cancelled" : ""
-                  }`}
-                  role="status"
-                  aria-live="polite"
+            {worktreesError ? (
+              <div className="banner banner--error review-banner" role="alert">
+                <AlertTriangle size={15} aria-hidden="true" />
+                <span className="banner-grow">
+                  {t("Couldn’t list worktrees: {error}", { error: worktreesError })}
+                </span>
+                <button type="button" className="link-btn" onClick={reload} disabled={busy}>
+                  {t("Retry")}
+                </button>
+              </div>
+            ) : null}
+
+            {reviewBanner ? (
+              <div className="banner review-banner review-submit-banner" role="status">
+                <Check size={14} aria-hidden="true" />
+                <span className="banner-grow">{reviewBanner}</span>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--sm"
+                  onClick={() => setReviewBanner(null)}
+                  title={t("Dismiss")}
+                  aria-label={t("Dismiss")}
                 >
-                  {batch.status === "running" ? (
-                    <>
-                      <LoaderCircle size={13} className="spin review-batch-icon" aria-hidden="true" />
-                      <span className="review-batch-label">
-                        {t("Explaining {current} of {total}…", {
-                          current: Math.min(batch.processed + 1, batch.total),
-                          total: batch.total,
-                        })}
-                        {batch.currentName ? (
-                          <span className="review-batch-current"> · {batch.currentName}</span>
-                        ) : null}
-                      </span>
-                      <div
-                        className="review-batch-track"
-                        role="progressbar"
-                        aria-label={t("Explain all changes progress")}
-                        aria-valuemin={0}
-                        aria-valuemax={batch.total}
-                        aria-valuenow={batch.processed}
-                      >
-                        <div
-                          className="review-batch-fill"
-                          style={{
-                            width: `${
-                              batch.total > 0
-                                ? Math.round((batch.processed / batch.total) * 100)
-                                : 0
-                            }%`,
-                          }}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-quiet btn-sm review-batch-cancel"
-                        onClick={cancelExplanationBatch}
-                      >
-                        <Square size={10} aria-hidden="true" /> {t("Cancel")}
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      {batch.cancelled ? (
-                        <X size={13} className="review-batch-icon" aria-hidden="true" />
-                      ) : batch.failed.length > 0 ? (
-                        <AlertTriangle
-                          size={13}
-                          className="review-batch-icon is-warn"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Check size={13} className="review-batch-icon is-ok" aria-hidden="true" />
-                      )}
-                      <span className="review-batch-label">{batchSummaryText(batch)}</span>
-                      {batch.failed.length > 0 ? (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm review-batch-retry"
-                          onClick={() =>
-                            void runExplanationBatch(batch.failed.map((f) => f.symbolId))
-                          }
-                        >
-                          <RefreshCw size={12} aria-hidden="true" /> {t("Retry failed")}
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="icon-btn icon-btn--sm review-batch-dismiss"
-                        onClick={() => dismissReviewBatch()}
-                        title={t("Dismiss")}
-                        aria-label={t("Dismiss explanation summary")}
-                      >
-                        <X size={13} />
-                      </button>
-                    </>
-                  )}
-                </div>
-              ) : null}
+                  <X size={13} />
+                </button>
+              </div>
+            ) : null}
 
-              <ReviewPrPurpose
-                key={`${selectedWorktree.path}:${lang}:${effectiveBase}`}
-                worktreePath={selectedWorktree.path}
-                base={effectiveBase || currentOverview.base}
-                baseLabel={effectiveBase || currentOverview.base}
-                branchLabel={branchLabel}
-                files={currentOverview.files}
-                refreshToken={overviewRev}
-                agents={agents}
-                agentsError={agentsError}
-                selectedAgent={selectedAgent}
-                model={model}
-                onOpenPreview={openPreview}
-              />
-
-              {orderedSymbols.length === 0 ? (
-                <div className="review-empty review-empty--diff">
-                  <div className="review-empty-title">{t("No changed symbols detected")}</div>
+            {overviewError ? (
+              <div className="banner banner--error review-banner review-overview-error" role="alert">
+                <AlertTriangle size={15} aria-hidden="true" />
+                <span className="banner-grow">
+                  {t("Couldn’t compare {branch} with its base branch: {error}", {
+                    branch: selectedWorktree.branch || selectedWorktree.relativePath,
+                    error: overviewError,
+                  })}
+                </span>
+                <button type="button" className="link-btn" onClick={reload} disabled={busy}>
+                  {t("Retry")}
+                </button>
+              </div>
+            ) : currentOverview ? (
+              !hasChanges ? (
+                <div className="review-empty review-empty--clean" role="status">
+                  <div className="review-empty-title">
+                    {t("No changes on this branch yet")}
+                  </div>
                   <p className="review-empty-text">
-                    {t("This worktree changes files but no indexed symbols were found. Open the changed files below to review them.")}
+                    {t(
+                      "This worktree matches {base}. Make or commit a change in the worktree, then refresh to review it here.",
+                      { base: currentOverview.base || t("the base branch") },
+                    )}
                   </p>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={reload}
+                    disabled={busy}
+                  >
+                    <RefreshCw size={13} className={busy ? "spin" : ""} aria-hidden="true" />{" "}
+                    {t("Refresh")}
+                  </button>
                 </div>
               ) : (
-                <section
-                  className="review-section review-graph-section"
-                  aria-label={t("Changed symbols graph")}
-                >
-                  <div className="review-graph-bar">
-                    <div
-                      className="seg review-graph-seg"
-                      role="group"
-                      aria-label={t("Graph scope")}
-                    >
-                      <button
-                        type="button"
-                        className={`seg-btn${graphMode === "focus" ? " is-active" : ""}`}
-                        aria-pressed={graphMode === "focus"}
-                        onClick={() => setGraphMode("focus")}
-                      >
-                        {t("Focus")}
-                      </button>
-                      <button
-                        type="button"
-                        className={`seg-btn${graphMode === "all" ? " is-active" : ""}`}
-                        aria-pressed={graphMode === "all"}
-                        onClick={() => setGraphMode("all")}
-                      >
-                        {t("All changes")}
-                      </button>
-                    </div>
-                    <span className="review-graph-caption">
-                      {graphMode === "focus" && focusSymbol
-                        ? t("Callers and callees around {name}", {
-                            name: focusSymbol.node.name,
-                          })
-                        : tCount(
-                            orderedSymbols.length,
-                            "{n} changed symbol by file",
-                            "{n} changed symbols by file",
-                          )}
-                    </span>
-                    <button
-                      type="button"
-                      className="icon-btn review-expand-btn"
-                      onClick={() => setGraphExpanded(true)}
-                      title={t("Expand graph to full page")}
-                      aria-label={t("Expand graph")}
-                    >
-                      <Maximize2 size={15} aria-hidden="true" />
-                    </button>
-                  </div>
-                  <div className="review-graph">
-                    {activeLayout ? (
-                      <FlowViewport
-                        contentWidth={activeLayout.width}
-                        contentHeight={activeLayout.height}
-                        fitKey={fitKey}
-                        fitTarget={activeLayout.bounds}
-                        fitTargetKey={fitTargetKey}
-                        fitMinScale={fitMinScale}
-                        ariaLabel={graphAriaLabel}
-                      >
-                        <ReviewGraph
-                          layout={activeLayout}
-                          onOpenNeighbor={onOpenSymbol}
-                          onFocusSymbol={focusFromAll}
-                          explainedIds={explainedIds}
-                          onSeeAllChanges={() => setGraphMode("all")}
-                        />
-                      </FlowViewport>
-                    ) : null}
-                  </div>
-                  <p className="review-graph-hint">
-                    {t("Drag to pan · scroll to zoom ·")}{" "}
-                    {graphMode === "all"
-                      ? t("click a changed symbol to focus its change")
-                      : t("click a neighbor to open it in Symbol view")}
+              <>
+                {!selectedAgent && !agentsLoading && orderedSymbols.length > 0 ? (
+                  <p className="review-agent-note is-warn review-explain-all-note">
+                    {t("No coding agent found — install Claude Code, Codex, or opencode to explain changes.")}
                   </p>
-                </section>
-              )}
+                ) : null}
 
-              {focusSymbol ? (
-                <>
-                  <div className="review-stepper-row">
-                    <span className="review-stepper-caption">{t("Changed symbol")}</span>
-                    <div
-                      className="review-stepper"
-                      role="group"
-                      aria-label={t("Changed symbols")}
-                    >
-                      <button
-                        type="button"
-                        className="review-stepper-btn"
-                        onClick={() => stepFocus(-1)}
-                        disabled={orderedSymbols.length <= 1}
-                        aria-label={t("Previous changed symbol")}
-                        title={t("Previous changed symbol (wraps)")}
-                      >
-                        <ChevronLeft size={14} aria-hidden="true" />
-                      </button>
-                      <span className="review-stepper-label" aria-live="polite">
-                        {t("{current} of {total}", {
-                          current: Math.max(focusIdx, 0) + 1,
-                          total: orderedSymbols.length,
-                        })}
-                      </span>
-                      <button
-                        type="button"
-                        className="review-stepper-btn"
-                        onClick={() => stepFocus(1)}
-                        disabled={orderedSymbols.length <= 1}
-                        aria-label={t("Next changed symbol")}
-                        title={t("Next changed symbol (wraps)")}
-                      >
-                        <ChevronRight size={14} aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
-                  <div ref={detailAnchorRef} className="review-detail-anchor">
-                    <ReviewDetail
-                      worktreePath={selectedWorktree.path}
-                      baseBranch={effectiveBase || null}
-                      symbol={focusSymbol}
-                      reviewed={reviewed.has(symbolReviewId(focusSymbol.node.id))}
-                      onToggleReviewed={() => toggleReviewed(symbolReviewId(focusSymbol.node.id))}
-                      onOpenSymbol={onOpenSymbol}
-                      onOpenInGraph={onOpenInGraph}
-                      onOpenPreview={openPreview}
-                      liveRecord={liveForFocus}
-                      onRecord={handleAnnotationKnown}
-                      agents={agents}
-                      agentsLoading={agentsLoading}
-                      agentsError={agentsError}
-                      selectedAgent={selectedAgent}
-                      model={model}
-                      refreshTick={refreshTick}
-                      flash={detailFlash > 0}
-                    />
-                  </div>
-                </>
-              ) : null}
-
-              {otherFiles.length > 0 ? (
-                <section className="review-other-section" aria-labelledby="review-other-heading">
-                  <div className="review-section-head">
-                    <div className="review-section-copy">
-                      <div className="section-label" id="review-other-heading">
-                        {t("Other changed files")}
-                      </div>
-                      <p className="review-section-sub">
-                        {t("Files with changes but no indexed symbols — open them to review.")}
-                      </p>
-                    </div>
-                  </div>
-                  <ul className="review-other-list">
-                    {otherFiles.map((file) => {
-                      const itemId = fileReviewId(file.path);
-                      const isReviewed = reviewed.has(itemId);
-                      const flashing = otherFlash?.path === file.path;
-                      return (
-                        <li
-                          key={file.path}
-                          ref={(el) => {
-                            if (el) otherRowRefs.current.set(file.path, el);
-                            else otherRowRefs.current.delete(file.path);
-                          }}
-                          className={`review-other-row${isReviewed ? " is-reviewed" : ""}${
-                            flashing ? " is-flash" : ""
-                          }`}
+                {batch ? (
+                  <div
+                    className={`review-batch-bar${batch.status === "running" ? " is-running" : " is-done"}${
+                      batch.cancelled ? " is-cancelled" : ""
+                    }`}
+                    role="status"
+                    aria-live="polite"
+                  >
+                    {batch.status === "running" ? (
+                      <>
+                        <LoaderCircle size={13} className="spin review-batch-icon" aria-hidden="true" />
+                        <span className="review-batch-label">
+                          {t("Explaining {current} of {total}…", {
+                            current: Math.min(batch.processed + 1, batch.total),
+                            total: batch.total,
+                          })}
+                          {batch.currentName ? (
+                            <span className="review-batch-current"> · {batch.currentName}</span>
+                          ) : null}
+                        </span>
+                        <div
+                          className="review-batch-track"
+                          role="progressbar"
+                          aria-label={t("Explain all changes progress")}
+                          aria-valuemin={0}
+                          aria-valuemax={batch.total}
+                          aria-valuenow={batch.processed}
                         >
+                          <div
+                            className="review-batch-fill"
+                            style={{
+                              width: `${
+                                batch.total > 0
+                                  ? Math.round((batch.processed / batch.total) * 100)
+                                  : 0
+                              }%`,
+                            }}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-sm review-batch-cancel"
+                          onClick={cancelExplanationBatch}
+                        >
+                          <Square size={10} aria-hidden="true" /> {t("Cancel")}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {batch.cancelled ? (
+                          <X size={13} className="review-batch-icon" aria-hidden="true" />
+                        ) : batch.failed.length > 0 ? (
+                          <AlertTriangle
+                            size={13}
+                            className="review-batch-icon is-warn"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Check size={13} className="review-batch-icon is-ok" aria-hidden="true" />
+                        )}
+                        <span className="review-batch-label">{batchSummaryText(batch)}</span>
+                        {batch.failed.length > 0 ? (
                           <button
                             type="button"
-                            role="checkbox"
-                            aria-checked={isReviewed}
-                            aria-label={
-                              isReviewed
-                                ? t("Mark {path} as not reviewed", { path: file.path })
-                                : t("Mark {path} as reviewed", { path: file.path })
-                            }
-                            className={`review-check${isReviewed ? " is-checked" : ""}`}
-                            onClick={() => toggleReviewed(itemId)}
-                            title={
-                              isReviewed
-                                ? t("Reviewed — click to unmark")
-                                : t("Mark as reviewed")
+                            className="btn btn-ghost btn-sm review-batch-retry"
+                            onClick={() =>
+                              void runExplanationBatch(batch.failed.map((f) => f.symbolId))
                             }
                           >
-                            {isReviewed ? <Check size={12} strokeWidth={2.5} /> : null}
+                            <RefreshCw size={12} aria-hidden="true" /> {t("Retry failed")}
                           </button>
-                          <button
-                            type="button"
-                            className="review-other-main"
-                            onClick={() => openPreview(file.path)}
-                            title={t("Preview {path}", { path: file.path })}
+                        ) : null}
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn--sm review-batch-dismiss"
+                          onClick={() => dismissReviewBatch()}
+                          title={t("Dismiss")}
+                          aria-label={t("Dismiss explanation summary")}
+                        >
+                          <X size={13} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ) : null}
+
+                <ReviewPrPurpose
+                  key={`${selectedWorktree.path}:${lang}:${effectiveBase}`}
+                  worktreePath={selectedWorktree.path}
+                  base={effectiveBase || currentOverview.base}
+                  baseLabel={effectiveBase || currentOverview.base}
+                  branchLabel={branchLabel}
+                  files={currentOverview.files}
+                  refreshToken={overviewRev}
+                  agents={agents}
+                  agentsError={agentsError}
+                  selectedAgent={selectedAgent}
+                  model={model}
+                  onOpenPreview={openPreview}
+                  onPurposeText={setPurposeText}
+                />
+
+                {orderedSymbols.length === 0 ? (
+                  <div className="review-empty review-empty--diff">
+                    <div className="review-empty-title">{t("No changed symbols detected")}</div>
+                    <p className="review-empty-text">
+                      {t("This worktree changes files but no indexed symbols were found. Open the changed files below to review them.")}
+                    </p>
+                  </div>
+                ) : (
+                  <section
+                    className={`review-section review-graph-section${
+                      graphCollapsed ? " is-collapsed" : ""
+                    }`}
+                    aria-label={t("Changed symbols graph")}
+                  >
+                    <div className="review-graph-bar">
+                      <button
+                        type="button"
+                        className="review-graph-toggle"
+                        aria-expanded={!graphCollapsed}
+                        aria-controls="review-graph-body"
+                        onClick={handleToggleGraph}
+                        title={graphCollapsed ? t("Show change map") : t("Hide change map")}
+                      >
+                        <ChevronDown
+                          size={14}
+                          className={`review-graph-toggle-chev${graphCollapsed ? " is-collapsed" : ""}`}
+                          aria-hidden="true"
+                        />
+                        <span className="section-label">{t("Change map")}</span>
+                      </button>
+                      <span className="review-graph-caption">
+                        {graphMode === "focus" && focusSymbol
+                          ? t("Callers and callees around {name}", {
+                              name: focusSymbol.node.name,
+                            })
+                          : tCount(
+                              orderedSymbols.length,
+                              "{n} changed symbol by file",
+                              "{n} changed symbols by file",
+                            )}
+                      </span>
+                      <div
+                        className="seg review-graph-seg"
+                        role="group"
+                        aria-label={t("Graph scope")}
+                      >
+                        <button
+                          type="button"
+                          className={`seg-btn${graphMode === "focus" ? " is-active" : ""}`}
+                          aria-pressed={graphMode === "focus"}
+                          onClick={() => setGraphMode("focus")}
+                        >
+                          {t("Focus")}
+                        </button>
+                        <button
+                          type="button"
+                          className={`seg-btn${graphMode === "all" ? " is-active" : ""}`}
+                          aria-pressed={graphMode === "all"}
+                          onClick={() => setGraphMode("all")}
+                        >
+                          {t("All changes")}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="icon-btn review-expand-btn"
+                        onClick={() => setGraphExpanded(true)}
+                        title={t("Expand graph to full page")}
+                        aria-label={t("Expand graph")}
+                      >
+                        <Maximize2 size={15} aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div id="review-graph-body" hidden={graphCollapsed}>
+                      {!graphCollapsed ? (
+                        <>
+                          <div className="review-graph">
+                            {activeLayout ? (
+                              <FlowViewport
+                                contentWidth={activeLayout.width}
+                                contentHeight={activeLayout.height}
+                                fitKey={fitKey}
+                                fitTarget={activeLayout.bounds}
+                                fitTargetKey={fitTargetKey}
+                                fitMinScale={fitMinScale}
+                                ariaLabel={graphAriaLabel}
+                              >
+                                <ReviewGraph
+                                  layout={activeLayout}
+                                  onOpenNeighbor={onOpenSymbol}
+                                  onFocusSymbol={focusFromAll}
+                                  explainedIds={explainedIds}
+                                  onSeeAllChanges={() => setGraphMode("all")}
+                                />
+                              </FlowViewport>
+                            ) : null}
+                          </div>
+                          <p className="review-graph-hint">
+                            {t("Drag to pan · scroll to zoom ·")}{" "}
+                            {graphMode === "all"
+                              ? t("click a changed symbol to focus its change")
+                              : t("click a neighbor to open it in Symbol view")}
+                          </p>
+                        </>
+                      ) : null}
+                    </div>
+                  </section>
+                )}
+
+                {focusSymbol ? (
+                  <>
+                    <div className="review-stepper-row">
+                      <span className="review-stepper-caption">{t("Changed symbol")}</span>
+                      <div
+                        className="review-stepper"
+                        role="group"
+                        aria-label={t("Changed symbols")}
+                      >
+                        <button
+                          type="button"
+                          className="review-stepper-btn"
+                          onClick={() => stepFocus(-1)}
+                          disabled={orderedSymbols.length <= 1}
+                          aria-label={t("Previous changed symbol")}
+                          title={t("Previous changed symbol (wraps)")}
+                        >
+                          <ChevronLeft size={14} aria-hidden="true" />
+                        </button>
+                        <span className="review-stepper-label" aria-live="polite">
+                          {t("{current} of {total}", {
+                            current: Math.max(focusIdx, 0) + 1,
+                            total: orderedSymbols.length,
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          className="review-stepper-btn"
+                          onClick={() => stepFocus(1)}
+                          disabled={orderedSymbols.length <= 1}
+                          aria-label={t("Next changed symbol")}
+                          title={t("Next changed symbol (wraps)")}
+                        >
+                          <ChevronRight size={14} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                    <div ref={detailAnchorRef} className="review-detail-anchor">
+                      <ReviewDetail
+                        worktreePath={selectedWorktree.path}
+                        baseBranch={effectiveBase || null}
+                        symbol={focusSymbol}
+                        reviewed={reviewed.has(symbolReviewId(focusSymbol.node.id))}
+                        onToggleReviewed={() => toggleReviewed(symbolReviewId(focusSymbol.node.id))}
+                        onOpenSymbol={onOpenSymbol}
+                        onOpenInGraph={onOpenInGraph}
+                        onOpenPreview={openPreview}
+                        note={notes[symbolReviewId(focusSymbol.node.id)] ?? ""}
+                        onSaveNote={(next) => handleSaveNote(symbolReviewId(focusSymbol.node.id), next)}
+                        liveRecord={liveForFocus}
+                        onRecord={handleAnnotationKnown}
+                        agents={agents}
+                        agentsLoading={agentsLoading}
+                        agentsError={agentsError}
+                        selectedAgent={selectedAgent}
+                        model={model}
+                        refreshTick={refreshTick}
+                        flash={detailFlash > 0}
+                      />
+                    </div>
+                  </>
+                ) : null}
+
+                {otherFiles.length > 0 ? (
+                  <section className="review-other-section" aria-labelledby="review-other-heading">
+                    <div className="review-section-head">
+                      <div className="review-section-copy">
+                        <div className="section-label" id="review-other-heading">
+                          {t("Other changed files")}
+                        </div>
+                        <p className="review-section-sub">
+                          {t("Files with changes but no indexed symbols — open them to review.")}
+                        </p>
+                      </div>
+                    </div>
+                    <ul className="review-other-list">
+                      {otherFiles.map((file) => {
+                        const itemId = fileReviewId(file.path);
+                        const isReviewed = reviewed.has(itemId);
+                        const flashing = otherFlash?.path === file.path;
+                        return (
+                          <li
+                            key={file.path}
+                            ref={(el) => {
+                              if (el) otherRowRefs.current.set(file.path, el);
+                              else otherRowRefs.current.delete(file.path);
+                            }}
+                            className={`review-other-row${isReviewed ? " is-reviewed" : ""}${
+                              flashing ? " is-flash" : ""
+                            }`}
                           >
-                            <span
-                              className={`review-status is-${file.status}`}
-                              title={statusWord(file.status)}
-                              aria-label={statusWord(file.status)}
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={isReviewed}
+                              aria-label={
+                                isReviewed
+                                  ? t("Mark {path} as not reviewed", { path: file.path })
+                                  : t("Mark {path} as reviewed", { path: file.path })
+                              }
+                              className={`review-check${isReviewed ? " is-checked" : ""}`}
+                              onClick={() => toggleReviewed(itemId)}
+                              title={
+                                isReviewed
+                                  ? t("Reviewed — click to unmark")
+                                  : t("Mark as reviewed")
+                              }
                             >
-                              {statusLetter(file.status)}
+                              {isReviewed ? <Check size={12} strokeWidth={2.5} /> : null}
+                            </button>
+                            <button
+                              type="button"
+                              className="review-other-main"
+                              onClick={() => openPreview(file.path)}
+                              title={t("Preview {path}", { path: file.path })}
+                            >
+                              <span
+                                className={`review-status is-${file.status}`}
+                                title={statusWord(file.status)}
+                                aria-label={statusWord(file.status)}
+                              >
+                                {statusLetter(file.status)}
+                              </span>
+                              <PathText
+                                path={file.path}
+                                maxDirChars={46}
+                                className="review-other-path"
+                              />
+                            </button>
+                            <span
+                              className="review-stats review-other-stats"
+                              aria-label={t("{added} added, {deleted} deleted", {
+                                added: file.additions,
+                                deleted: file.deletions,
+                              })}
+                            >
+                              <span className="review-add">+{file.additions}</span>{" "}
+                              <span className="review-del">−{file.deletions}</span>
                             </span>
-                            <PathText
-                              path={file.path}
-                              maxDirChars={46}
-                              className="review-other-path"
-                            />
-                          </button>
-                          <span
-                            className="review-stats review-other-stats"
-                            aria-label={t("{added} added, {deleted} deleted", {
-                              added: file.additions,
-                              deleted: file.deletions,
-                            })}
-                          >
-                            <span className="review-add">+{file.additions}</span>{" "}
-                            <span className="review-del">−{file.deletions}</span>
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm review-open-btn"
-                            onClick={() => openPreview(file.path)}
-                            title={t("Open {path} in the file preview", {
-                              path: file.path,
-                            })}
-                          >
-                            <FileCode size={12} aria-hidden="true" /> {t("Open file")}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              ) : null}
-            </>
-          ) : (
-            <div className="review-overview-loading" role="status" aria-live="polite">
-              <div className="review-loading-row">
-                <LoaderCircle size={15} className="spin" aria-hidden="true" />
-                <span>{t("Reading changes in this worktree…")}</span>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm review-open-btn"
+                              onClick={() => openPreview(file.path)}
+                              title={t("Open {path} in the file preview", {
+                                path: file.path,
+                              })}
+                            >
+                              <FileCode size={12} aria-hidden="true" /> {t("Open file")}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                ) : null}
+              </>
+              )
+            ) : (
+              <div className="review-overview-loading" role="status" aria-live="polite">
+                <div className="review-loading-row">
+                  <LoaderCircle size={15} className="spin" aria-hidden="true" />
+                  <span>{t("Reading changes in this worktree…")}</span>
+                </div>
+                <p className="review-loading-sub">
+                  {t("Indexing the worktree and comparing its symbols with the base branch. This can take a few seconds.")}
+                </p>
+                <div className="review-loading-skel" aria-hidden="true">
+                  <span className="skel skel-line" style={{ width: "42%", height: 10 }} />
+                  <span className="skel skel-line" style={{ width: "88%", height: 10 }} />
+                  <span className="skel skel-line" style={{ width: "64%", height: 10 }} />
+                </div>
               </div>
-              <p className="review-loading-sub">
-                {t("Indexing the worktree and comparing its symbols with the base branch. This can take a few seconds.")}
-              </p>
-              <div className="review-loading-skel" aria-hidden="true">
-                <span className="skel skel-line" style={{ width: "42%", height: 10 }} />
-                <span className="skel skel-line" style={{ width: "88%", height: 10 }} />
-                <span className="skel skel-line" style={{ width: "64%", height: 10 }} />
-              </div>
-            </div>
-          )
-        ) : null}
+            )}
+          </>
+        )}
 
         {createPrOpen && currentOverview && selectedWorktree ? (
           <ReviewCreatePr
@@ -1600,6 +1946,8 @@ export function PrReviewView({
             changeCounts={changeCounts}
             reviewedCount={reviewedCount}
             reviewedTotal={reviewItems.length}
+            notes={noteEntries}
+            purposeText={purposeText}
             agents={agents}
             agentsError={agentsError}
             selectedAgent={selectedAgent}
@@ -1618,6 +1966,23 @@ export function PrReviewView({
           />
         ) : null}
       </div>
+
+      {newWorktreeOpen ? (
+        <ReviewNewWorktree
+          branchSourcePath={mainWorktreePath}
+          onClose={() => setNewWorktreeOpen(false)}
+          onCreated={handleWorktreeCreated}
+        />
+      ) : null}
+
+      {submitReviewOpen && matchingPr && selectedWorktree ? (
+        <ReviewSubmitDialog
+          worktreePath={selectedWorktree.path}
+          pr={matchingPr}
+          onClose={() => setSubmitReviewOpen(false)}
+          onSubmitted={handleReviewSubmitted}
+        />
+      ) : null}
 
       {graphExpanded && currentOverview && activeLayout && selectedWorktree && focusSymbol ? (
         <ReviewGraphFullscreen
@@ -1649,7 +2014,7 @@ export function PrReviewView({
           hasAgent={Boolean(selectedAgent)}
           onOpenPreview={openPreview}
           onClose={closeFullscreen}
-          suspendEsc={Boolean(preview || createPrOpen)}
+          suspendEsc={Boolean(preview || createPrOpen || submitReviewOpen)}
         />
       ) : null}
 

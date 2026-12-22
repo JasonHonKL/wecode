@@ -12,16 +12,21 @@ import {
   Users,
 } from "lucide-react";
 import { getLearnItem, getLevelOfItem, getStepMeta, type RoadmapStepId } from "../../lib/learnPlan";
+import type { AgentTeamSnapshot } from "../../lib/learnCourse";
 import { useI18n } from "../../i18n";
 import type {
+  AgentId,
   CallFlowPayload,
   EntryPointsPayload,
   GraphStats,
   LearnGraphPayload,
+  MapPayload,
+  NodeRef,
+  OpenPullRequest,
 } from "../../types/wire";
 import type { ViewId } from "../../types/ui";
+import { AgentsTeam } from "./AgentsTeam";
 import {
-  AgentsDemo,
   BriefDemo,
   FlowDemo,
   HubDemo,
@@ -36,9 +41,9 @@ const STEP_GOALS: Record<RoadmapStepId, string> = {
   shape: "Here is {project} — just boxes and the lines between them.",
   start: "Programs begin at an entry file, then call outward from there.",
   hubs: "These symbols are used everywhere — the best places to start reading.",
-  symbol: "Click Explain on a symbol to see its five-part brief.",
-  review: "See what changed — and why — one symbol at a time.",
-  agents: "Hand small tasks to agents, then review their work.",
+  symbol: "Read a real symbol from {project} — its source, callers, callees and brief.",
+  review: "See what changed in {project} — and why — one symbol at a time.",
+  agents: "Hand small tasks to agents, then review their work in {project}.",
 };
 
 const STEP_MORE: Record<RoadmapStepId, string> = {
@@ -48,7 +53,7 @@ const STEP_MORE: Record<RoadmapStepId, string> = {
     "Flow shows calls left → right. Reading from an entry beats opening a random file.",
   hubs: "Symbols others rely on affect the most behaviour when edited. Read them carefully first.",
   symbol:
-    "Briefs cover purpose, inputs, outputs, steps and risks. Ask follow-ups any time — you can click other symbols while it thinks.",
+    "The source excerpt, callers and callees come straight from this project's graph. Briefs cover purpose, inputs, outputs, steps and risks — ask follow-ups any time.",
   review:
     "Pick a changed symbol to focus the graph, then Explain this change. Expand to full page for more room; no agent is needed for diffs or checks.",
   agents:
@@ -64,7 +69,16 @@ export interface StepDetailProps {
   entries: EntryPointsPayload | null;
   flow: CallFlowPayload | null;
   liveGraph: LearnGraphPayload | null;
+  map: MapPayload | null;
   reviewDemo: ReviewDemoState;
+  openPrs: OpenPullRequest[];
+  prsLoading: boolean;
+  prsError: string | null;
+  onRefreshPrs: () => void;
+  team: AgentTeamSnapshot;
+  preferredAgentId: AgentId | null;
+  onRefreshTeam: () => void;
+  refreshTick?: number;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -89,7 +103,16 @@ export function StepDetail({
   entries,
   flow,
   liveGraph,
+  map,
   reviewDemo,
+  openPrs,
+  prsLoading,
+  prsError,
+  onRefreshPrs,
+  team,
+  preferredAgentId,
+  onRefreshTeam,
+  refreshTick = 0,
   loading,
   error,
   onRetry,
@@ -107,7 +130,23 @@ export function StepDetail({
   const item = getLearnItem(stepId);
   const level = getLevelOfItem(stepId);
   const topHub = entries?.hubs?.[0] ?? null;
-  const briefSymbol = topHub?.node ?? liveGraph?.nodes?.[0] ?? null;
+  const briefSymbol = topHub?.node ?? liveGraph?.nodes?.[0] ?? flow?.root ?? null;
+
+  const candidates: NodeRef[] = [];
+  const seenCandidates = new Set<string>();
+  const addCandidate = (node: NodeRef | null | undefined) => {
+    if (!node || !node.id || seenCandidates.has(node.id)) return;
+    seenCandidates.add(node.id);
+    candidates.push(node);
+  };
+  for (const hub of entries?.hubs ?? []) {
+    addCandidate(hub.node);
+    if (candidates.length >= 5) break;
+  }
+  addCandidate(flow?.root ?? null);
+  for (const node of liveGraph?.nodes ?? []) addCandidate(node);
+  for (const itemNode of flow?.nodes ?? []) addCandidate(itemNode.node);
+  const symbolCandidates = candidates.slice(0, 6);
 
   let demo: ReactNode = null;
   let actions: ReactNode = null;
@@ -120,9 +159,11 @@ export function StepDetail({
           <ShapeDemo
             flow={flow}
             live={liveGraph}
+            map={map}
             projectName={projectName}
             loading={loading}
             onOpenNode={onOpenNode}
+            onOpenMap={() => onOpenView("map")}
           />
           <StatsChips stats={stats} loading={loading} />
         </>
@@ -143,6 +184,7 @@ export function StepDetail({
         <FlowDemo
           flow={flow}
           live={liveGraph}
+          entries={entries}
           projectName={projectName}
           loading={loading}
           onOpenNode={onOpenNode}
@@ -189,9 +231,11 @@ export function StepDetail({
       demo = (
         <BriefDemo
           symbol={briefSymbol}
+          candidates={symbolCandidates}
           loading={loading}
           anyAgent={anyAgent}
           projectName={projectName}
+          refreshTick={refreshTick}
           onOpenNode={onOpenNode}
         />
       );
@@ -222,7 +266,17 @@ export function StepDetail({
       );
       break;
     case "review":
-      demo = <ReviewDemo state={reviewDemo} projectName={projectName} />;
+      demo = (
+        <ReviewDemo
+          state={reviewDemo}
+          projectName={projectName}
+          prs={openPrs}
+          prsLoading={prsLoading}
+          prsError={prsError}
+          onRetryPrs={onRefreshPrs}
+          onOpenView={onOpenView}
+        />
+      );
       actions = (
         <button type="button" className="btn btn-ghost" onClick={() => onOpenView("review")}>
           <Eye size={14} aria-hidden="true" /> {t("Open Review")}
@@ -230,14 +284,14 @@ export function StepDetail({
       );
       break;
     case "agents":
-      demo = <AgentsDemo />;
-      notes = !anyAgent ? (
-        <p className="learn-note">
-          {t(
-            "No coding-agent CLI detected yet — install Claude Code, Codex or opencode to unlock explanations and agents.",
-          )}
-        </p>
-      ) : null;
+      demo = (
+        <AgentsTeam
+          snapshot={team}
+          preferredAgentId={preferredAgentId}
+          onRefresh={onRefreshTeam}
+          onOpenView={onOpenView}
+        />
+      );
       actions = (
         <>
           <button type="button" className="btn btn-ghost" onClick={() => onOpenView("agents")}>
@@ -288,7 +342,7 @@ export function StepDetail({
       {actions ? <div className="learn-actions">{actions}</div> : null}
 
       <details className="learn-more">
-        <summary>{t("More")}</summary>
+        <summary>{t("More details")}</summary>
         <p>
           <InlineText text={t(STEP_MORE[stepId])} />
         </p>

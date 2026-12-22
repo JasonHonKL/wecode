@@ -9,13 +9,14 @@ import { zh } from "./zh";
 import { zhAgents } from "./zh.agents";
 import { zhLearn } from "./zh.learn";
 import { zhUi } from "./zh.ui";
+import { zhOverview } from "./zh.overview";
 
 export type UiLanguage = LanguageSetting;
 export type TranslateVars = Record<string, string | number>;
 
 const DICTIONARIES: Record<UiLanguage, Record<string, string>> = {
   en: {},
-  zh: { ...zh, ...zhAgents, ...zhLearn, ...zhUi },
+  zh: { ...zh, ...zhAgents, ...zhLearn, ...zhUi, ...zhOverview },
 };
 
 export function interpolate(template: string, vars?: TranslateVars): string {

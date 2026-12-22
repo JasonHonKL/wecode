@@ -5,6 +5,7 @@ import {
   nextLevelOf,
   type LearnLevel,
 } from "../../lib/learnPlan";
+import type { CourseFact } from "../../lib/learnCourse";
 import type { LabProgressMap, RoadmapState } from "../../lib/learnProgress";
 import { useI18n } from "../../i18n";
 import { LearnItemRow } from "./LearnItemRow";
@@ -13,6 +14,8 @@ export interface LevelPageProps {
   level: LearnLevel;
   roadmap: Pick<RoadmapState, "done">;
   labProgress: LabProgressMap;
+  levelFact?: CourseFact | null;
+  itemFacts?: Record<string, CourseFact | null>;
   onBack: () => void;
   onOpenItem: (itemId: string) => void;
   onOpenLevel: (levelId: number) => void;
@@ -23,6 +26,8 @@ export function LevelPage({
   level,
   roadmap,
   labProgress,
+  levelFact = null,
+  itemFacts = {},
   onBack,
   onOpenItem,
   onOpenLevel,
@@ -36,6 +41,7 @@ export function LevelPage({
   const anyStarted = level.items.some(
     (item) => getItemState(item, roadmap, labProgress) !== "not_started",
   );
+  const factText = levelFact ? t(levelFact.key, levelFact.vars) : "";
 
   return (
     <div className="learn-level">
@@ -53,6 +59,11 @@ export function LevelPage({
         </div>
         <h1 className="learn-detail-title">{t(level.title)}</h1>
         <p className="learn-detail-goal">{t(level.goal)}</p>
+        {factText ? (
+          <p className="learn-detail-fact">
+            <span className="learn-live-dot" aria-hidden="true" /> {factText}
+          </p>
+        ) : null}
       </div>
 
       <div className="learn-level-progress">
@@ -120,6 +131,7 @@ export function LevelPage({
             item={item}
             state={getItemState(item, roadmap, labProgress)}
             isNext={nextItem?.id === item.id}
+            fact={itemFacts[item.id] ?? null}
             onClick={() => onOpenItem(item.id)}
           />
         ))}

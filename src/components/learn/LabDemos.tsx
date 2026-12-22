@@ -107,7 +107,7 @@ function LabDemoEmpty() {
 // Lab 1 — direct-callers: click a real symbol → its callers light up
 // ===========================================================================
 
-function DirectCallersDemo({ graph }: { graph: LiveLabGraph }) {
+function DirectCallersDemo({ graph, projectName }: { graph: LiveLabGraph; projectName: string }) {
   const { t } = useI18n();
   const initial = useMemo(() => targetWithMostCallers(graph), [graph]);
   const [selected, setSelected] = useState(initial);
@@ -132,6 +132,7 @@ function DirectCallersDemo({ graph }: { graph: LiveLabGraph }) {
           ) : null}
         </span>
         <span className="learn-demo-hint">{t("Only calls edges count")}</span>
+        <span className="learn-demo-tag">{projectName}</span>
       </div>
       <LabGraphFrame prefix="lab-dc">
         {geometry.map(({ edge, d, index }) => {
@@ -186,11 +187,11 @@ function DirectCallersDemo({ graph }: { graph: LiveLabGraph }) {
 // Lab 2 — reachable-within: pick a start node, step depth 0 / 1 / 2 / 3
 // ===========================================================================
 
-function ReachableDemo({ graph }: { graph: LiveLabGraph }) {
+function ReachableDemo({ graph, projectName }: { graph: LiveLabGraph; projectName: string }) {
   const { t } = useI18n();
   const initial = useMemo(() => startWithMostReach(graph), [graph]);
   const [start, setStart] = useState(initial);
-  const [depth, setDepth] = useState(1);
+  const [depth, setDepth] = useState(2);
   useEffect(() => {
     setStart(initial);
   }, [initial]);
@@ -223,6 +224,7 @@ function ReachableDemo({ graph }: { graph: LiveLabGraph }) {
             ))}
           </div>
         </span>
+        <span className="learn-demo-tag">{projectName}</span>
       </div>
       <LabGraphFrame prefix="lab-rw">
         {geometry.map(({ edge, d, index }) => {
@@ -280,7 +282,7 @@ function ReachableDemo({ graph }: { graph: LiveLabGraph }) {
 // Lab 3 — shortest-path: click From → To, or Play to watch BFS + reveal path
 // ===========================================================================
 
-function ShortestPathDemo({ graph }: { graph: LiveLabGraph }) {
+function ShortestPathDemo({ graph, projectName }: { graph: LiveLabGraph; projectName: string }) {
   const { t } = useI18n();
   const reduced = useReducedMotion();
   const initialPair = useMemo(() => longestShortestPair(graph), [graph]);
@@ -410,6 +412,7 @@ function ShortestPathDemo({ graph }: { graph: LiveLabGraph }) {
             <RotateCcw size={11} aria-hidden="true" /> {t("Reset")}
           </button>
         </span>
+        <span className="learn-demo-tag">{projectName}</span>
       </div>
       <LabGraphFrame prefix="lab-sp">
         {geometry.map(({ edge, d, index }) => {
@@ -456,7 +459,7 @@ function ShortestPathDemo({ graph }: { graph: LiveLabGraph }) {
           } else {
             state = isFrom ? "is-from" : isTo ? "is-to" : "is-dim";
           }
-          const tag = !playing && isFrom ? t("from") : !playing && isTo ? t("to") : undefined;
+          const tag = !playing && isFrom ? t("from") : !playing && isTo ? t("Destination") : undefined;
           return (
             <DemoNodeBox
               key={node.id}
@@ -483,7 +486,7 @@ function ShortestPathDemo({ graph }: { graph: LiveLabGraph }) {
 // Lab 4 — top-hubs: Play replays the ranking; click a symbol for its callers
 // ===========================================================================
 
-function TopHubsDemo({ graph }: { graph: LiveLabGraph }) {
+function TopHubsDemo({ graph, projectName }: { graph: LiveLabGraph; projectName: string }) {
   const { t } = useI18n();
   const ranking = useMemo(() => demoHubRanking(graph.calls, 6), [graph]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -509,6 +512,7 @@ function TopHubsDemo({ graph }: { graph: LiveLabGraph }) {
             <Play size={11} aria-hidden="true" /> {t("Play")}
           </button>
         </span>
+        <span className="learn-demo-tag">{projectName}</span>
       </div>
       <div className="learn-rank-list" key={playKey}>
         {ranking.map((row, index) => (
@@ -554,17 +558,25 @@ function TopHubsDemo({ graph }: { graph: LiveLabGraph }) {
   );
 }
 
-export function LabDemo({ labId, graph }: { labId: string; graph: LiveLabGraph | null }) {
+export function LabDemo({
+  labId,
+  graph,
+  projectName = "",
+}: {
+  labId: string;
+  graph: LiveLabGraph | null;
+  projectName?: string;
+}) {
   if (!graph) return <LabDemoEmpty />;
   switch (labId) {
     case "direct-callers":
-      return <DirectCallersDemo graph={graph} />;
+      return <DirectCallersDemo graph={graph} projectName={projectName} />;
     case "reachable-within":
-      return <ReachableDemo graph={graph} />;
+      return <ReachableDemo graph={graph} projectName={projectName} />;
     case "shortest-path":
-      return <ShortestPathDemo graph={graph} />;
+      return <ShortestPathDemo graph={graph} projectName={projectName} />;
     case "top-hubs":
-      return <TopHubsDemo graph={graph} />;
+      return <TopHubsDemo graph={graph} projectName={projectName} />;
     default:
       return null;
   }

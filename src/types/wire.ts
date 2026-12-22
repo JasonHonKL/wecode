@@ -421,6 +421,17 @@ export interface WorktreeSyncResult {
   pushed: boolean;
   branch: string;
   prUrl?: string | null;
+  /** Pull request number parsed from the created PR URL when available. */
+  prNumber?: number | null;
+  summary: string;
+}
+
+/** Review verdict submitted to GitHub for a worktree's branch pull request. */
+export type PrReviewEvent = "approve" | "request_changes" | "comment";
+
+export interface PrReviewOutcome {
+  event: PrReviewEvent;
+  /** Short human-readable confirmation (e.g. "Approved PR #42"). */
   summary: string;
 }
 

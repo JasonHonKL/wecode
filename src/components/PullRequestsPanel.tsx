@@ -1,6 +1,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   AlertTriangle,
+  ChevronRight,
   ExternalLink,
   FolderGit2,
   GitBranch,
@@ -10,8 +11,17 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { refreshOpenPrs, useOpenPrs } from "../lib/pullRequests";
+import {
+  formatPrUpdatedAt,
+  prDiffTotals,
+  prMergeStateBadge,
+  prReviewDecisionBadge,
+  refreshOpenPrs,
+  useOpenPrs,
+  type PrTone,
+} from "../lib/pullRequests";
 import { useResizablePanel } from "../hooks/useResizablePanel";
+import { useI18n, tCount } from "../i18n";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { PathText } from "./PathText";
 
@@ -19,10 +29,35 @@ interface PullRequestsPanelProps {
   hasSelection: boolean;
   onSwitchToInspector: () => void;
   onClose: () => void;
+  /** Jump to Review with the PR's matching local worktree selected (optional). */
+  onOpenReviewWorktree?: (path: string) => void;
+}
+
+function pillClass(tone: PrTone): string {
+  if (tone === "ok") return "pill pill--ok";
+  if (tone === "warn") return "pill pill--warn";
+  if (tone === "danger") return "pill pill--danger";
+  return "pill pill--muted";
+}
+
+function openExternal(url: string): void {
+  void openUrl(url).catch(() => {
+    try {
+      window.open(url, "_blank", "noopener,noreferrer");
+    } catch {
+      // ignore popup failures — the link is still visible in the card tooltip
+    }
+  });
 }
 
 /** Live list of the project's open GitHub pull requests (via the local `gh` CLI). */
-export function PullRequestsPanel({ hasSelection, onSwitchToInspector, onClose }: PullRequestsPanelProps) {
+export function PullRequestsPanel({
+  hasSelection,
+  onSwitchToInspector,
+  onClose,
+  onOpenReviewWorktree,
+}: PullRequestsPanelProps) {
+  const { t } = useI18n();
   const { prs, loading, error } = useOpenPrs();
   const { width, dragging, handleProps } = useResizablePanel({
     storageKey: "wecode.pullRequestsWidth.v1",
@@ -30,13 +65,13 @@ export function PullRequestsPanel({ hasSelection, onSwitchToInspector, onClose }
     min: 300,
     max: 560,
     edge: "left",
-    label: "Resize pull requests panel",
+    label: t("Resize pull requests panel"),
   });
 
   return (
     <aside
       className="inspector pull-requests-panel"
-      aria-label="Pull requests panel"
+      aria-label={t("Pull requests panel")}
       style={{ width, flex: "0 0 auto" }}
     >
       <PanelResizeHandle edge="left" dragging={dragging} {...handleProps} />
@@ -44,7 +79,7 @@ export function PullRequestsPanel({ hasSelection, onSwitchToInspector, onClose }
       <div className="inspector-topbar">
         <div className="prs-topbar-title">
           <GitPullRequest size={14} className="prs-topbar-icon" />
-          <span className="inspector-crumb">Pull requests</span>
+          <span className="inspector-crumb">{t("Pull requests")}</span>
         </div>
         <div className="inspector-topbar-actions">
           {hasSelection ? (
@@ -52,18 +87,18 @@ export function PullRequestsPanel({ hasSelection, onSwitchToInspector, onClose }
               type="button"
               className="btn btn-quiet btn-sm"
               onClick={onSwitchToInspector}
-              title="Open AI Explain / Ask for selected symbol"
+              title={t("Open AI Explain / Ask for selected symbol")}
             >
               <Sparkles size={12} />
-              <span>Explain</span>
+              <span>{t("Explain")}</span>
             </button>
           ) : null}
           <button
             type="button"
             className="icon-btn icon-btn--sm"
             onClick={onClose}
-            title="Close panel"
-            aria-label="Close panel"
+            title={t("Close panel")}
+            aria-label={t("Close panel")}
           >
             <X size={15} />
           </button>
@@ -73,24 +108,24 @@ export function PullRequestsPanel({ hasSelection, onSwitchToInspector, onClose }
       <div className="inspector-scroll prs-scroll">
         <div className="prs-hero">
           <div className="prs-hero-top">
-            <span className="pill pill--accent">GitHub PRs</span>
+            <h3 className="prs-hero-title">
+              {loading && prs.length === 0
+                ? t("Loading pull requests…")
+                : tCount(prs.length, "{n} open pull request", "{n} open pull requests")}
+            </h3>
             <button
               type="button"
-              className="btn btn-quiet btn-sm"
+              className="icon-btn icon-btn--sm"
               onClick={() => void refreshOpenPrs()}
               disabled={loading}
-              title="Reload open pull requests from GitHub"
+              title={t("Reload open pull requests from GitHub")}
+              aria-label={t("Refresh pull requests")}
             >
-              <RefreshCw size={12} className={loading ? "spin" : ""} /> Refresh
+              <RefreshCw size={13} className={loading ? "spin" : ""} />
             </button>
           </div>
-          <h3 className="prs-hero-title">
-            {loading && prs.length === 0
-              ? "Loading pull requests…"
-              : `${prs.length} open pull request${prs.length === 1 ? "" : "s"}`}
-          </h3>
           <div className="prs-hero-summary">
-            Live from the project’s GitHub remote via the local <code>gh</code> CLI.
+            {t("Live from your GitHub remote via the local gh CLI.")}
           </div>
         </div>
 
@@ -98,97 +133,108 @@ export function PullRequestsPanel({ hasSelection, onSwitchToInspector, onClose }
           <div className="prs-error" role="alert">
             <AlertTriangle size={14} className="prs-alert-icon" />
             <div>
-              <strong>Couldn’t load GitHub pull requests</strong>
+              <strong>{t("Couldn’t load GitHub pull requests")}</strong>
               <div className="prs-error-detail">{error}</div>
               <button type="button" className="link-btn" onClick={() => void refreshOpenPrs()}>
-                Try again
+                {t("Try again")}
               </button>
             </div>
           </div>
         ) : loading && prs.length === 0 ? (
           <div className="prs-empty">
-            <LoaderCircle size={14} className="spin" /> Loading pull requests…
+            <LoaderCircle size={14} className="spin" /> {t("Loading pull requests…")}
           </div>
         ) : prs.length === 0 ? (
           <div className="prs-empty">
-            No open pull requests on this repository.
+            <span>{t("No open pull requests on this repository.")}</span>
+            <span className="prs-empty-hint">{t("Open Review to create one.")}</span>
             <button type="button" className="link-btn" onClick={() => void refreshOpenPrs()}>
-              Refresh
+              {t("Refresh")}
             </button>
           </div>
         ) : (
           <div className="prs-list">
             {prs.map((pr) => {
-              const adds = pr.files.reduce((sum, f) => sum + f.additions, 0);
-              const dels = pr.files.reduce((sum, f) => sum + f.deletions, 0);
+              const totals = prDiffTotals(pr.files);
+              const reviewBadge = prReviewDecisionBadge(pr.reviewDecision);
+              const mergeBadge = prMergeStateBadge(pr.mergeStateStatus);
+              const updated = formatPrUpdatedAt(pr.updatedAt);
+              const canReviewLocally = Boolean(pr.worktreePath && onOpenReviewWorktree);
               return (
                 <article key={pr.number} className="prs-card">
                   <div className="prs-card-top">
                     <span className="pill pill--accent">#{pr.number}</span>
-                    {pr.isDraft ? <span className="pill">Draft</span> : null}
-                    {pr.reviewDecision ? (
-                      <span className="pill pill--ok">{pr.reviewDecision.toLowerCase()}</span>
+                    {pr.isDraft ? <span className="pill pill--muted">{t("Draft")}</span> : null}
+                    {reviewBadge ? (
+                      <span className={pillClass(reviewBadge.tone)}>{reviewBadge.label}</span>
                     ) : null}
-                    {pr.mergeStateStatus ? (
-                      <span className="prs-state">
-                        {pr.mergeStateStatus.toLowerCase().replace(/_/g, " ")}
-                      </span>
+                    {mergeBadge ? (
+                      <span className="prs-state">{mergeBadge.label}</span>
                     ) : null}
                   </div>
                   <h4 className="prs-title">{pr.title}</h4>
                   <div className="prs-branches">
-                    <GitBranch size={11} />
+                    <GitBranch size={11} aria-hidden="true" />
                     <code>{pr.headBranch}</code>
-                    <span>→</span>
+                    <span aria-hidden="true">→</span>
                     <code>{pr.baseBranch}</code>
                   </div>
                   <div className="prs-stats">
-                    <span>{pr.author || "unknown"}</span>
-                    <span>
-                      {pr.files.length} file{pr.files.length === 1 ? "" : "s"}
-                    </span>
-                    {pr.files.length > 0 ? (
+                    <span className="prs-meta-author">{pr.author || t("unknown")}</span>
+                    {updated ? (
                       <>
-                        <span className="is-add">+{adds}</span>
-                        <span className="is-del">−{dels}</span>
+                        <span className="dot-sep" aria-hidden="true">
+                          ·
+                        </span>
+                        <span title={pr.updatedAt}>{updated}</span>
                       </>
                     ) : null}
+                    {totals.files > 0 ? (
+                      <details className="prs-files-disclosure">
+                        <summary className="prs-files-summary">
+                          <ChevronRight size={11} className="prs-files-chev" aria-hidden="true" />
+                          <span>
+                            {tCount(totals.files, "{n} file", "{n} files")}
+                          </span>
+                          <span className="is-add">+{totals.additions}</span>
+                          <span className="is-del">−{totals.deletions}</span>
+                        </summary>
+                        <div className="prs-files">
+                          {pr.files.map((f) => (
+                            <div key={f.path} className="prs-file">
+                              <PathText path={f.path} maxDirChars={22} />
+                              <span className="is-add">+{f.additions}</span>
+                              <span className="is-del">−{f.deletions}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    ) : null}
                   </div>
-                  {pr.files.length > 0 ? (
-                    <div className="prs-files">
-                      {pr.files.slice(0, 3).map((f) => (
-                        <div key={f.path} className="prs-file">
-                          <PathText path={f.path} maxDirChars={22} />
-                          <span className="is-add">+{f.additions}</span>
-                          <span className="is-del">−{f.deletions}</span>
-                        </div>
-                      ))}
-                      {pr.files.length > 3 ? (
-                        <div className="prs-more">
-                          +{pr.files.length - 3} more file
-                          {pr.files.length - 3 === 1 ? "" : "s"}
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
                   <div className="prs-foot">
-                    {pr.worktreePath ? (
+                    {canReviewLocally && pr.worktreePath ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm prs-review-btn"
+                        onClick={() => onOpenReviewWorktree?.(pr.worktreePath as string)}
+                        title={t("Open this pull request in Review with its local worktree")}
+                      >
+                        <FolderGit2 size={12} aria-hidden="true" /> {t("Review locally")}
+                      </button>
+                    ) : pr.worktreePath ? (
                       <span className="prs-wt" title={pr.worktreePath}>
-                        <FolderGit2 size={10} /> local worktree
+                        <FolderGit2 size={10} aria-hidden="true" /> {t("local worktree")}
                       </span>
                     ) : (
-                      <span className="prs-nowt">no local worktree</span>
+                      <span className="prs-nowt">{t("No local worktree")}</span>
                     )}
                     <button
                       type="button"
                       className="btn btn-quiet btn-sm prs-open"
-                      onClick={() => {
-                        void openUrl(pr.url).catch(() => {
-                          window.open(pr.url, "_blank", "noopener,noreferrer");
-                        });
-                      }}
+                      onClick={() => openExternal(pr.url)}
+                      title={t("Open this pull request on GitHub")}
                     >
-                      Open on GitHub <ExternalLink size={10} />
+                      {t("Open on GitHub")} <ExternalLink size={10} aria-hidden="true" />
                     </button>
                   </div>
                 </article>

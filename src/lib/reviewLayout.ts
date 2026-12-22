@@ -30,7 +30,8 @@ export const REVIEW_ALL_COL_GAP = 36;
 export const REVIEW_ALL_ROW_GAP = 10;
 export const REVIEW_ALL_HEADER_H = 24;
 export const REVIEW_ALL_HEADER_GAP = 8;
-export const REVIEW_ALL_MAX_CARDS = 40;
+export const REVIEW_ALL_MAX_FILES = 4;
+export const REVIEW_ALL_MAX_CARDS = 24;
 
 export type ReviewNodeRole = "focus" | "neighbor" | "changed";
 export type ReviewNeighborSide = "caller" | "callee";
@@ -487,7 +488,13 @@ export function layoutFocusGraph(
  */
 export function layoutAllChanges(symbols: SymbolChange[], edges: EdgeInfo[]): ReviewGraphLayout {
   const sorted = sortSymbolChanges(symbols);
-  const shown = sorted.slice(0, REVIEW_ALL_MAX_CARDS);
+  const allFiles = Array.from(new Set(sorted.map((s) => s.node.filePath))).sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const limitedFiles = allFiles.slice(0, REVIEW_ALL_MAX_FILES);
+  const fileSet = new Set(limitedFiles);
+  const candidates = sorted.filter((s) => fileSet.has(s.node.filePath));
+  const shown = candidates.slice(0, REVIEW_ALL_MAX_CARDS);
   const hiddenCount = Math.max(0, sorted.length - shown.length);
 
   const colMap = new Map<string, SymbolChange[]>();
@@ -558,11 +565,20 @@ export function layoutAllChanges(symbols: SymbolChange[], edges: EdgeInfo[]): Re
   const moreNotes: ReviewLayoutNote[] = [];
   let extraH = 0;
   if (hiddenCount > 0) {
+    const hiddenFiles = Math.max(0, allFiles.length - files.length);
     moreNotes.push({
-      text: t("Showing first {shown} of {total} changed symbols", {
-        shown: shown.length,
-        total: sorted.length,
-      }),
+      text:
+        hiddenFiles > 0
+          ? t("Showing {shown} of {total} changed symbols across {files} of {all} files", {
+              shown: shown.length,
+              total: sorted.length,
+              files: files.length,
+              all: allFiles.length,
+            })
+          : t("Showing first {shown} of {total} changed symbols", {
+              shown: shown.length,
+              total: sorted.length,
+            }),
       x: REVIEW_PAD,
       y: REVIEW_PAD + maxColH + 8,
       w: width - REVIEW_PAD * 2,

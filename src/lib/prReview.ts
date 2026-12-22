@@ -8,6 +8,7 @@ import type {
   RuleResult,
   SymbolChange,
   WorktreeChangedFile,
+  WorktreeSyncResult,
 } from "../types/wire";
 
 export type ReviewFileStatus = WorktreeChangedFile["status"];
@@ -162,6 +163,47 @@ export function defaultPrTitle(branch: string): string {
   return slug.charAt(0).toUpperCase() + slug.slice(1);
 }
 
+/** Localized one-line outcome for a Create PR run (never shows raw English engine summaries in zh UI). */
+export function worktreeSyncSummary(
+  result: Pick<WorktreeSyncResult, "committed" | "pushed" | "branch" | "prUrl" | "prNumber">,
+): string {
+  const label = result.prNumber
+    ? `#${result.prNumber}`
+    : result.prUrl
+      ? result.prUrl
+      : "";
+  if (result.prUrl) {
+    const pr = label || t("the pull request");
+    return result.committed
+      ? t("Committed, pushed and opened PR {pr}.", { pr })
+      : t("Pushed and opened PR {pr}.", { pr });
+  }
+  if (result.committed && result.pushed) {
+    return t("Committed and pushed `{branch}`.", { branch: result.branch });
+  }
+  if (result.committed) {
+    return t("Committed changes on `{branch}`.", { branch: result.branch });
+  }
+  if (result.pushed) {
+    return t("Pushed `{branch}` (worktree was already clean).", { branch: result.branch });
+  }
+  return t("Nothing to commit or push.");
+}
+
+/** Localized confirmation for a submitted GitHub review event. */
+export function prReviewOutcomeSummary(event: string | null | undefined): string {
+  switch (event) {
+    case "approve":
+      return t("Approved the pull request");
+    case "request_changes":
+      return t("Requested changes");
+    case "comment":
+      return t("Comment submitted");
+    default:
+      return t("Review submitted");
+  }
+}
+
 /** Prefilled, editable PR description with a summary + validation checklist. */
 export function buildPrDescription(input: {
   filesCount: number;
@@ -171,8 +213,22 @@ export function buildPrDescription(input: {
   reviewedTotal: number;
   results: RuleResult[];
   base?: string | null;
+  /** Optional AI-generated purpose summary (one short paragraph). */
+  purposeText?: string | null;
+  /** Local private review notes to carry into the PR description. */
+  notes?: { label: string; text: string }[];
 }): string {
-  const { filesCount, symbols, counts, reviewedCount, reviewedTotal, results, base } = input;
+  const {
+    filesCount,
+    symbols,
+    counts,
+    reviewedCount,
+    reviewedTotal,
+    results,
+    base,
+    purposeText,
+    notes,
+  } = input;
   const symCount = symbols.length;
   const names = symbols
     .slice(0, 10)
@@ -192,15 +248,28 @@ export function buildPrDescription(input: {
     reviewed: reviewedCount,
     total: reviewedTotal,
   });
-  const lines: string[] = [
-    `## ${t("Summary")}`,
-    ...(base ? [`- ${t("Compared to {base}", { base })}`] : []),
-    `- ${filePhrase} · ${symPhrase} (${countsPhrase})`,
-    `- ${t("Changed symbols: {names}", { names: symbolsPhrase })}`,
-    `- ${t("Review progress: {progress}", { progress: reviewedPhrase })}`,
-    "",
-    `## ${t("Validation")}`,
-  ];
+  const purpose = (purposeText ?? "").trim();
+  const lines: string[] = [`## ${t("Summary")}`];
+  if (purpose) lines.push(purpose, "");
+  if (base) lines.push(`- ${t("Compared to {base}", { base })}`);
+  lines.push(`- ${filePhrase} · ${symPhrase} (${countsPhrase})`);
+  lines.push(`- ${t("Review progress: {progress}", { progress: reviewedPhrase })}`);
+  lines.push("", `## ${t("What changed")}`);
+  if (symCount > 0) lines.push(`- ${t("Changed symbols: {names}", { names: symbolsPhrase })}`);
+  else lines.push(`- ${t("No indexed symbols changed.")}`);
+
+  const noteList = (notes ?? [])
+    .map((n) => ({ label: (n?.label ?? "").trim(), text: (n?.text ?? "").trim() }))
+    .filter((n) => n.text.length > 0);
+  if (noteList.length > 0) {
+    lines.push("", `## ${t("Review notes")}`);
+    for (const note of noteList) {
+      const singleLine = note.text.replace(/\s*\n+\s*/g, " / ");
+      lines.push(note.label ? `- **${note.label}**: ${singleLine}` : `- ${singleLine}`);
+    }
+  }
+
+  lines.push("", `## ${t("Validation")}`);
   if (results.length === 0) {
     lines.push(`- ${t("No rules were run.")}`);
   } else {
@@ -342,4 +411,256 @@ export function shortHash(hash: string | null | undefined, len = 7): string {
 export function prefersReducedMotion(): boolean {
   if (typeof document === "undefined") return false;
   return document.documentElement.getAttribute("data-reduce-motion") === "true";
+}
+
+/* ==========================================================================
+   Private review notes (local, per worktree/head/base)
+   ========================================================================== */
+
+export const REVIEW_NOTE_MAX_CHARS = 2000;
+
+/** Map of review item id (`sym:<id>` / `file:<path>`) → private note text. */
+export type ReviewNotesMap = Record<string, string>;
+
+/** Notes live beside the reviewed-state key (same worktree/head/base hash scope). */
+export function reviewNotesStorageKey(reviewedStorageKey: string): string {
+  return `${reviewedStorageKey}.notes`;
+}
+
+/** Normalizes a note: trims, caps at REVIEW_NOTE_MAX_CHARS, and returns "" when empty. */
+export function normalizeReviewNote(raw: string | null | undefined): string {
+  const clean = String(raw ?? "")
+    .replace(/\r\n/g, "\n")
+    .trim();
+  if (!clean) return "";
+  if (clean.length <= REVIEW_NOTE_MAX_CHARS) return clean;
+  return clean.slice(0, REVIEW_NOTE_MAX_CHARS).trimEnd();
+}
+
+/** Loads saved notes, tolerating missing storage, corrupt JSON, and non-string values. */
+export function loadReviewNotes(storageKey: string): ReviewNotesMap {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: ReviewNotesMap = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!id || typeof value !== "string") continue;
+      const note = normalizeReviewNote(value);
+      if (note) out[id] = note;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Saves notes; an empty map removes the storage entry instead of leaving `{}` behind. */
+export function saveReviewNotes(storageKey: string, notes: ReviewNotesMap): void {
+  try {
+    const clean: ReviewNotesMap = {};
+    for (const [id, value] of Object.entries(notes ?? {})) {
+      if (!id) continue;
+      const note = normalizeReviewNote(value);
+      if (note) clean[id] = note;
+    }
+    if (Object.keys(clean).length === 0) window.localStorage.removeItem(storageKey);
+    else window.localStorage.setItem(storageKey, JSON.stringify(clean));
+  } catch {
+    // ignore quota / privacy errors
+  }
+}
+
+/** Keeps only notes whose review items still exist (e.g. after a diff/base change). */
+export function pruneReviewNotes(
+  notes: ReviewNotesMap | null | undefined,
+  validIds: Iterable<string>,
+): ReviewNotesMap {
+  const valid = new Set(validIds);
+  const out: ReviewNotesMap = {};
+  for (const [id, value] of Object.entries(notes ?? {})) {
+    if (!valid.has(id)) continue;
+    const note = normalizeReviewNote(value);
+    if (note) out[id] = note;
+  }
+  return out;
+}
+
+/** Shallow equality for two note maps (key order insensitive). */
+export function reviewNotesEqual(
+  a: ReviewNotesMap | null | undefined,
+  b: ReviewNotesMap | null | undefined,
+): boolean {
+  const left = a ?? {};
+  const right = b ?? {};
+  const ak = Object.keys(left);
+  const bk = Object.keys(right);
+  if (ak.length !== bk.length) return false;
+  return ak.every((key) => Object.prototype.hasOwnProperty.call(right, key) && left[key] === right[key]);
+}
+
+/** Number of non-empty notes. */
+export function countReviewNotes(notes: ReviewNotesMap | null | undefined): number {
+  return Object.values(notes ?? {}).filter((value) => normalizeReviewNote(value).length > 0).length;
+}
+
+/** Human-readable note targets (label + text) in the given review-item order. */
+export function reviewNoteEntries(
+  notes: ReviewNotesMap | null | undefined,
+  items: { id: string; label: string }[],
+): { label: string; text: string }[] {
+  const out: { label: string; text: string }[] = [];
+  for (const item of items ?? []) {
+    const note = normalizeReviewNote(notes?.[item.id]);
+    if (note) out.push({ label: item.label, text: note });
+  }
+  return out;
+}
+
+/* ==========================================================================
+   New worktree helpers
+   ========================================================================== */
+
+/** Derives a safe worktree slug from a branch name (feat/foo-bar → feat-foo-bar). */
+export function slugFromBranch(branch: string | null | undefined): string {
+  const clean = (branch ?? "").trim().toLowerCase();
+  if (!clean) return "";
+  const joined = clean
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .join("-")
+    .slice(0, 40)
+    .replace(/-+$/g, "");
+  return joined || "worktree";
+}
+
+/** Client-side validation for the New worktree branch field (returns an error string or null). */
+export function validateNewWorktreeBranch(branch: string | null | undefined): string | null {
+  const clean = (branch ?? "").trim();
+  if (!clean) return t("Enter a branch name");
+  if (clean.startsWith("-")) return t("Branch name can’t start with “-”.");
+  if (/\s/.test(clean)) return t("Branch names can’t contain spaces.");
+  if (!/^[A-Za-z0-9._/-]+$/.test(clean)) {
+    return t("Use letters, numbers, -, _, / or . in branch names.");
+  }
+  if (clean.includes("..") || clean.startsWith("/") || clean.endsWith("/")) {
+    return t("That branch name isn’t valid.");
+  }
+  return null;
+}
+
+/** Validates the optional starting base branch (empty means "use default"). */
+export function validateOptionalBaseBranch(base: string | null | undefined): string | null {
+  const clean = (base ?? "").trim();
+  if (!clean) return null;
+  if (clean.startsWith("-")) return t("Base branch can’t start with “-”.");
+  if (/\s/.test(clean)) return t("Branch names can’t contain spaces.");
+  return null;
+}
+
+/* ==========================================================================
+   Create PR options + result helpers
+   ========================================================================== */
+
+export const MAX_PR_LIST_ITEMS = 20;
+
+function splitCommaInput(input: string | null | undefined): string[] {
+  return String(input ?? "")
+    .split(/[,\n]/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+/** Splits comma-separated labels/topics into trimmed, de-duplicated values, capped at `max`. */
+export function parseCsvList(input: string | null | undefined, max = MAX_PR_LIST_ITEMS): string[] {
+  const limit = Math.max(0, Math.floor(Number.isFinite(max) ? max : MAX_PR_LIST_ITEMS));
+  if (limit === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of splitCommaInput(input)) {
+    const key = part.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(part);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Parses GitHub reviewer usernames: optional leading "@" stripped, trimmed, deduped, capped. */
+export function parseReviewerList(input: string | null | undefined, max = MAX_PR_LIST_ITEMS): string[] {
+  const limit = Math.max(0, Math.floor(Number.isFinite(max) ? max : MAX_PR_LIST_ITEMS));
+  if (limit === 0) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of splitCommaInput(input)) {
+    const value = part.replace(/^@+/, "").trim();
+    if (!value) continue;
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(value);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** Returns the first entry that starts with "-" (a CLI flag lookalike), or null. */
+export function findFlagLikeListEntry(input: string | null | undefined): string | null {
+  for (const part of splitCommaInput(input)) {
+    const value = part.replace(/^@+/, "");
+    if (value.startsWith("-")) return part;
+  }
+  return null;
+}
+
+/** Parses a GitHub pull request number out of its URL (`…/pull/42`), or null. */
+export function parsePrNumberFromUrl(url: string | null | undefined): number | null {
+  const match = /\/pull\/(\d+)(?:[/?#]|$)/i.exec(String(url ?? "").trim());
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** PR number from a sync result: explicit `prNumber` first, then the PR URL. */
+export function resultPrNumber(
+  result: Pick<WorktreeSyncResult, "prNumber" | "prUrl"> | null | undefined,
+): number | null {
+  const n = result?.prNumber;
+  if (typeof n === "number" && Number.isFinite(n) && n > 0) return Math.round(n);
+  return parsePrNumberFromUrl(result?.prUrl);
+}
+
+/** Copies text to the clipboard with a legacy execCommand fallback. Never throws. */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  const value = String(text ?? "");
+  if (!value) return false;
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // fall through to the legacy path
+  }
+  try {
+    if (typeof document === "undefined" || !document.body) return false;
+    const area = document.createElement("textarea");
+    area.value = value;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "0";
+    area.style.left = "-9999px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    const ok =
+      typeof document.execCommand === "function" ? Boolean(document.execCommand("copy")) : false;
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
 }

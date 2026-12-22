@@ -107,6 +107,35 @@ describe("live Learn graph slice", () => {
     expect(new Set(chainIds).size).toBe(chainIds.length);
   });
 
+  it("keeps real file paths on flow steps and live slice helpers", () => {
+    const chain = buildFlowChain(null, LIVE);
+    expect(chain).not.toBeNull();
+    for (const step of chain?.steps ?? []) {
+      expect(step.filePath).toBeTruthy();
+      expect(step.startLine).toBeGreaterThan(0);
+    }
+    const flowChain = buildFlowChain(
+      {
+        root: LIVE.nodes[0],
+        depth: 2,
+        nodes: [
+          { node: LIVE.nodes[0], depth: 0 },
+          { node: LIVE.nodes[1], depth: 1 },
+          { node: LIVE.nodes[2], depth: 1 },
+        ],
+        edges: [
+          { source: "n1", target: "n2", kind: "calls", confidence: 1, provenance: "test" },
+          { source: "n1", target: "n3", kind: "calls", confidence: 1, provenance: "test" },
+        ],
+        truncated: false,
+      },
+      null,
+    );
+    expect(flowChain).not.toBeNull();
+    expect(flowChain?.steps[0].filePath).toBe("src/lib/api.ts");
+    expect(flowChain?.steps[0].startLine).toBe(344);
+  });
+
   it("builds lab tests from real symbols whose solutions pass every test", () => {
     const live = buildLiveLabGraph(LIVE);
     expect(live).not.toBeNull();

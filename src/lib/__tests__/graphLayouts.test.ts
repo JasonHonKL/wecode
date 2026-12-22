@@ -447,6 +447,22 @@ describe("layoutAllChanges — edges stay clear of cards (same-column, backward 
     }
   });
 
+  it("caps columns and cards for very large change sets", () => {
+    const huge: SymbolChange[] = [];
+    for (let f = 0; f < 9; f++) {
+      for (let i = 0; i < 7; i++) {
+        huge.push(sym(`src/file${f}.tsx`, `fn${f}_${i}`, 10 + i * 8));
+      }
+    }
+    const layout = layoutAllChanges(huge, []);
+    expect(layout.fileHeaders.length).toBeLessThanOrEqual(4);
+    expect(layout.nodes.length).toBeLessThanOrEqual(24);
+    expect(layout.moreNotes.length).toBe(1);
+    expect(layout.moreNotes[0].text).toContain("4");
+    expect(layout.moreNotes[0].text).toContain("9");
+    expect(layout.width).toBeLessThan(1200);
+  });
+
   it("keeps the hidden-changes note clear of lanes and is deterministic", () => {
     const many: SymbolChange[] = [];
     for (let i = 0; i < 12; i++) many.push(sym("src/a.tsx", `fnA${i}`, 1 + i * 10));

@@ -1966,10 +1966,6 @@ pre {
   color: var(--ink);
 }
 
-.topbar-reindex-label {
-  white-space: nowrap;
-}
-
 /* ==========================================================================
    Sidebar
    ========================================================================== */
@@ -2789,15 +2785,14 @@ pre {
   .topbar-stats {
     display: none;
   }
+  /* Compact palette button: icon + shortcut chip, placeholder text hidden. */
   .topbar-search {
-    width: var(--control-h);
-    flex: 0 0 var(--control-h);
-    height: var(--control-h);
-    padding: 0;
-    justify-content: center;
+    width: auto;
+    flex: 0 0 auto;
+    padding: 0 8px;
+    gap: 5px;
   }
-  .topbar-search-text,
-  .topbar-kbd {
+  .topbar-search-text {
     display: none;
   }
 }
@@ -2820,18 +2815,6 @@ pre {
   }
   :root {
     --sidebar-w: 226px;
-  }
-}
-
-@media (max-width: 1100px) {
-  .view-tab {
-    padding: 0 8px;
-  }
-  .topbar-reindex-label {
-    display: none;
-  }
-  .topbar-reindex {
-    padding: 0 7px;
   }
 }
 

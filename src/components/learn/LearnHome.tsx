@@ -17,6 +17,7 @@ import type {
   LabProgressMap,
   RoadmapState,
 } from "../../lib/learnProgress";
+import type { CourseFact } from "../../lib/learnCourse";
 import { useI18n } from "../../i18n";
 import { LearnItemRow } from "./LearnItemRow";
 import { LearnMap } from "./LearnMap";
@@ -27,6 +28,8 @@ export interface LearnHomeProps {
   labProgress: LabProgressMap;
   customModules: CustomLearnModule[];
   customDone: string[];
+  levelFacts?: Record<number, CourseFact | null>;
+  itemFacts?: Record<string, CourseFact | null>;
   /** Opens a built-in item; `fromLevel` is set when opened from the checklist. */
   onOpenItem: (itemId: string, fromLevel?: number) => void;
   onOpenLevel: (levelId: number) => void;
@@ -48,6 +51,8 @@ export function LearnHome({
   labProgress,
   customModules,
   customDone,
+  levelFacts = {},
+  itemFacts = {},
   onOpenItem,
   onOpenLevel,
   onOpenCustom,
@@ -171,6 +176,8 @@ export function LearnHome({
             const nextInLevel =
               level.items.find((item) => getItemState(item, roadmap, labProgress) !== "done") ??
               null;
+            const levelFact = levelFacts[level.id] ?? null;
+            const levelFactText = levelFact ? t(levelFact.key, levelFact.vars) : "";
             return (
               <section
                 key={level.id}
@@ -193,6 +200,11 @@ export function LearnHome({
                       {t(level.title)}
                     </h2>
                     <p className="learn-checklist-card-goal">{t(level.goal)}</p>
+                    {levelFactText ? (
+                      <p className="learn-checklist-card-fact">
+                        <span className="learn-live-dot" aria-hidden="true" /> {levelFactText}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="learn-checklist-card-side">
                     {nextInLevel ? (
@@ -235,6 +247,7 @@ export function LearnHome({
                       item={item}
                       state={getItemState(item, roadmap, labProgress)}
                       isNext={currentItem?.id === item.id}
+                      fact={itemFacts[item.id] ?? null}
                       onClick={() => onOpenItem(item.id, level.id)}
                     />
                   ))}

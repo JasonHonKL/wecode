@@ -51,6 +51,8 @@ interface ReviewPrPurposeProps {
   selectedAgent: AgentId | null;
   model: string | null;
   onOpenPreview: (filePath: string, line?: number | null, endLine?: number | null) => void;
+  /** Reports the fresh AI purpose summary (or null) so Create PR can prefill the description. */
+  onPurposeText?: (text: string | null) => void;
 }
 
 interface ActiveRun {
@@ -91,6 +93,7 @@ export function ReviewPrPurpose({
   selectedAgent,
   model,
   onOpenPreview,
+  onPurposeText,
 }: ReviewPrPurposeProps) {
   const { t, lang } = useI18n();
   const { subscribeExplain } = useAgentEvents();
@@ -103,8 +106,11 @@ export function ReviewPrPurpose({
   const [now, setNow] = useState(() => Date.now());
   const [briefRev, setBriefRev] = useState(0);
   const [openPanel, setOpenPanel] = useState<DetailPanel>(null);
+  const [purposeExpanded, setPurposeExpanded] = useState(false);
+  const [purposeLong, setPurposeLong] = useState(false);
   const activeRef = useRef<ActiveRun | null>(null);
   const rawBoxRef = useRef<HTMLPreElement | null>(null);
+  const purposeRef = useRef<HTMLParagraphElement | null>(null);
 
   const baseLabelText = baseLabel?.trim() || base || t("the base branch");
   const compareLabelText = branchLabel?.trim() || t("this branch");
@@ -290,6 +296,32 @@ export function ReviewPrPurpose({
   };
 
   const riskCount = brief ? brief.caveats.length + brief.sideEffects.length : 0;
+  const freshPurpose = freshRecord && brief ? brief.purpose.trim() : "";
+
+  // Share the fresh purpose with the parent (used to prefill the Create PR description).
+  useEffect(() => {
+    onPurposeText?.(freshPurpose || null);
+  }, [freshPurpose, onPurposeText]);
+  useEffect(
+    () => () => {
+      onPurposeText?.(null);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // Collapse long PR purpose text to 3 clamped lines with a More/Less toggle.
+  useEffect(() => {
+    setPurposeExpanded(false);
+  }, [briefRev, freshPurpose]);
+
+  useEffect(() => {
+    if (purposeExpanded) return;
+    const el = purposeRef.current;
+    const heuristic = freshPurpose.length > 160 || freshPurpose.split("\n").length > 3;
+    const measured = Boolean(el && el.scrollHeight > el.clientHeight + 2);
+    setPurposeLong(heuristic || measured);
+  }, [freshPurpose, lang, briefRev, purposeExpanded]);
 
   return (
     <section className="review-pr-purpose" aria-label={t("PR purpose")}>
@@ -414,9 +446,22 @@ export function ReviewPrPurpose({
 
       {freshRecord && brief ? (
         <div className="review-pr-brief" key={`pr-brief-${briefRev}`}>
-          <p className="review-pr-purpose-text">
+          <p
+            ref={purposeRef}
+            className={`review-pr-purpose-text${!purposeExpanded && purposeLong ? " is-clamped" : ""}`}
+          >
             {brief.purpose || t("No purpose was provided.")}
           </p>
+          {purposeLong ? (
+            <button
+              type="button"
+              className="link-btn review-pr-purpose-more"
+              aria-expanded={purposeExpanded}
+              onClick={() => setPurposeExpanded((v) => !v)}
+            >
+              {purposeExpanded ? t("Less") : t("More")}
+            </button>
+          ) : null}
 
           {brief.steps.length > 0 || riskCount > 0 || brief.citations.length > 0 ? (
             <div

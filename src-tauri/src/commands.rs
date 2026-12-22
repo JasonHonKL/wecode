@@ -938,9 +938,15 @@ pub async fn commit_and_push_worktree(
     create_pr: bool,
     pr_title: Option<String>,
     pr_body: Option<String>,
+    base_branch: Option<String>,
+    draft: Option<bool>,
+    labels: Option<Vec<String>>,
+    reviewers: Option<Vec<String>>,
 ) -> Result<crate::worktree::WorktreeSyncResult, String> {
     let project = current_project(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let labels = labels.unwrap_or_default();
+        let reviewers = reviewers.unwrap_or_default();
         crate::worktree::commit_and_push_worktree(
             &project.root,
             &worktree_path,
@@ -949,6 +955,30 @@ pub async fn commit_and_push_worktree(
             create_pr,
             pr_title.as_deref(),
             pr_body.as_deref(),
+            base_branch.as_deref(),
+            draft.unwrap_or(false),
+            &labels,
+            &reviewers,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn submit_pr_review(
+    state: State<'_, AppState>,
+    worktree_path: String,
+    event: String,
+    body: Option<String>,
+) -> Result<crate::worktree::PrReviewOutcome, String> {
+    let project = current_project(&state)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::worktree::submit_pr_review(
+            &project.root,
+            &worktree_path,
+            &event,
+            body.as_deref(),
         )
     })
     .await

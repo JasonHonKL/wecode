@@ -44,6 +44,8 @@ export interface ReviewSessionSnapshot {
   baseBranch: string | null;
   focus: { path: string; id: string } | null;
   graphMode: "focus" | "all";
+  /** Whether the change map graph section is collapsed (restored across tab switches). */
+  graphCollapsed: boolean;
   explainedWorktreePath: string | null;
   explainedIds: Set<string>;
   batch: ReviewBatchState | null;
@@ -57,6 +59,7 @@ let snapshot: ReviewSessionSnapshot = {
   baseBranch: null,
   focus: null,
   graphMode: "focus",
+  graphCollapsed: false,
   explainedWorktreePath: null,
   explainedIds: EMPTY_IDS,
   batch: null,
@@ -104,6 +107,7 @@ export function rememberReviewWorktree(worktreePath: string | null): void {
     baseBranch: null,
     focus: worktreePath && snapshot.focus?.path === worktreePath ? snapshot.focus : null,
     graphMode: "focus",
+    graphCollapsed: false,
     explainedWorktreePath: worktreePath,
     explainedIds: EMPTY_IDS,
     batch: null,
@@ -128,6 +132,11 @@ export function rememberReviewFocus(focus: { path: string; id: string } | null):
 export function rememberReviewGraphMode(mode: "focus" | "all"): void {
   if (snapshot.graphMode === mode) return;
   patch({ graphMode: mode });
+}
+
+export function rememberReviewGraphCollapsed(collapsed: boolean): void {
+  if (snapshot.graphCollapsed === collapsed) return;
+  patch({ graphCollapsed: collapsed });
 }
 
 /* ------------------------------- overview cache ----------------------------- */
@@ -406,6 +415,7 @@ export function resetReviewSession(): void {
     baseBranch: null,
     focus: null,
     graphMode: "focus",
+    graphCollapsed: false,
     explainedWorktreePath: null,
     explainedIds: EMPTY_IDS,
     batch: null,

@@ -382,6 +382,9 @@ export interface FlowStep {
   label: string;
   kind: NodeKind | "function" | "file";
   real: boolean;
+  filePath?: string;
+  startLine?: number;
+  endLine?: number;
 }
 
 export interface FlowChain {
@@ -426,6 +429,9 @@ function flowChainFromFlow(flow: CallFlowPayload | null): FlowChain | null {
         label: item?.node.name || item?.node.qualifiedName || id.slice(0, 12),
         kind: (item?.node.kind ?? "function") as NodeKind,
         real: Boolean(item),
+        filePath: item?.node.filePath,
+        startLine: item?.node.startLine,
+        endLine: item?.node.endLine,
       };
     }),
   };
@@ -482,6 +488,9 @@ function flowChainFromLive(live: LearnGraphPayload | null): FlowChain | null {
         label: node?.name || node?.qualifiedName || id,
         kind: (node?.kind ?? "function") as NodeKind,
         real: Boolean(node),
+        filePath: node?.filePath,
+        startLine: node?.startLine,
+        endLine: node?.endLine,
       };
     }),
   };

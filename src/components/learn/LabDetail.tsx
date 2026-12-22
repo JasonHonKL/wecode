@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { LearnLab } from "../../lib/learnLabs";
 import type { LiveLabGraph } from "../../lib/learnDemos";
+import { buildLabContext, buildLabQuiz } from "../../lib/learnCourse";
 import {
   clearLabDraft,
   loadLabDraft,
@@ -127,6 +128,9 @@ export function LabDetail({
   const [showSolution, setShowSolution] = useState(false);
   const [running, setRunning] = useState(false);
   const [outcome, setOutcome] = useState<LabRunOutcome | null>(null);
+  const [quizChoice, setQuizChoice] = useState<string | null>(null);
+  const liveContext = useMemo(() => buildLabContext(lab.id, liveGraph), [lab.id, liveGraph]);
+  const quiz = useMemo(() => buildLabQuiz(lab.id, liveGraph), [lab.id, liveGraph]);
 
   const controllerRef = useRef<AbortController | null>(null);
   const runSeqRef = useRef(0);
@@ -380,8 +384,84 @@ export function LabDetail({
             </span>
           )}
         </div>
-        <LabDemo labId={lab.id} graph={liveGraph} />
+        {liveContext ? (
+          <div className="learn-lab-context">
+            <span className="learn-lab-context-label">
+              {t("Real example from {project}", { project: projectName })}
+            </span>
+            <span className="learn-lab-context-text">
+              {t(liveContext.key, liveContext.vars)}
+            </span>
+          </div>
+        ) : null}
+        <LabDemo labId={lab.id} graph={liveGraph} projectName={projectName} />
+        {liveGraph ? (
+          <div
+            className="learn-lab-nodes"
+            role="group"
+            aria-label={t("Symbols in this slice")}
+          >
+            <span className="learn-lab-nodes-label">{t("Symbols in this slice")}</span>
+            {liveGraph.nodes.map((node) => (
+              <span key={node.id} className="learn-lab-node-chip" title={node.id}>
+                {node.label}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="learn-quiet-note">
+            {t(
+              "The project call graph is not available yet — the editor and tests below still work.",
+            )}
+          </p>
+        )}
       </div>
+
+      {quiz ? (
+        <section className="learn-quiz" aria-label={t("Check your understanding")}>
+          <div className="learn-quiz-head">
+            <span className="section-label">{t("Check your understanding")}</span>
+            <span className="learn-demo-tag">{projectName}</span>
+          </div>
+          <p className="learn-quiz-question">{t(quiz.questionKey, quiz.vars)}</p>
+          <div className="learn-quiz-choices" role="group">
+            {quiz.choices.map((choice) => {
+              const chosen = quizChoice === choice.id;
+              const correct = choice.id === quiz.answerId;
+              const stateClass = chosen
+                ? correct
+                  ? " is-correct"
+                  : " is-wrong"
+                : quizChoice && correct
+                  ? " is-answer"
+                  : "";
+              return (
+                <button
+                  key={choice.id}
+                  type="button"
+                  className={`learn-quiz-choice${stateClass}`}
+                  aria-pressed={chosen}
+                  onClick={() => setQuizChoice(choice.id)}
+                >
+                  {choice.label}
+                </button>
+              );
+            })}
+          </div>
+          {quizChoice ? (
+            <p
+              className={`learn-quiz-feedback${
+                quizChoice === quiz.answerId ? " is-correct" : " is-wrong"
+              }`}
+              role="status"
+            >
+              {quizChoice === quiz.answerId
+                ? t("Correct ✓")
+                : t("Not quite — try another symbol.")}
+            </p>
+          ) : null}
+        </section>
+      ) : null}
 
       <section className="learn-editor-card" aria-label={t("Your code")}>
         <div className="learn-editor-head">

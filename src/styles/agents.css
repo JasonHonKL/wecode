@@ -1430,36 +1430,6 @@
   outline-offset: 2px;
 }
 
-/* Top bar: 8 tabs (Graph · Symbol · Map · Flow · Entries · Review · Agents · Rules). */
-@media (max-width: 1500px) {
-  .topbar .view-tab {
-    padding: 0 5px;
-    gap: 4px;
-    font-size: 11.5px;
-  }
-
-  .topbar .view-tab svg {
-    width: 12px;
-    height: 12px;
-  }
-}
-
-@media (max-width: 1240px) {
-  .topbar .view-tab {
-    padding: 0 4px;
-    gap: 3px;
-    font-size: 11px;
-  }
-}
-
-@media (max-width: 1360px) {
-  .topbar .view-tab {
-    padding: 0 4px;
-    gap: 3px;
-    font-size: 11px;
-  }
-}
-
 /* ---------------------- Manager chat optimistic/notice states -------------- */
 
 .agents-msg--user.is-pending .agents-msg-text {
@@ -1574,65 +1544,6 @@
     grid-template-columns: 1fr;
   }
 }
-
-/* 8 view tabs fit narrow windows without clipping the top bar: icon-only tabs. */
-@media (max-width: 860px) {
-  .topbar .settings-agent-chip-name,
-  .topbar .settings-agent-chip-model,
-  .topbar .settings-agent-chip-sep,
-  .topbar .settings-agent-chip-label {
-    display: none;
-  }
-
-  .topbar .settings-agent-chip {
-    padding: 0 8px;
-    gap: 5px;
-  }
-
-  .topbar .topbar-left {
-    min-width: 0;
-  }
-}
-
-@media (max-width: 980px) {
-  .topbar .topbar-tabs {
-    gap: 0;
-  }
-
-  .topbar .view-tab {
-    width: 28px;
-    padding: 0;
-    justify-content: center;
-    gap: 0;
-  }
-
-  .topbar .view-tab > span {
-    display: none;
-  }
-
-  /* Keep the active tab's name visible so icon-only navigation never loses "where am I". */
-  .topbar .view-tab.is-active {
-    width: auto;
-    padding: 0 8px;
-    gap: 4px;
-  }
-
-  .topbar .view-tab.is-active > span {
-    display: inline;
-  }
-
-  .topbar .view-tab svg {
-    display: inline-block;
-    width: 15px;
-    height: 15px;
-  }
-
-  .topbar .view-tab.is-active::after {
-    left: 5px;
-    right: 5px;
-  }
-}
-
 
 /* ------------------------------ Manager sessions --------------------------- */
 
@@ -2772,68 +2683,288 @@ html[data-reduce-motion="true"] .agents-run-details-wrap {
 
 
 /* ==========================================================================
-   Top bar labels stay readable through normal desktop widths
+   Top bar — calm, decluttered navigation
+   Primary tabs (Graph · Review · Agents · Learn) + More menu + search +
+   compact agent chip + settings. Labels stay visible at ≥980px; below that
+   the tabs collapse to icons (tooltips + aria-labels).
    ========================================================================== */
 
-@media (max-width: 1500px) {
-  .topbar .view-tab {
-    padding: 0 5px;
-    gap: 4px;
-    font-size: 11.5px;
-  }
+.topbar-nav {
+  flex: 0 1 auto;
+  justify-content: center;
+}
 
-  .topbar .view-tab svg {
-    width: 12px;
-    height: 12px;
+.topbar .view-tab {
+  padding: 0 10px;
+  gap: 6px;
+  font-size: var(--ui-size-sm);
+  border-radius: var(--radius);
+  transition:
+    color 140ms var(--ease),
+    background 140ms var(--ease);
+}
+
+.topbar .view-tab:hover {
+  background: var(--paper-3);
+}
+
+.topbar .view-tab:focus-visible,
+.topbar-more-btn:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+}
+
+.topbar .view-tab svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.topbar .view-tab.is-active::after {
+  left: 10px;
+  right: 10px;
+}
+
+/* ---------- More trigger ---------- */
+
+.topbar-more-wrap {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.topbar-more-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0 9px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--ui-size-sm);
+  font-weight: 550;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
+  transition:
+    color 140ms var(--ease),
+    background 140ms var(--ease);
+}
+
+.topbar-more-btn:hover {
+  color: var(--ink);
+  background: var(--paper-3);
+}
+
+.topbar-more-btn svg {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: color 140ms var(--ease);
+}
+
+.topbar-more-btn:hover svg {
+  color: var(--ink);
+}
+
+.topbar-more-btn.is-open {
+  color: var(--ink);
+  background: var(--paper-3);
+}
+
+.topbar-more-btn.is-current {
+  color: var(--ink);
+}
+
+.topbar-more-btn.is-current::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+}
+
+.topbar-more-btn.is-current svg {
+  color: var(--accent);
+}
+
+.topbar-more-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-more-current {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.topbar-more-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  margin-left: 1px;
+}
+
+/* ---------- More menu ---------- */
+
+.topbar-more-menu {
+  right: 0;
+  width: 252px;
+  padding: 6px;
+}
+
+.topbar-more-menu .popover-head {
+  padding: 4px 8px 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.topbar-more-item {
+  min-height: 32px;
+  padding: 6px 8px;
+  gap: 9px;
+  font-weight: 500;
+  transition:
+    background 140ms var(--ease),
+    color 140ms var(--ease);
+}
+
+.topbar-more-item:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
+  background: var(--paper-3);
+  color: var(--ink);
+}
+
+.topbar-more-item.is-current,
+.topbar-more-item.is-checked {
+  color: var(--ink);
+}
+
+.topbar-more-item.is-current svg {
+  color: var(--accent);
+}
+
+.topbar-more-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-more-check {
+  flex-shrink: 0;
+  color: var(--accent) !important;
+}
+
+.topbar-more-badge {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 9px;
+  background: var(--paper-inset);
+  border: 1px solid var(--hairline-soft);
+  color: var(--muted);
+}
+
+/* ---------- Compact agent chip (icon + dot; name only on wide screens) ---------- */
+
+.topbar .settings-agent-chip {
+  gap: 6px;
+  padding: 0 8px;
+  max-width: none;
+}
+
+.topbar .settings-agent-chip-name,
+.topbar .settings-agent-chip-label {
+  display: none;
+}
+
+.topbar .settings-agent-chip .status-dot {
+  margin-left: 0;
+}
+
+@media (min-width: 1360px) {
+  .topbar .settings-agent-chip-name,
+  .topbar .settings-agent-chip-label {
+    display: inline;
+    max-width: 110px;
   }
 }
 
-@media (max-width: 1340px) {
-  .topbar .view-tab {
-    padding: 0 4px;
-    gap: 3px;
-    font-size: 11px;
+/* ---------- Responsive ---------- */
+
+/* Under 1400px the palette button becomes compact: icon + shortcut chip. */
+@media (max-width: 1399px) {
+  .topbar .topbar-search {
+    width: auto;
+    flex: 0 0 auto;
+    padding: 0 8px;
+    gap: 5px;
   }
 
-  .topbar .view-tab svg {
-    width: 11px;
-    height: 11px;
+  .topbar .topbar-search-text {
+    display: none;
   }
 }
 
 @media (max-width: 1180px) {
   .topbar .view-tab {
-    padding: 0 3px;
-    gap: 2px;
-    font-size: 10.5px;
+    padding: 0 8px;
+    gap: 5px;
   }
 
-  .topbar .view-tab svg {
-    width: 10px;
-    height: 10px;
+  .topbar-more-btn {
+    padding: 0 8px;
   }
 }
 
-/* Between 980-1100px: drop the decorative tab icons but keep clear text labels. */
 @media (max-width: 1100px) {
-  .topbar .view-tab {
-    padding: 0 4px;
-    gap: 0;
+  .topbar .project-btn {
+    max-width: 140px;
+  }
+}
+
+/* Below ~980px: icon-only primary tabs + compact More trigger. */
+@media (max-width: 979px) {
+  .topbar {
+    gap: 6px;
+    padding: 0 8px;
   }
 
-  .topbar .view-tab svg {
+  .topbar .topbar-left {
+    gap: 6px;
+  }
+
+  .topbar .brand-name {
     display: none;
   }
-}
 
-/* Below ~980px only: compact icon-only tabs with tooltips + aria-labels. */
-@media (max-width: 980px) {
-  .topbar .topbar-tabs {
+  .topbar-nav {
+    gap: 0;
+  }
+
+  .topbar-tabs {
     gap: 0;
   }
 
   .topbar .view-tab {
-    width: 28px;
+    width: 32px;
     padding: 0;
     justify-content: center;
     gap: 0;
@@ -2844,20 +2975,91 @@ html[data-reduce-motion="true"] .agents-run-details-wrap {
   }
 
   .topbar .view-tab svg {
-    display: inline-block;
-    width: 15px;
-    height: 15px;
+    width: 16px;
+    height: 16px;
   }
 
   .topbar .view-tab.is-active::after {
     left: 5px;
     right: 5px;
   }
+
+  .topbar-more-btn {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+  }
+
+  .topbar-more-text {
+    display: none;
+  }
+
+  .topbar-more-btn.is-current::after {
+    left: 6px;
+    right: 6px;
+  }
+
+  .topbar-more-btn.is-current .topbar-more-dot {
+    position: absolute;
+    top: 8px;
+    right: 6px;
+    margin: 0;
+  }
+
+  .topbar-more-menu {
+    position: fixed;
+    top: calc(var(--topbar-h) - 2px);
+    right: 8px;
+    left: auto;
+  }
+
+  .topbar .topbar-search {
+    padding: 0 7px;
+    gap: 4px;
+  }
 }
 
-@media (max-width: 1000px) {
-  .topbar {
-    gap: 6px;
-    padding: 0 8px;
+@media (max-width: 760px) {
+  /* Calm mode keeps labels visible through most widths (theme.css); below
+     760px collapse to the same icon-only tabs so the bar never clips. */
+  html[data-calm="true"] .topbar .view-tab {
+    width: 32px;
+    padding: 0;
+    gap: 0;
+  }
+
+  html[data-calm="true"] .topbar .view-tab > span {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .topbar-kbd {
+    display: none;
+  }
+
+  .topbar .topbar-search {
+    width: var(--control-h);
+    justify-content: center;
+  }
+
+  .topbar .topbar-divider {
+    display: none;
+  }
+
+  .topbar .project-btn {
+    max-width: 108px;
+    padding: 0 6px;
+  }
+}
+
+@media (max-width: 520px) {
+  .topbar .brand {
+    display: none;
+  }
+
+  .topbar .project-btn {
+    max-width: 96px;
   }
 }

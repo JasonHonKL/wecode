@@ -1,10 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getCallFlow, getEntryPoints, getLearnGraph, getReviewOverview, getStats, listWorktrees } from "../../lib/ipc";
-import { errMsg } from "../../lib/format";
+import {
+  detectAgents,
+  getCallFlow,
+  getEntryPoints,
+  getLearnGraph,
+  getMap,
+  getReviewOverview,
+  getStats,
+  listAgentRuns,
+  listWorktrees,
+} from "../../lib/ipc";
+import { useAppSettings } from "../../lib/appSettings";
+import {
+  errMsg,
+  formatNumber,
+  formatRelativeTime,
+  formatTimestamp,
+} from "../../lib/format";
 import { LEARN_LABS, buildLearnLabs } from "../../lib/learnLabs";
 import { buildLiveLabGraph } from "../../lib/learnDemos";
+import { buildCourseFacts, type AgentTeamSnapshot } from "../../lib/learnCourse";
 import {
   ROADMAP_STEP_IDS,
+  TOTAL_LEARN_MINUTES,
   getLearnItem,
   getLearnLevel,
   getLevelOfItem,
@@ -27,14 +45,17 @@ import {
   type LabProgressMap,
   type RoadmapState,
 } from "../../lib/learnProgress";
+import { refreshOpenPrs, refreshOpenPrsIfStale, useOpenPrs } from "../../lib/pullRequests";
 import { useI18n } from "../../i18n";
 import type {
   CallFlowPayload,
   EntryPointsPayload,
   GraphStats,
   LearnGraphPayload,
+  MapPayload,
 } from "../../types/wire";
 import type { ViewId } from "../../types/ui";
+import { CourseGlance } from "../learn/CourseGlance";
 import { CustomModuleDetail } from "../learn/CustomModuleDetail";
 import { ExtendComposer } from "../learn/ExtendComposer";
 import { LabDetail } from "../learn/LabDetail";
@@ -66,6 +87,9 @@ export function LearnView({
   onOpenNode,
 }: LearnViewProps) {
   const { t } = useI18n();
+  const settings = useAppSettings();
+  const preferredAgentId = settings.defaultAgent ?? null;
+  const { prs: openPrs, loading: prsLoading, error: prsError } = useOpenPrs();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [route, setRoute] = useState<LearnRoute>({ view: "home" });
 
@@ -162,17 +186,29 @@ export function LearnView({
   const [entries, setEntries] = useState<EntryPointsPayload | null>(null);
   const [flow, setFlow] = useState<CallFlowPayload | null>(null);
   const [learnPayload, setLearnPayload] = useState<LearnGraphPayload | null>(null);
+  const [map, setMap] = useState<MapPayload | null>(null);
   const [reviewDemo, setReviewDemo] = useState<ReviewDemoState>({
     loading: true,
     error: null,
     live: null,
   });
+  const [team, setTeam] = useState<AgentTeamSnapshot>({
+    loading: true,
+    error: null,
+    agents: [],
+    runs: [],
+    worktrees: [],
+    ready: false,
+  });
   const [dataLoading, setDataLoading] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [teamNonce, setTeamNonce] = useState(0);
   const seqRef = useRef(0);
   const reviewSeqRef = useRef(0);
+  const teamSeqRef = useRef(0);
   const rootRef = useRef(projectRoot);
+  const teamRootRef = useRef(projectRoot);
 
   const liveGraph = useMemo(() => buildLiveLabGraph(learnPayload), [learnPayload]);
   const liveLabs = useMemo(() => buildLearnLabs(liveGraph), [liveGraph]);
@@ -186,46 +222,54 @@ export function LearnView({
       setEntries(null);
       setFlow(null);
       setLearnPayload(null);
+      setMap(null);
     }
     setDataLoading(true);
     setDataError(null);
-    Promise.allSettled([getStats(), getEntryPoints(5), getLearnGraph(6)]).then(
-      async ([statsRes, entriesRes, learnRes]) => {
-      if (cancelled || seqRef.current !== seq) return;
-      if (statsRes.status === "fulfilled") setStats(statsRes.value ?? null);
-      let nextEntries: EntryPointsPayload | null = null;
-      if (entriesRes.status === "fulfilled") {
-        nextEntries = entriesRes.value ?? { topLevel: [], tests: [], hubs: [] };
-        setEntries(nextEntries);
-      }
-      if (learnRes.status === "fulfilled") {
-        setLearnPayload(learnRes.value ?? null);
-      } else {
-        setLearnPayload(null);
-      }
-      const failure =
-        entriesRes.status === "rejected"
-          ? entriesRes.reason
-          : statsRes.status === "rejected"
-            ? statsRes.reason
-            : learnRes.status === "rejected"
-              ? learnRes.reason
-              : null;
-      if (failure !== null) setDataError(errMsg(failure));
-      const entry = nextEntries
-        ? (nextEntries.topLevel[0] ?? nextEntries.tests[0] ?? null)
-        : null;
-      if (entry) {
-        try {
-          const flowPayload = await getCallFlow(entry.node.id, 3);
-          if (!cancelled && seqRef.current === seq) setFlow(flowPayload ?? null);
-        } catch {
-          if (!cancelled && seqRef.current === seq) setFlow(null);
+    Promise.allSettled([getStats(), getEntryPoints(5), getLearnGraph(6), getMap(1)]).then(
+      async ([statsRes, entriesRes, learnRes, mapRes]) => {
+        if (cancelled || seqRef.current !== seq) return;
+        if (statsRes.status === "fulfilled") setStats(statsRes.value ?? null);
+        let nextEntries: EntryPointsPayload | null = null;
+        if (entriesRes.status === "fulfilled") {
+          nextEntries = entriesRes.value ?? { topLevel: [], tests: [], hubs: [] };
+          setEntries(nextEntries);
         }
-      } else if (nextEntries) {
-        setFlow(null);
-      }
-      if (!cancelled && seqRef.current === seq) setDataLoading(false);
+        if (learnRes.status === "fulfilled") {
+          setLearnPayload(learnRes.value ?? null);
+        } else {
+          setLearnPayload(null);
+        }
+        if (mapRes.status === "fulfilled") {
+          setMap(mapRes.value ?? null);
+        } else {
+          setMap(null);
+        }
+        const failure =
+          entriesRes.status === "rejected"
+            ? entriesRes.reason
+            : statsRes.status === "rejected"
+              ? statsRes.reason
+              : learnRes.status === "rejected"
+                ? learnRes.reason
+                : mapRes.status === "rejected"
+                  ? mapRes.reason
+                  : null;
+        if (failure !== null) setDataError(errMsg(failure));
+        const entry = nextEntries
+          ? (nextEntries.topLevel[0] ?? nextEntries.tests[0] ?? null)
+          : null;
+        if (entry) {
+          try {
+            const flowPayload = await getCallFlow(entry.node.id, 3);
+            if (!cancelled && seqRef.current === seq) setFlow(flowPayload ?? null);
+          } catch {
+            if (!cancelled && seqRef.current === seq) setFlow(null);
+          }
+        } else if (nextEntries) {
+          setFlow(null);
+        }
+        if (!cancelled && seqRef.current === seq) setDataLoading(false);
       },
     );
     return () => {
@@ -268,7 +312,97 @@ export function LearnView({
     return () => {
       cancelled = true;
     };
+  }, [projectRoot, refreshTick, nonce]);
+
+  // Live agent team (detected CLIs, recent runs, worktrees); tolerates absent CLI.
+  useEffect(() => {
+    const seq = ++teamSeqRef.current;
+    let cancelled = false;
+    if (teamRootRef.current !== projectRoot) {
+      teamRootRef.current = projectRoot;
+      setTeam({
+        loading: true,
+        error: null,
+        agents: [],
+        runs: [],
+        worktrees: [],
+        ready: false,
+      });
+    } else {
+      setTeam((prev) => ({ ...prev, loading: true, error: null }));
+    }
+    Promise.allSettled([detectAgents(), listAgentRuns(), listWorktrees()]).then(
+      ([agentsRes, runsRes, worktreesRes]) => {
+        if (cancelled || seq !== teamSeqRef.current) return;
+        const agents =
+          agentsRes.status === "fulfilled" && Array.isArray(agentsRes.value)
+            ? agentsRes.value
+            : [];
+        const runs =
+          runsRes.status === "fulfilled" && Array.isArray(runsRes.value) ? runsRes.value : [];
+        const worktrees =
+          worktreesRes.status === "fulfilled" && Array.isArray(worktreesRes.value)
+            ? worktreesRes.value
+            : [];
+        const failure =
+          agentsRes.status === "rejected"
+            ? agentsRes.reason
+            : runsRes.status === "rejected"
+              ? runsRes.reason
+              : worktreesRes.status === "rejected"
+                ? worktreesRes.reason
+                : null;
+        setTeam({
+          loading: false,
+          error: failure !== null ? errMsg(failure) : null,
+          agents,
+          runs,
+          worktrees,
+          ready: true,
+        });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [projectRoot, refreshTick, nonce, teamNonce]);
+
+  useEffect(() => {
+    void refreshOpenPrsIfStale().catch(() => {});
   }, [projectRoot, refreshTick]);
+
+  const courseFacts = useMemo(
+    () =>
+      buildCourseFacts({
+        stats,
+        entries,
+        flow,
+        map,
+        live: learnPayload,
+        labGraph: liveGraph,
+        reviewLive: reviewDemo.live
+          ? { branch: reviewDemo.live.branch, base: reviewDemo.live.base }
+          : null,
+        prs: openPrs,
+        agents: team.ready ? team.agents : null,
+        preferredAgentId,
+        loaded: !dataLoading,
+      }),
+    [
+      stats,
+      entries,
+      flow,
+      map,
+      learnPayload,
+      liveGraph,
+      reviewDemo.live,
+      openPrs,
+      team.ready,
+      team.agents,
+      preferredAgentId,
+      dataLoading,
+    ],
+  );
 
   // ----- Navigation -----
   const openHome = () => setRoute({ view: "home" });
@@ -301,20 +435,76 @@ export function LearnView({
   const homeView = (
     <>
       <header className="learn-header">
-        <div className="eyebrow">{t("Learn")}</div>
-        <h1 className="learn-title">{t("A calm way into this codebase")}</h1>
-        <p className="learn-lead">
-          {t("A short path through {project} — ten small items in three levels.", {
-            project: projectName,
-          })}
-        </p>
+        <div className="eyebrow">
+          {t("Learn")} · {projectName}
+        </div>
+        <h1 className="learn-title">
+          {t("Get productive in {project}", { project: projectName })}
+        </h1>
+        {dataLoading && !stats ? (
+          <span
+            className="learn-skeleton learn-skeleton--lead"
+            role="status"
+            aria-label={t("Reading this project’s graph…")}
+          />
+        ) : stats ? (
+          <p className="learn-lead">
+            {t("{files} files · {symbols} symbols · {edges} edges · ~{minutes} min", {
+              files: formatNumber(stats.files),
+              symbols: formatNumber(stats.nodes),
+              edges: formatNumber(stats.edges),
+              minutes: TOTAL_LEARN_MINUTES,
+            })}
+          </p>
+        ) : (
+          <p className="learn-lead">
+            {t("A live, project-specific path through {project}.", { project: projectName })}
+          </p>
+        )}
+        {stats ? (
+          <p className="learn-header-meta">
+            <span
+              className="learn-header-meta-text"
+              title={stats.lastIndexedAt ? formatTimestamp(stats.lastIndexedAt) : undefined}
+            >
+              <span className="learn-live-dot" aria-hidden="true" />{" "}
+              {stats.lastIndexedAt
+                ? t("Built from this project — refreshed {time}", {
+                    time: formatRelativeTime(stats.lastIndexedAt),
+                  })
+                : t("Built from this project")}
+            </span>
+          </p>
+        ) : null}
       </header>
+
+      {dataError ? (
+        <div className="banner banner--error learn-home-error" role="alert">
+          <span className="banner-grow">
+            {t("Couldn’t load project data: {error}", { error: dataError })}
+          </span>
+          <button type="button" className="link-btn" onClick={() => setNonce((n) => n + 1)}>
+            {t("Retry")}
+          </button>
+        </div>
+      ) : null}
+
+      <CourseGlance
+        facts={courseFacts}
+        projectName={projectName}
+        loading={dataLoading}
+        onOpenView={onOpenView}
+        onOpenNode={onOpenNode}
+      />
+
       <LearnHome
         projectRoot={projectRoot}
         roadmap={rm}
         labProgress={labProgress}
         customModules={customModules}
         customDone={customDone}
+        levelFacts={courseFacts.levelFacts}
+        itemFacts={courseFacts.itemFacts}
         onOpenItem={(itemId, fromLevel) => openItem(itemId, fromLevel)}
         onOpenLevel={openLevel}
         onOpenCustom={(moduleId) => setRoute({ view: "item", itemId: moduleId })}
@@ -333,6 +523,8 @@ export function LearnView({
           level={level}
           roadmap={rm}
           labProgress={labProgress}
+          levelFact={courseFacts.levelFacts[level.id] ?? null}
+          itemFacts={courseFacts.itemFacts}
           onBack={openHome}
           onOpenItem={(itemId) => openItem(itemId, level.id)}
           onOpenLevel={openLevel}
@@ -353,6 +545,7 @@ export function LearnView({
       if (item.kind === "explore" && item.stepId) {
         content = (
           <StepDetail
+            key={`${projectRoot}-${item.id}`}
             stepId={item.stepId}
             done={rm.done.includes(item.stepId)}
             projectName={projectName}
@@ -361,7 +554,16 @@ export function LearnView({
             entries={entries}
             flow={flow}
             liveGraph={learnPayload}
+            map={map}
             reviewDemo={reviewDemo}
+            openPrs={openPrs}
+            prsLoading={prsLoading}
+            prsError={prsError}
+            onRefreshPrs={() => void refreshOpenPrs()}
+            team={team}
+            preferredAgentId={preferredAgentId}
+            onRefreshTeam={() => setTeamNonce((n) => n + 1)}
+            refreshTick={refreshTick}
             loading={dataLoading}
             error={dataError}
             onRetry={() => setNonce((n) => n + 1)}
@@ -387,7 +589,7 @@ export function LearnView({
         if (lab) {
           content = (
             <LabDetail
-              key={lab.id}
+              key={`${projectRoot}-${lab.id}`}
               lab={lab}
               status={labProgress[lab.id]}
               levelId={levelId}
